@@ -63,6 +63,24 @@ assert.equal(
   }),
   null,
 );
+context.currentVenueSlug = "naruto";
+const stabilizerOriginals = originals.map((row) => ({ ...row, lap_time: null }));
+assert.equal(
+  context.completeOriginalExhibitionRowsForTest({
+    status: "partial", complete: false, data: { entries: stabilizerOriginals },
+  }).length,
+  6,
+  "Naruto must display measured turn/straight times when stabilizer removes lap times",
+);
+assert.equal(
+  context.completeOriginalExhibitionRowsForTest({
+    status: "pending", complete: false, data: { entries: [] },
+  }), null,
+);
+const narutoMerged = context.mergeOriginalExhibitionRowsForTest({ 1: { lap: 36.5, sum: 43.5 } }, stabilizerOriginals, exhibitions);
+assert.equal(narutoMerged["1"].lap, null, "missing lap must not reuse a stale value");
+assert.equal(narutoMerged["1"].sum, null, "missing lap must not produce a synthetic sum");
+context.currentVenueSlug = "heiwajima";
 assert.equal(
   context.completeOriginalExhibitionRowsForTest({
     status: "complete",
