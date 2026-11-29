@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261128-kiryu-original-layout";
+const SITE_BUILD = "20261129-naruto-stabilizer-original";
 
 let manifest = null;
 let currentPayload = null;
@@ -392,7 +392,7 @@ function completeSixLaneRows(document, key) {
 }
 
 function completeOriginalExhibitionRows(document) {
-  if (["biwako", "kiryu"].includes(currentVenueSlug)
+  if (["biwako", "kiryu", "naruto"].includes(currentVenueSlug)
       && ["partial", "complete"].includes(document?.status)) {
     const candidate = Array.isArray(document?.data?.entries) ? document.data.entries : [];
     const rows = candidate.filter((row) => {
@@ -415,7 +415,7 @@ function completeOriginalExhibitionRows(document) {
 }
 
 function hasDisplayableOriginalExhibition(original, available, embeddedOriginal) {
-  if (["biwako", "kiryu"].includes(currentVenueSlug)) {
+  if (["biwako", "kiryu", "naruto"].includes(currentVenueSlug)) {
     return available === true && [1, 2, 3, 4, 5, 6].some((laneNo) => {
       const row = original[String(laneNo)] || original[laneNo] || {};
       const firstMetric = currentVenueSlug === "kiryu"
@@ -726,7 +726,7 @@ function mergeOriginalExhibitionRows(existingOriginal, originalEntries, exhibiti
       ?? exhibitionTimeReader(previous);
     const firstMetric = isKiryu
       ? firstValue(original.half_lap_time, previous.halfLap, previous.half_lap_time)
-      : firstValue(original.lap_time, previous.lap);
+      : (currentVenueSlug === "naruto" ? original.lap_time : firstValue(original.lap_time, previous.lap));
     const lapNumber = positiveNumber(firstMetric);
     const sourceSum = positiveNumber(original.sum);
     const calculatedSum = lapNumber !== null && exhibitionTime !== null
@@ -738,7 +738,7 @@ function mergeOriginalExhibitionRows(existingOriginal, originalEntries, exhibiti
       ? calculatedSum
       : (sourceSum !== null
         ? sourceSum
-        : (calculatedSum !== null ? calculatedSum : firstValue(previous.sum, null)));
+        : (calculatedSum !== null ? calculatedSum : (currentVenueSlug === "naruto" ? null : firstValue(previous.sum, null))));
     merged[key] = {
       ...previous,
       ...(isKiryu ? { halfLap: firstMetric } : { lap: firstMetric }),
