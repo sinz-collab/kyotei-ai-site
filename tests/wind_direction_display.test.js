@@ -42,5 +42,6 @@ const weatherIndex = renderSource.indexOf('<div class="card"><h2>水面気象</h
 const originalIndex = renderSource.indexOf('<div class="card"><h2>オリジナル展示</h2>');
 assert.ok(slitIndex >= 0 && weatherIndex > slitIndex && originalIndex > weatherIndex);
 assert.equal((renderSource.match(/windDirectionDisplay/g) || []).length, 3);
+assert.ok(renderSource.includes("weather.stabilizer === true ? '<div class=\"note stabilizer-notice\">🟠 安定板使用</div>' : ''"));
 
 console.log("wind direction display tests passed");
