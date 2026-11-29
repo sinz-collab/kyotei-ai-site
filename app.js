@@ -2276,6 +2276,7 @@ function renderRealtime() {
   );
   return `<div class="card"><h2>直前情報</h2>
       <div class="refresh-row"><button class="refresh-btn" onclick="refreshCurrentVenue()">最新データを再読み込み</button></div>
+      ${weather.stabilizer === true ? '<div class="note stabilizer-notice">🟠 安定板使用</div>' : ''}
       <div class="note">天候 ${safe(weather.weather)} / 風向 ${windDirectionDisplay} / 風速 ${safe(windSpeed)}m / 波 ${safe(waveHeight)}cm / 水温 ${safe(weather.water || weather.waterTemp)}℃</div>
       ${hasLast ? `<table><tr><th>枠</th><th>展示</th><th>ST</th><th>チルト</th><th>部品</th></tr>
         ${[1,2,3,4,5,6].map((n) => `<tr><td>${lane(n)}</td><td>${timeBadge(exhibitionTimeFromRow(last[n]), valueRankClass(last, n, last[n]?.exhibition_time !== undefined ? "exhibition_time" : "time"))}</td><td>${safe(firstValue(last[n]?.st_raw, last[n]?.st, last[n]?.ST, last[n]?.start_raw, last[n]?.start_time))}</td><td>${safe(last[n]?.tilt)}</td><td>${safe(last[n]?.part || last[n]?.parts || last[n]?.propeller)}</td></tr>`).join("")}
