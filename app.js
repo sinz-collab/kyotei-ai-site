@@ -2535,7 +2535,10 @@ function renderPrediction() {
   const isKaratsuFly = currentPayload?.venueId === "karatsu"
     && p.flyPrediction?.status === "complete"
     && p.flyPrediction?.modelVersion === "karatsu_lane1_fly_v1";
-  const isDedicatedFlyVenue = isTodaFly || isFukuokaFly || isAshiyaFly || isTokonameFly || isNarutoFly || isKiryuFly || isHeiwajimaFly || isKaratsuFly;
+  const isOmuraFly = currentPayload?.venueId === "omura"
+    && p.flyPrediction?.status === "complete"
+    && p.flyPrediction?.modelVersion === "omura_attack_probability_fusion_v1_20261207";
+  const isDedicatedFlyVenue = isTodaFly || isFukuokaFly || isAshiyaFly || isTokonameFly || isNarutoFly || isKiryuFly || isHeiwajimaFly || isKaratsuFly || isOmuraFly;
   const kiryuPreFly = isKiryuFly ? race()?.predictionPre?.flyPrediction : null;
   const dedicatedFly = isDedicatedFlyVenue
     ? (isKiryuFly && Array.isArray(kiryuPreFly?.tickets)
