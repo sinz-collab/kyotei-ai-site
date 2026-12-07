@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261207-omura-attack-v1";
+const SITE_BUILD = "20261207-omura-probability-review-fix";
 
 let manifest = null;
 let currentPayload = null;
@@ -2492,18 +2492,10 @@ function renderPrediction() {
   if (currentVenueSlug === "omura") {
     const raceData = race();
     const final = scoresFinal({ predictionFinal: raceData.predictionFinal }, null);
-    const pre = raceData.predictionPre?.probabilities;
-    if (final && pre && final.probabilityReviewStatus !== "reviewed") {
-      const probabilityReview = {};
-      for (const n of [1,2,3,4,5,6]) {
-        probabilityReview[n] = {};
-        for (const key of ["win", "second", "third"]) {
-          const suffix = key[0].toUpperCase() + key.slice(1);
-          probabilityReview[n][key] = final[key]?.[n];
-          probabilityReview[n][`morning${suffix}`] = pre[key]?.[n];
-          probabilityReview[n][`delta${suffix}`] = final[key]?.[n] - pre[key]?.[n];
-        }
-      }
+    const probabilityReview = final && raceData.predictionPre
+      ? probabilityReviewFromSnapshots(raceData.predictionPre, final)
+      : null;
+    if (final && probabilityReview && final.probabilityReviewStatus !== "reviewed") {
       p = { ...p, ...final, probabilityReviewStatus: "reviewed", probabilityReview };
     } else if (final) {
       p = { ...p, ...final };
