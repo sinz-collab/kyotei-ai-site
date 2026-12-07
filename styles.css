@@ -68,6 +68,7 @@ button:disabled{opacity:.62;cursor:wait}
 .probcard.lane1-fly span{white-space:nowrap}.probcard.lane1-fly.caution{background:#fff8db;border-color:#f2cf66}.probcard.lane1-fly.warning{background:#fff0e5;border-color:#f4a261}.probcard.lane1-fly.danger{background:#fff0f0;border-color:#ef8b8b}.probcard.lane1-fly.caution b{color:#9a6700}.probcard.lane1-fly.warning b{color:#c05621}.probcard.lane1-fly.danger b{color:#c92a2a}
 .probcard.lane1-fly span small{display:inline-flex;margin-left:2px;padding:1px 4px;border-radius:999px;background:#e2e8f0;color:#334155;font-size:8px;font-weight:950;vertical-align:1px}
 .probcard.lane1-fly em{display:inline-flex;margin-top:3px;padding:2px 6px;border-radius:999px;background:#dc2626;color:#fff;font-size:9px;font-style:normal;font-weight:950}
+.omura-attack-detail .attack-table-wrap{overflow-x:auto}.omura-attack-detail .prob-table{min-width:560px}.omura-attack-detail .prob-table th,.omura-attack-detail .prob-table td{white-space:nowrap}
 table{width:100%;border-collapse:collapse;font-size:12px}th,td{border-bottom:1px solid #edf2f7;padding:7px;text-align:center}th{background:#f8fafc;color:#667085}
 .table-scroll{max-width:100%;overflow-x:auto;contain:inline-size;-webkit-overflow-scrolling:touch}
 .table-scroll table{min-width:100%;table-layout:fixed}

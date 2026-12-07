@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261129-naruto-stabilizer-original";
+const SITE_BUILD = "20261207-omura-attack-v1";
 
 let manifest = null;
 let currentPayload = null;
@@ -1295,6 +1295,12 @@ function pred() {
         raceData?.prediction?.flyPrediction,
         raceData?.predictionPre?.flyPrediction
       ),
+      omuraAttack: firstValue(
+        legacy.omuraAttack,
+        raceData?.predictionFinal?.omuraAttack,
+        raceData?.prediction?.omuraAttack,
+        raceData?.predictionPre?.omuraAttack
+      ),
       probabilityFlow: legacy.probabilityFlow || (narutoVerified ? {
         required: true,
         baseApplied: Boolean(narutoReview),
@@ -1396,6 +1402,11 @@ function pred() {
       source.flyPrediction,
       raceData?.predictionFinal?.flyPrediction,
       raceData?.predictionPre?.flyPrediction
+    ),
+    omuraAttack: firstValue(
+      source.omuraAttack,
+      raceData?.predictionFinal?.omuraAttack,
+      raceData?.predictionPre?.omuraAttack
     ),
     readability: source.readability || {},
     attack: source.attack || {},
@@ -2547,6 +2558,11 @@ function renderPrediction() {
     : null;
   const todaFly = isTodaFly ? dedicatedFly : null;
   const lane1FlyProbability = firstValue(p.lane1FlyProbability, p.flyPrediction?.probability);
+  const omuraAttack = currentPayload?.venueId === "omura"
+    && p.omuraAttack?.scope === "omura_only_independent"
+    && p.omuraAttack?.status === "complete"
+    ? p.omuraAttack
+    : null;
   const lane1FlyClass = p.flyPrediction?.isFly
     ? "danger"
     : (({ "注意": "caution", "警戒": "warning", "危険": "danger" })[lane1FlyLevel] || "normal");
@@ -2663,6 +2679,22 @@ function renderPrediction() {
       ? pct1(lane1FlyProbability)
       : lane1FlyProbabilityText(lane1FlyProbability)));
   const flyProbabilityCard = `<div class="probcard lane1-fly ${lane1FlyClass}" title="${lane1FlyLevel}"><span>1号艇飛び確率${lane1FlyStageLabel ? ` <small>${lane1FlyStageLabel}</small>` : ""}</span><b>${lane1FlyProbabilityValue}</b>${todaFly ? `<em>${todaFly.isFly ? "飛び優勢" : "逃げ優勢"}</em>` : ""}</div>`;
+  const displayedFlyProbabilityCard = omuraAttack
+    ? `<div class="probcard lane1-fly warning" title="独立評価・未検証係数"><span>頭飛び確率 <small>${omuraAttack.stage === "final" ? "直前" : "朝"}</small></span><b>${pct1(omuraAttack.headFlyProbability)}</b><em>研究候補</em></div>`
+    : flyProbabilityCard;
+  const omuraAttackCards = omuraAttack ? `
+      <div class="probcard lane1-fly danger"><span>完全飛び確率</span><b>${pct1(omuraAttack.completeFlyProbability)}</b></div>
+      <div class="probcard"><span>主攻め艇</span><b>${safe(omuraAttack.primaryAttacker)}号艇</b></div>
+      <div class="probcard"><span>連動攻め艇</span><b>${omuraAttack.linkedAttacker ? `${safe(omuraAttack.linkedAttacker)}号艇` : "-"}</b></div>
+      <div class="probcard"><span>1号艇 防御 / 残存</span><b>${safe(omuraAttack.lane1Defense)} / ${safe(omuraAttack.lane1Survival)}</b></div>` : "";
+  const omuraAttackRows = omuraAttack ? (omuraAttack.boats || [])
+    .filter((boat) => Number(boat.lane) >= 2)
+    .map((boat) => `<tr><td>${lane(boat.lane)}</td><td>${safe(boat.entryCourse)}</td><td>${safe(boat.attack)}</td><td>${safe(boat.wall)}</td><td>${safe(boat.breakthrough)}</td><td>${safe(boat.linkage)}</td><td>${safe(({ ability_breakthrough: "実力突破", motor_breakthrough: "機力突破", linked_attack: "連動攻撃" })[boat.attackType], "-")}</td></tr>`)
+    .join("") : "";
+  const omuraAttackDetail = omuraAttack ? `<div class="card omura-attack-detail"><h2>大村 攻め・壁独立評価</h2>
+    <div class="note">実際の進入順 ${omuraAttack.entryOrder.join("-")} / 艇間比較 ${safe(omuraAttack.pairComparisonCount)}組。直前補正係数は未検証の研究候補です。</div>
+    <div class="attack-table-wrap"><table class="prob-table"><tr><th>艇</th><th>進入</th><th>攻撃</th><th>壁</th><th>突破</th><th>連動</th><th>型</th></tr>${omuraAttackRows}</table></div>
+  </div>` : "";
   const ticketSection = `<div class="card toda-normal-tickets${usesFlyTicketTabs ? " wakamatsu-tickets" : ""}"><h2>買い目</h2>
     <div class="mode ${usesFlyTicketTabs ? "wakamatsu-fly-mode" : ""}"><button class="${ticketMode === "ai" ? "active" : ""}" onclick="selectTicketMode('ai')">${aiModeLabel}</button><button class="${ticketMode === "aiUpset" ? "active" : ""}" onclick="selectTicketMode('aiUpset')">${upsetModeLabel}</button></div>
     ${displayedTickets.map((t) => {
@@ -2676,11 +2708,12 @@ function renderPrediction() {
     <h2>${currentPayload.venue || ""}ロジック予想</h2>
     <div class="probgrid">
       <div class="probcard"><span>SAB</span><b>${safe(p.sab)}</b></div>
-      ${flyProbabilityCard}
-      <div class="probcard"><span>攻め役</span><b>${safe(p.attack?.attackLane)}号艇</b></div>
+      ${displayedFlyProbabilityCard}
+      ${omuraAttackCards || `<div class="probcard"><span>攻め役</span><b>${safe(p.attack?.attackLane)}号艇</b></div>`}
     </div>
     <div class="note">軸候補：${r.axisLane ? r.axisLane + "号艇" : "-"} / ${safe(r.comment, "")}</div>
   </div>
+  ${omuraAttackDetail}
   <div class="card"><h2>全艇確率</h2>${flowNote}${reviewNote}
     <table class="prob-table"><tr><th>枠</th><th>1着</th><th>2着</th><th>3着</th>${hasTop3Probabilities ? "<th>3着内</th>" : ""}</tr>${probRows}</table>
   </div>
