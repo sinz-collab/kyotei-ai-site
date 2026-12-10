@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261207-omura-probability-review-fix";
+const SITE_BUILD = "20261210-ai-attack-map-v2";
 
 let manifest = null;
 let currentPayload = null;
@@ -2116,6 +2116,106 @@ function slitBoatSvg(n) {
     </svg>
   `;
 }
+
+function attackMapNumber(value) {
+  if (value === undefined || value === null || value === "") return NaN;
+  if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
+  const score = Number(String(value).replace(/[^\d.\-]/g, ""));
+  return Number.isFinite(score) ? score : NaN;
+}
+
+function attackMapLevel(value) {
+  const score = attackMapNumber(value);
+  if (!Number.isFinite(score)) return "unknown";
+  if (score >= 80) return "very-strong";
+  if (score >= 60) return "strong";
+  if (score >= 40) return "medium";
+  if (score >= 20) return "weak";
+  return "very-weak";
+}
+
+function attackMapMetric(label, value, shield = false) {
+  const score = attackMapNumber(value);
+  const shown = Number.isFinite(score) ? score.toFixed(1) : "未取得";
+  return `<span class="attack-map-metric level-${attackMapLevel(score)}">${shield ? '<span aria-hidden="true">🛡</span>' : ""}${label} <b>${shown}</b></span>`;
+}
+
+function renderAiAttackMap(prediction) {
+  const venue = currentPayload?.venueId;
+  if (!["wakamatsu", "omura"].includes(venue)) return "";
+  const omura = venue === "omura"
+    && prediction.omuraAttack?.scope === "omura_only_independent"
+    && prediction.omuraAttack?.status === "complete"
+    ? prediction.omuraAttack
+    : null;
+  const comparison = venue === "wakamatsu" ? prediction.lane1FlyProbabilityComparison : null;
+  const isRc1 = venue === "wakamatsu"
+    && prediction.lane1FlyProbabilityModel === "wakamatsu_fly_v1.0_rc1"
+    && prediction.lane1FlyProbabilityStatus === "ok";
+  const rowsByLane = Object.fromEntries((omura?.boats || []).map((boat) => [Number(boat.lane), boat]));
+  const exhibitionRows = race()?.live?.exhibition?.entries || race()?.exhibition?.entries || [];
+  const exhibitionOrder = exhibitionRows
+    .filter((row) => Number(row?.lane) >= 1 && Number(row?.lane) <= 6)
+    .sort((left, right) => Number(left.exhibition_course || left.course || left.lane) - Number(right.exhibition_course || right.course || right.lane))
+    .map((row) => Number(row.lane));
+  const entryOrder = Array.isArray(omura?.entryOrder) && omura.entryOrder.length === 6
+    ? omura.entryOrder.map(Number)
+    : (exhibitionOrder.length === 6 ? exhibitionOrder : [1, 2, 3, 4, 5, 6]);
+  const primary = Number(omura?.primaryAttacker) || null;
+  const linked = Number(omura?.linkedAttacker) || null;
+  const predictedSt = (boat) => firstValue(boat?.predictedSt, boat?.aiPredictedSt, boat?.stFusion?.fusedSt);
+  const stPosition = (value) => {
+    const st = attackMapNumber(value);
+    if (!Number.isFinite(st)) return 50;
+    return Math.max(0, Math.min(100, ((1.0 - st) / 1.1) * 100));
+  };
+  const headFly = omura?.headFlyProbability ?? prediction.lane1FlyProbability;
+  const completeFly = omura?.completeFlyProbability ?? comparison?.rcCompleteFlyProbabilityPct;
+  const model = omura?.modelVersion || prediction.lane1FlyProbabilityModel || "morning_lane1_win_complement_provisional";
+  const modelStatus = venue === "wakamatsu"
+    ? (isRc1 ? "RC1使用中" : `旧モデル使用中：${safe(prediction.lane1FlyProbabilityReason || comparison?.reason || "朝予想はRC1適用対象外")}`)
+    : "大村 独立評価（直前補正係数は未検証・表示のみ）";
+  const summary = omura
+    ? `${primary ? `${primary}号艇が主攻め` : "主攻め未取得"}${linked ? `、${linked}号艇が連動` : ""}。1号艇の防御 ${safe(omura.lane1Defense)}／残存 ${safe(omura.lane1Survival)}。`
+    : "若松の独立した攻撃力・壁能力・防御力・残存能力は公開JSONに未収録です。RC1の飛び確率だけを表示しています。";
+  const pairRows = Array.isArray(omura?.pairComparisons)
+    ? omura.pairComparisons.map((pair) => `<li>${safe(pair.insideLane)}号艇 対 ${safe(pair.outsideLane)}号艇：外優位 ${safe(pair.outsideAdvantage)}</li>`).join("")
+    : "";
+  const pairCount = omura?.pairComparisonCount ?? comparison?.pairComparisonCount;
+
+  return `<div class="card ai-attack-map-card">
+    <h2>AI予測スリット・攻防マップ</h2>
+    <div class="attack-map-subtitle">展示進入順・予測ST・攻撃／壁評価を統合表示</div>
+    <div class="attack-map-model"><b>${safe(modelStatus)}</b><span>モデル ${safe(model)}</span></div>
+    <div class="attack-map-probabilities">
+      <span>頭飛び確率 <b>${pct1(headFly)}</b></span>
+      <span>完全飛び確率 <b>${Number.isFinite(attackMapNumber(completeFly)) ? pct1(completeFly) : "未取得"}</b></span>
+      <span>主攻め艇 <b>${primary ? `${primary}号艇` : "未取得"}</b></span>
+      <span>連動攻め艇 <b>${linked ? `${linked}号艇` : "未取得"}</b></span>
+    </div>
+    <div class="attack-map-plot" aria-label="AI予測スリット攻防マップ">
+      <div class="attack-map-axis"><span>1.00</span><span>0.80</span><span>0.60</span><span>0.40</span><span>0.20</span><b>スタート</b></div>
+      ${entryOrder.map((laneNo) => {
+        const boat = rowsByLane[laneNo] || {};
+        const st = predictedSt(boat);
+        const stValue = attackMapNumber(st);
+        const role = laneNo === primary ? " primary" : (laneNo === linked ? " linked" : "");
+        const metrics = laneNo === 1
+          ? `${attackMapMetric("防御", omura?.lane1Defense)}${attackMapMetric("残存", omura?.lane1Survival, true)}`
+          : `${attackMapMetric("攻撃", boat.attack)}${attackMapMetric("壁", boat.wall, true)}`;
+        return `<div class="attack-map-row${role}">
+          <div class="attack-map-lane">${lane(laneNo)}<small>${safe(boat.entryCourse, entryOrder.indexOf(laneNo) + 1)}コース</small>${laneNo === primary ? "<em>主攻め</em>" : (laneNo === linked ? "<em>連動</em>" : "")}</div>
+          <div class="attack-map-metrics">${metrics}</div>
+          <div class="attack-map-track"><div class="attack-map-boat" style="left:${stPosition(st).toFixed(3)}%">${slitBoatSvg(laneNo)}</div><div class="attack-map-start"></div></div>
+          <div class="attack-map-st"><small>予測ST</small><b>${Number.isFinite(stValue) ? stValue.toFixed(2) : "未取得"}</b></div>
+        </div>`;
+      }).join("")}
+    </div>
+    <div class="attack-map-legend">色分けは0～100点を20点幅で5段階表示（濃緑・緑・黄・橙・赤）。未取得値は灰色です。</div>
+    <div class="attack-map-summary"><b>AI総合展開評価</b><span>${summary}</span></div>
+    <details class="attack-map-pairs"><summary>艇間比較（${pairCount ?? 15}通り）</summary>${pairRows ? `<ol>${pairRows}</ol>` : "<p>比較件数のみ公開済みです。個別明細は公開JSON未収録のため表示していません。</p>"}</details>
+  </div>`;
+}
 function renderSlit(realtime) {
   const last = rowMap(
     realtime.last ||
@@ -2682,14 +2782,7 @@ function renderPrediction() {
       <div class="probcard"><span>主攻め艇</span><b>${safe(omuraAttack.primaryAttacker)}号艇</b></div>
       <div class="probcard"><span>連動攻め艇</span><b>${omuraAttack.linkedAttacker ? `${safe(omuraAttack.linkedAttacker)}号艇` : "-"}</b></div>
       <div class="probcard"><span>1号艇 防御 / 残存</span><b>${safe(omuraAttack.lane1Defense)} / ${safe(omuraAttack.lane1Survival)}</b></div>` : "";
-  const omuraAttackRows = omuraAttack ? (omuraAttack.boats || [])
-    .filter((boat) => Number(boat.lane) >= 2)
-    .map((boat) => `<tr><td>${lane(boat.lane)}</td><td>${safe(boat.entryCourse)}</td><td>${safe(boat.attack)}</td><td>${safe(boat.wall)}</td><td>${safe(boat.breakthrough)}</td><td>${safe(boat.linkage)}</td><td>${safe(({ ability_breakthrough: "実力突破", motor_breakthrough: "機力突破", linked_attack: "連動攻撃" })[boat.attackType], "-")}</td></tr>`)
-    .join("") : "";
-  const omuraAttackDetail = omuraAttack ? `<div class="card omura-attack-detail"><h2>大村 攻め・壁独立評価</h2>
-    <div class="note">実際の進入順 ${omuraAttack.entryOrder.join("-")} / 艇間比較 ${safe(omuraAttack.pairComparisonCount)}組。直前補正係数は未検証の研究候補です。</div>
-    <div class="attack-table-wrap"><table class="prob-table"><tr><th>艇</th><th>進入</th><th>攻撃</th><th>壁</th><th>突破</th><th>連動</th><th>型</th></tr>${omuraAttackRows}</table></div>
-  </div>` : "";
+  const aiAttackMap = renderAiAttackMap(p);
   const ticketSection = `<div class="card toda-normal-tickets${usesFlyTicketTabs ? " wakamatsu-tickets" : ""}"><h2>買い目</h2>
     <div class="mode ${usesFlyTicketTabs ? "wakamatsu-fly-mode" : ""}"><button class="${ticketMode === "ai" ? "active" : ""}" onclick="selectTicketMode('ai')">${aiModeLabel}</button><button class="${ticketMode === "aiUpset" ? "active" : ""}" onclick="selectTicketMode('aiUpset')">${upsetModeLabel}</button></div>
     ${displayedTickets.map((t) => {
@@ -2708,7 +2801,7 @@ function renderPrediction() {
     </div>
     <div class="note">軸候補：${r.axisLane ? r.axisLane + "号艇" : "-"} / ${safe(r.comment, "")}</div>
   </div>
-  ${omuraAttackDetail}
+  ${aiAttackMap}
   <div class="card"><h2>全艇確率</h2>${flowNote}${reviewNote}
     <table class="prob-table"><tr><th>枠</th><th>1着</th><th>2着</th><th>3着</th>${hasTop3Probabilities ? "<th>3着内</th>" : ""}</tr>${probRows}</table>
   </div>

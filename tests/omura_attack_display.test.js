@@ -10,12 +10,11 @@ assert.match(app, />頭飛び確率 /);
 assert.match(app, />完全飛び確率</);
 assert.match(app, />主攻め艇</);
 assert.match(app, />連動攻め艇</);
-assert.match(app, />大村 攻め・壁独立評価</);
-assert.match(app, /実力突破/);
-assert.match(app, /機力突破/);
-assert.match(app, /連動攻撃/);
+assert.match(app, />AI予測スリット・攻防マップ</);
 assert.match(app, /直前補正係数は未検証/);
-assert.match(css, /\.omura-attack-detail/);
+assert.match(css, /\.ai-attack-map-card/);
+assert.match(css, /\.attack-map-row\.primary/);
+assert.match(css, /@media\(max-width:520px\)/);
 
 // The new display is guarded by Omura and does not join any dedicated ticket set.
 assert.doesNotMatch(app, /isDedicatedFlyVenue[^;]*omura/);
@@ -68,11 +67,14 @@ assert.match(omuraHtml, /頭飛び確率[\s\S]*34\.2%/);
 assert.match(omuraHtml, /完全飛び確率[\s\S]*9\.8%/);
 assert.match(omuraHtml, /主攻め艇[\s\S]*3号艇/);
 assert.match(omuraHtml, /連動攻め艇[\s\S]*4号艇/);
-assert.match(omuraHtml, /艇間比較 15組/);
+assert.match(omuraHtml, /艇間比較（15通り）/);
+assert.match(omuraHtml, /attack-map-row primary/);
+assert.match(omuraHtml, /attack-map-row linked/);
+assert.match(omuraHtml, /予測ST[\s\S]*未取得/);
 
 const todaHtml = context.showOmuraAttack({
   venueId: "toda", venue: "戸田", date: "2026-12-07",
   races: [{ race: 1, prediction, odds: {} }],
 });
-assert.doesNotMatch(todaHtml, /大村 攻め・壁独立評価/);
+assert.doesNotMatch(todaHtml, /AI予測スリット・攻防マップ/);
 console.log("Omura independent attack display contract passed");
