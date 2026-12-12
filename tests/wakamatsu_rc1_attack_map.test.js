@@ -10,13 +10,19 @@ assert.match(app, /RC1使用中/);
 assert.match(app, /旧モデル使用中/);
 assert.match(app, /rcCompleteFlyProbabilityPct/);
 assert.match(app, /wakamatsuAttack\?\.scope === "wakamatsu_rc1_internal"/);
+assert.match(app, /wakamatsuSlitDisplay\?\.scope === "wakamatsu_display_only"/);
+assert.match(app, /朝予想（機力は朝データ評価）/);
 assert.match(app, /RC1攻防評価が公開JSONにないため、隊形と評価値は表示しません/);
 assert.match(app, /艇間比較（\$\{pairCount \?\? 15\}通り）/);
 assert.match(css, /\.attack-map-metric\.level-very-strong/);
 assert.match(css, /\.attack-map-metric\.level-very-weak/);
 assert.match(css, /\.attack-map-plot::after/);
 assert.doesNotMatch(app, /class="attack-map-start"/);
-assert.match(app, /Number\.isFinite\(stValue\) \? `<div class="attack-map-boat"/);
+assert.match(app, /estimated-unknown/);
+assert.match(app, /推定不能/);
+assert.match(app, /motorPowerBadge/);
+assert.match(css, /\.motor-power-grade\.grade-s/);
+assert.match(css, /\.motor-power-grade\.grade-c/);
 assert.doesNotMatch(css, /\.ai-attack-map-card[^}]*overflow-x:auto/);
 
 const levelStart = app.indexOf("function attackMapNumber");
@@ -67,7 +73,8 @@ globalThis.showActualWakamatsu = (payload) => {
   assert.match(html, /攻撃 <b>62\.2<\/b>/);
   assert.match(html, /壁 <b>71\.3<\/b>/);
   assert.match(html, /艇間比較（15通り）/);
-  assert.equal((html.match(/class="attack-map-boat"/g) || []).length, 5);
+  assert.equal((html.match(/class="attack-map-boat(?: estimated-unknown)?"/g) || []).length, 6);
+  assert.match(html, /機力/);
   const grid = html.match(/<div class="probgrid">([\s\S]*?)<\/div>\s*<div class="note">軸候補/)[1];
   assert.equal((grid.match(/class="probcard/g) || []).length, 6);
 }

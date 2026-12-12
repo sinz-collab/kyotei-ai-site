@@ -2150,6 +2150,16 @@ function attackMapMetric(label, value, shield = false) {
   return `<span class="attack-map-metric level-${attackMapLevel(score)}">${shield ? '<span aria-hidden="true">🛡</span>' : ""}${label} <b>${shown}</b></span>`;
 }
 
+function motorPowerBadge(motorPower) {
+  const grade = String(motorPower?.grade || "").toUpperCase();
+  const family = /^[SABC]/.test(grade) ? grade[0].toLowerCase() : "unknown";
+  const label = grade || "算出不能";
+  const title = motorPower?.available === true && Number.isFinite(Number(motorPower?.score))
+    ? `機力 ${label}（絶対スコア ${Number(motorPower.score).toFixed(1)}）`
+    : "機力 算出不能";
+  return `<div class="attack-map-power"><small>機力</small><b class="motor-power-grade grade-${family}" title="${safe(title)}">${safe(label)}</b></div>`;
+}
+
 function renderAiAttackMap(prediction) {
   const venue = currentPayload?.venueId;
   if (!["wakamatsu", "omura"].includes(venue)) return "";
@@ -2163,7 +2173,12 @@ function renderAiAttackMap(prediction) {
     && prediction.wakamatsuAttack?.status === "complete"
     ? prediction.wakamatsuAttack
     : null;
-  const attack = omura || wakamatsu;
+  const wakamatsuDisplay = venue === "wakamatsu"
+    && prediction.wakamatsuSlitDisplay?.scope === "wakamatsu_display_only"
+    && prediction.wakamatsuSlitDisplay?.status === "complete"
+    ? prediction.wakamatsuSlitDisplay
+    : null;
+  const attack = omura || wakamatsu || wakamatsuDisplay;
   const comparison = venue === "wakamatsu" ? prediction.lane1FlyProbabilityComparison : null;
   const isRc1 = venue === "wakamatsu"
     && prediction.lane1FlyProbabilityModel === "wakamatsu_fly_v1.0_rc1"
@@ -2192,7 +2207,7 @@ function renderAiAttackMap(prediction) {
   const completeFly = attack?.completeFlyProbability ?? comparison?.rcCompleteFlyProbabilityPct;
   const model = attack?.modelVersion || prediction.lane1FlyProbabilityModel || "morning_lane1_win_complement_provisional";
   const modelStatus = venue === "wakamatsu"
-    ? (isRc1 ? "RC1使用中" : `旧モデル使用中：${safe(prediction.lane1FlyProbabilityReason || comparison?.reason || "朝予想はRC1適用対象外")}`)
+    ? (isRc1 ? "RC1使用中" : (wakamatsuDisplay ? "朝予想（機力は朝データ評価）" : `旧モデル使用中：${safe(prediction.lane1FlyProbabilityReason || comparison?.reason || "朝予想はRC1適用対象外")}`))
     : "大村 独立評価（直前補正係数は未検証・表示のみ）";
   const summary = attack
     ? `${primary ? `${primary}号艇が主攻め` : "主攻め未取得"}${linked ? `、${linked}号艇が連動` : ""}。1号艇の防御 ${safe(attack.lane1Defense)}／残存 ${safe(attack.lane1Survival)}。`
@@ -2225,8 +2240,9 @@ function renderAiAttackMap(prediction) {
         return `<div class="attack-map-row${role}">
           <div class="attack-map-lane">${lane(laneNo)}<small>${safe(boat.entryCourse, entryOrder.indexOf(laneNo) + 1)}コース</small>${laneNo === primary ? "<em>主攻め</em>" : (laneNo === linked ? "<em>連動</em>" : "")}</div>
           <div class="attack-map-metrics">${metrics}</div>
-          <div class="attack-map-track">${Number.isFinite(stValue) ? `<div class="attack-map-boat" style="left:${stPosition(st).toFixed(3)}%">${slitBoatSvg(laneNo)}</div>` : ""}</div>
-          <div class="attack-map-st"><small>予測ST</small><b>${Number.isFinite(stValue) ? stValue.toFixed(2) : "未取得"}</b></div>
+          <div class="attack-map-track"><div class="attack-map-boat${Number.isFinite(stValue) ? "" : " estimated-unknown"}" style="left:${Number.isFinite(stValue) ? stPosition(st).toFixed(3) : "50.000"}%">${slitBoatSvg(laneNo)}</div></div>
+          <div class="attack-map-st"><small>予測ST</small><b>${Number.isFinite(stValue) ? stValue.toFixed(2) : "推定不能"}</b></div>
+          ${motorPowerBadge(boat.motorPower)}
         </div>`;
       }).join("")}
     </div>
