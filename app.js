@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261211-wakamatsu-rc1-attack-map-fix";
+const SITE_BUILD = "20261213-wakamatsu-rc1-entry-fix";
 
 let manifest = null;
 let currentPayload = null;
