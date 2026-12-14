@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Compare official original exhibition with published VPS data
+      - name: Compare original and start exhibition with published VPS data
         shell: bash
         run: |
           set -euo pipefail
@@ -110,5 +110,13 @@ jobs:
                       total+=1
                       if expected is None or float(expected)!=row[k]: mismatch.append([row["lane"],k,row[k],expected])
               print(json.dumps({"venue":venue,"compared":total,"matched":total-len(mismatch),"mismatches":mismatch,"complete":doc["complete"],"passed":doc["complete"] and total==30 and not mismatch},ensure_ascii=False))
+              mismatch=[]; total=0
+              for row in doc["before"]:
+                  for k in ("player_id","start_time","exhibition_course"):
+                      total+=1
+                      expected=old[row["lane"]].get(k)
+                      if expected is None or row.get(k) is None or float(expected)!=row[k]: mismatch.append([row["lane"],k,row.get(k),expected])
+              print(json.dumps({"venue":venue,"before_compared":total,"before_matched":total-len(mismatch),"mismatches":mismatch,"passed":doc["before_complete"] and total==18 and not mismatch},ensure_ascii=False))
+              print(json.dumps({"venue":venue,"weather":doc["weather"],"weather_status":"observation time not aligned; do not assert VPS equality"},ensure_ascii=False))
           PY
-          echo 'Shadow comparison completed; inspect per-venue pass flags.'
+          echo 'Extended shadow comparison completed; inspect per-venue pass flags.'
