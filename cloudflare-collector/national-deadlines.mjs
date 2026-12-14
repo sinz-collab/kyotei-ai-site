@@ -34,8 +34,20 @@ export async function collectNationalDeadlines(venue,date){
  const code=codes[venue];
  if(!code||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error("invalid request");
  const source="https://www.boatrace.jp/owpc/pc/race/racelist?rno=1&jcd="+code+"&hd="+date.replace(/-/g,"");
- const r=await fetch(source,{cache:"no-store",signal:AbortSignal.timeout(10000)});
- if(!r.ok)throw Error("national schedule HTTP "+r.status);
- const deadlines=parseNationalDeadlines(await r.text(),venue,date);
- return {venue,date,deadlines,source,verified:true,fetched_at:new Date().toISOString(),terminal_status_verified:false};
+ for(let attempt=1;attempt<=2;attempt++){
+  let r,html;
+  try{
+   r=await fetch(source,{cache:"no-store",signal:AbortSignal.timeout(12000)});
+   if(r.ok)html=await r.text();
+  }catch(e){
+   if(attempt===1){await new Promise(resolve=>setTimeout(resolve,500));continue;}
+   throw Error("national schedule network failure: "+String(e));
+  }
+  if(!r.ok){
+   if(attempt===1&&[408,500,502,503,504].includes(r.status)){await new Promise(resolve=>setTimeout(resolve,500));continue;}
+   throw Error("national schedule HTTP "+r.status);
+  }
+  const deadlines=parseNationalDeadlines(html,venue,date);
+  return {venue,date,deadlines,source,verified:true,fetched_at:new Date().toISOString(),terminal_status_verified:false,attempts:attempt};
+ }
 }
