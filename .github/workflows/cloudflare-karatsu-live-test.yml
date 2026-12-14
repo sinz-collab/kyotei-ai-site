@@ -1,0 +1,152 @@
+name: Cloudflare Karatsu live split pilot
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-karatsu-live-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify current Karatsu live data through separate Workers
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          planner="kyotei-split-plan-$GITHUB_RUN_ID"
+          collector="kyotei-split-collect-$GITHUB_RUN_ID"
+          tmp=$(mktemp -d)
+          p_created=0
+          c_created=0
+          cleanup(){
+            local rc=0
+            if [ "$p_created" = 1 ]; then
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$planner" | jq -e '.success == true' >/dev/null || rc=1
+            fi
+            if [ "$c_created" = 1 ]; then
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$collector" | jq -e '.success == true' >/dev/null || rc=1
+            fi
+            rm -rf "$tmp"
+            echo "Temporary Worker cleanup status: $rc"
+            return "$rc"
+          }
+          trap cleanup EXIT
+          for name in "$planner" "$collector"; do
+            code=$(curl -sS --max-time 20 -o "$tmp/existing.json" -w '%{http_code}' -H "$auth" "$root/$name")
+            [[ "$code" == 404 ]] || exit 1
+          done
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          expiry=$(($(date +%s)+720))
+          cp cloudflare-collector/{live-refresh,national-deadlines,dynamic-deadlines,ashiya-karatsu}.mjs "$tmp/"
+          cat > "$tmp/collector.js" <<'JS'
+          import {canCollect} from "./live-refresh.mjs";
+          import {collectAshiyaKaratsu} from "./ashiya-karatsu.mjs";
+          export default {async fetch(req){
+            if(Date.now()/1000>__EXPIRY__||req.method!=="POST"||req.headers.get("x-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const {job}=await req.json();
+            if(job.venue!=="karatsu"||!canCollect(job,new Date()))return Response.json({accepted:false,reason:"outside_window"},{status:409});
+            const data=await collectAshiyaKaratsu(job.venue,job.date.replace(/-/g,""),job.race_no);
+            const accepted=canCollect(job,new Date())&&data.complete&&data.before_complete;
+            console.log("split-collector",JSON.stringify({race:job.race_no,deadline:job.deadline,before:data.before.length,original:data.original.length,accepted}));
+            return Response.json({accepted,source:"cloudflare",trigger:"manual",fetched_at:new Date().toISOString(),data});
+          }};
+          JS
+          cat > "$tmp/planner.js" <<'JS'
+          import {refreshLiveJob} from "./live-refresh.mjs";
+          export default {async fetch(req,env){
+            if(Date.now()/1000>__EXPIRY__||req.method!=="POST"||req.headers.get("x-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const res=await fetch("https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/manifest.json",{cache:"no-store",signal:AbortSignal.timeout(10000)});
+            if(!res.ok)throw Error("manifest unavailable");
+            const m=await res.json(),v=m.venues.find(x=>x.venue==="karatsu"&&x.open===true);
+            const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+            if(m.date!==date||v?.date!==date)return Response.json({reason:"no_current_manifest"},{status:409});
+            const result=await refreshLiveJob({venue:"karatsu",date,deadlines:v.deadlines,fetched_at:m.updatedAt});
+            if(!result.accepted||result.job.action!=="collect")return Response.json({reason:"no_eligible_race",job:result.job},{status:409});
+            const downstream=await env.COLLECTOR.fetch("https://internal.invalid/collect",{method:"POST",headers:{"x-key":"__NONCE__","content-type":"application/json"},body:JSON.stringify({job:result.job})});
+            console.log("split-planner",downstream.status);
+            return Response.json({job:result.job,changes:result.changes,downstream:await downstream.json()},{status:downstream.status});
+          }};
+          JS
+          sed -i "s/__NONCE__/$nonce/g;s/__EXPIRY__/$expiry/g" "$tmp/"{planner,collector}.js
+          jq -n '{main_module:"collector.js",compatibility_date:"2026-12-14"}' > "$tmp/c.json"
+          jq -n --arg svc "$collector" '{main_module:"planner.js",compatibility_date:"2026-12-14",bindings:[{type:"service",name:"COLLECTOR",service:$svc}]}' > "$tmp/p.json"
+          upload(){
+            local name="$1" module="$2" meta="$3"
+            curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/$meta;type=application/json" -F "$module=@$tmp/$module;type=application/javascript+module" -F "live-refresh.mjs=@$tmp/live-refresh.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@$tmp/national-deadlines.mjs;type=application/javascript+module" -F "dynamic-deadlines.mjs=@$tmp/dynamic-deadlines.mjs;type=application/javascript+module" -F "ashiya-karatsu.mjs=@$tmp/ashiya-karatsu.mjs;type=application/javascript+module" "$root/$name" | jq -e '.success == true' >/dev/null
+          }
+          upload "$collector" collector.js c.json
+          c_created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$collector/subdomain" | jq -e '.success == true' >/dev/null
+          upload "$planner" planner.js p.json
+          p_created=1
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]] || exit 1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/$planner/subdomain" | jq -e '.success == true' >/dev/null
+          for name in "$planner" "$collector"; do
+            curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/$name/tails" > "$tmp/$name.tail"
+            url=$(jq -er '.result.url' "$tmp/$name.tail")
+            echo "::add-mask::$url"
+            TAIL_URL="$url" timeout 90s node --input-type=module -e '
+              const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
+              ws.onmessage=async e=>{try{const j=JSON.parse(typeof e.data==="string"?e.data:await e.data.text());if(JSON.stringify(j.logs??[]).includes("split-"))console.log(JSON.stringify({cpu:j.cpuTime,wall:j.wallTime,outcome:j.outcome,logs:j.logs}));}catch{}};
+            ' > "$tmp/$name.metrics" 2>&1 &
+          done
+          sleep 5
+          ok=0
+          for attempt in 1 2 3; do
+            code=$(curl -sS --max-time 60 -o "$tmp/result.json" -w '%{http_code}' -X POST -H "x-key: $nonce" "https://$planner.$sub.workers.dev/") || code=000
+            echo "Attempt $attempt HTTP $code"
+            if [[ -s "$tmp/result.json" ]]; then jq -c . "$tmp/result.json" || true; fi
+            if [[ "$code" == 200 ]] && jq -e '.downstream.accepted==true and .downstream.source=="cloudflare" and .downstream.data.before_complete==true and .downstream.data.complete==true' "$tmp/result.json" >/dev/null; then ok=1; break; fi
+            if [[ "$attempt" != 3 ]]; then sleep 20; fi
+          done
+          [[ "$ok" == 1 ]]
+          day=$(jq -er '.job.date' "$tmp/result.json")
+          race=$(jq -er '.job.race_no' "$tmp/result.json")
+          printf -v rr '%02d' "$race"
+          for kind in exhibition original_exhibition; do
+            code=$(curl -sS --max-time 20 -o "$tmp/$kind.json" -w '%{http_code}' "https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/$day/karatsu/$rr/$kind.json")
+            echo "VPS $kind HTTP $code"
+            [[ "$code" == 200 ]] || { echo "VPS reference not yet available; comparison pending"; exit 1; }
+          done
+          python - "$tmp" <<'PY'
+          import json,sys,pathlib
+          p=pathlib.Path(sys.argv[1])
+          d=json.loads((p/"result.json").read_text())["downstream"]["data"]
+          a={r["lane"]:r for r in d["before"]}
+          o={r["lane"]:r for r in d["original"]}
+          for name,keys in [("exhibition",["player_id","exhibition_course","start_time","exhibition_time","tilt"]),("original_exhibition",["lap_time","turn_time","straight_time"])]:
+              ref=json.loads((p/(name+".json")).read_text())["data"]["entries"]
+              assert len(ref)==len(a)==len(o)==6
+              n=sum(({**a[r["lane"]],**o[r["lane"]]})[k]==r[k] for r in ref for k in keys)
+              print(name,"match",n,"/",6*len(keys))
+              assert n==6*len(keys)
+          PY
+          wait || true
+          for name in "$planner" "$collector"; do
+            cat "$tmp/$name.metrics"
+            jq -es 'length>0 and all(.[]; .outcome=="ok" and (.cpu|type)=="number" and .cpu<=10)' "$tmp/$name.metrics"
+            id=$(jq -er '.result.id' "$tmp/$name.tail")
+            curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/$name/tails/$id" | jq -e '.success == true' >/dev/null
+          done
+          echo "Current live manual probe only; no scheduled collection or persistent writes."
