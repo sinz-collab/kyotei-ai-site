@@ -46,6 +46,9 @@ export async function collectKyushu(venue,date,race){
     page=await p.text();
     const vars=["prmD","targetD","prmR"].map(k=>page.match(new RegExp("\\b"+k+"\\s*=\\s*[\"']([^\"']*)[\"']"))?.[1]??null);
     if(vars.some(x=>x===null)||vars[2]!=="&race="+race||/[<>\s]/.test(vars.join("")))throw Error("query identity mismatch");
+    // An empty date query is an unverified current-event page, not the requested race.
+    if(!vars[0]&&!vars[1])throw Error("Fukuoka date parameters unavailable (event closed or unpublished)");
+    if(!vars.join("").includes(date))throw Error("Fukuoka query date not verified");
     url=root+"ajax/ajax_cyokuzen.php?"+vars.join("");
   }
   const r=await fetch(url,{headers:headers(venue==="fukuoka"?root+"index.php?page=yosou-cyokuzen&race="+race:root),signal:AbortSignal.timeout(12000)});
