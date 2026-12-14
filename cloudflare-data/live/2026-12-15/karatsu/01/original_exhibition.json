@@ -1,0 +1,76 @@
+{
+  "source": "cloudflare",
+  "trigger": "scheduled",
+  "venue": "karatsu",
+  "date": "2026-12-15",
+  "race_no": 1,
+  "deadline": "08:43",
+  "complete": true,
+  "fetched_at": "2026-12-14T23:36:12.941Z",
+  "evidence_run_id": 49416523323,
+  "scheduled_at": "2026-12-14T23:36:02.000Z",
+  "data": {
+    "entries": [
+      {
+        "lane": 1,
+        "player_id": 3995,
+        "tilt": -0.5,
+        "exhibition_time": 6.78,
+        "lap_time": 36.63,
+        "turn_time": 5.37,
+        "straight_time": 7.9,
+        "exhibition_rating": 4
+      },
+      {
+        "lane": 2,
+        "player_id": 4951,
+        "tilt": -0.5,
+        "exhibition_time": 6.74,
+        "lap_time": 36.8,
+        "turn_time": 5.47,
+        "straight_time": 7.8,
+        "exhibition_rating": 4
+      },
+      {
+        "lane": 3,
+        "player_id": 4731,
+        "tilt": -0.5,
+        "exhibition_time": 6.85,
+        "lap_time": 36.43,
+        "turn_time": 5.5,
+        "straight_time": 7.73,
+        "exhibition_rating": 4
+      },
+      {
+        "lane": 4,
+        "player_id": 3370,
+        "tilt": 0,
+        "exhibition_time": 6.74,
+        "lap_time": 36.7,
+        "turn_time": 5.57,
+        "straight_time": 7.93,
+        "exhibition_rating": 4
+      },
+      {
+        "lane": 5,
+        "player_id": 4735,
+        "tilt": 0,
+        "exhibition_time": 6.83,
+        "lap_time": 36.77,
+        "turn_time": 5.97,
+        "straight_time": 7.87,
+        "exhibition_rating": 5
+      },
+      {
+        "lane": 6,
+        "player_id": 5492,
+        "tilt": -0.5,
+        "exhibition_time": 6.78,
+        "lap_time": 37.3,
+        "turn_time": 5.7,
+        "straight_time": 7.77,
+        "exhibition_rating": 4
+      }
+    ]
+  }
+}
