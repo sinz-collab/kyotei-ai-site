@@ -1,0 +1,53 @@
+name: Inspect Cloudflare Pages configuration (read only)
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-pages-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check Pages project and published configuration without changing anything
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          code=$(curl -sS --max-time 20 -H "$auth" -o "$tmp/project.json" -w '%{http_code}' "$api/accounts/$CF_ACCOUNT/pages/projects/kyotei-ai-site")
+          echo "Pages project HTTP: $code"
+          if [[ "$code" == 200 ]]; then
+            jq -e '.success == true' "$tmp/project.json" >/dev/null
+            jq '.result | {name,subdomain,production_branch,source_type:.source.type,source_branch:.source.config.production_branch,preview_branch_includes:.source.config.preview_branch_includes,latest_branch:.latest_deployment.deployment_trigger.metadata.branch,latest_commit:.latest_deployment.deployment_trigger.metadata.commit_hash}' "$tmp/project.json"
+          else
+            jq '{success,errors:[.errors[]?|{code}]}' "$tmp/project.json"
+            echo "Pages permission or project lookup not verified; no changes attempted"
+          fi
+          for path in index.html config.js cloudflare-status.html; do
+            code=$(curl -LsS --max-time 20 -o "$tmp/$path" -w '%{http_code}' "https://kyotei-ai-site.pages.dev/$path?inspect=$GITHUB_RUN_ID")
+            echo "$path HTTP $code"
+          done
+          python - "$tmp" <<'PY'
+          import pathlib,sys,re
+          p=pathlib.Path(sys.argv[1])
+          h=(p/"index.html").read_text()
+          c=(p/"config.js").read_text()
+          s=(p/"cloudflare-status.html").read_text()
+          print("Published build:",re.findall(r'var build = "([^"]+)"',h))
+          print("Production GitHub reference present:", "raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data" in c)
+          print("Independent data root present:", "cloudflare-data" in c)
+          print("Status page marker present:", "Cloudflare 自動取得状況" in s)
+          PY
