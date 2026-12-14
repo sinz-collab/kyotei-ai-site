@@ -1,0 +1,94 @@
+name: Cloudflare Toda shadow adapter test
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-toda-shadow.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run shadow adapter and compare published values
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-data-test-49190617345"
+          base="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          enabled=0
+          cleanup() {
+            if [ "$enabled" = 1 ]; then
+              curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null || { echo 'WARNING: test route cleanup failed'; return 1; }
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er 'select(.success == true) | .result.subdomain | select(type=="string" and length>0)')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]] || exit 1
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
+          cp cloudflare-collector/toda.mjs "$tmp/worker.js"
+          cat >> "$tmp/worker.js" <<'JS'
+          export default {async fetch(request){
+            if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const t=Date.now();
+            const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
+            try{return Response.json({date,results:await collectToda(date),elapsed_ms:Date.now()-t},{headers:{"Cache-Control":"no-store"}});}
+            catch(e){return Response.json({error:String(e)},{status:502});}
+          }};
+          JS
+          sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          enabled=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
+          sleep 5
+          curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" "https://$name.$sub.workers.dev/" > "$tmp/result.json"
+          jq . "$tmp/result.json"
+          python - "$tmp/result.json" <<'PY'
+          import json, sys, urllib.request
+          j=json.load(open(sys.argv[1]))
+          assert len(j["results"])==2
+          total=0
+          mismatches=[]
+          for doc in j["results"]:
+              assert doc["complete"], doc
+              date=doc["date"]
+              race=doc["race_no"]
+              root=f"https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/{date}/toda/{race:02d}/"
+              old={}
+              for kind in ("original_exhibition","exhibition"):
+                  with urllib.request.urlopen(root+kind+".json",timeout=15) as res:
+                      pub=json.load(res)
+                  assert pub["date"]==date and pub["race_no"]==race and pub["venue"]=="toda" and pub["complete"]
+                  assert sorted(x["lane"] for x in pub["data"]["entries"])==list(range(1,7))
+                  for row in pub["data"]["entries"]:
+                      old.setdefault(row["lane"],{}).update(row)
+              for row in doc["data"]["entries"]:
+                  for key in ("exhibition_time","lap_time","turn_time","straight_time","tilt"):
+                      val=old[row["lane"]].get(key)
+                      if val is None or row[key] is None or float(val)!=row[key]:
+                          mismatches.append([race,row["lane"],key,row[key],val])
+                      total+=1
+          print(json.dumps({"compared":total,"mismatches":mismatches,"matched":total-len(mismatches)},ensure_ascii=False))
+          assert total==60 and not mismatches
+          PY
