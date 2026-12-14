@@ -1,0 +1,75 @@
+name: Cloudflare official data fetch test
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-data-fetch-test.yml']
+permissions: {}
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Run isolated historical fetch probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-data-test-49190617345"
+          base="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          enabled=0
+          cleanup() {
+            if [ "$enabled" = 1 ]; then
+              curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null || { echo 'WARNING: test route cleanup failed'; return 1; }
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er 'select(.success == true) | .result.subdomain | select(type=="string" and length>0)')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]] || exit 1
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
+          cat > "$tmp/worker.js" <<'JS'
+          export default {
+            async fetch(request) {
+              if (request.method !== "POST" || request.headers.get("x-probe-key") !== "__NONCE__") return new Response("Not found",{status:404});
+              const results=[];
+              for (const [kind, markers] of [
+                ["racelist",["ボートレーサー","モーター","全国"]],
+                ["beforeinfo",["展示タイム","スタート展示"]],
+                ["raceresult",["レースタイム","3連単"]]
+              ]) {
+                const start=Date.now();
+                try {
+                  const response=await fetch("https://www.boatrace.jp/owpc/pc/race/"+kind+"?hd=20261126&jcd=03&rno=2",{signal:AbortSignal.timeout(12000)});
+                  const html=await response.text();
+                  results.push({kind,status:response.status,chars:html.length,markers:markers.map(m=>html.includes(m)),elapsedMs:Date.now()-start});
+                } catch { results.push({kind,error:"fetch failed",elapsedMs:Date.now()-start}); }
+              }
+              return Response.json({sample:"20261126-03-2",results},{headers:{"Cache-Control":"no-store"}});
+            }
+          };
+          JS
+          sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          enabled=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
+          sleep 5
+          curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" "https://$name.$sub.workers.dev/" > "$tmp/result.json"
+          jq . "$tmp/result.json"
+          jq -e '(.results|length)==3 and all(.results[]; .status==200 and all(.markers[]; .==true))' "$tmp/result.json" >/dev/null
+          echo 'Historical source fetch and marker checks passed.'
