@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Run shadow adapter and compare published values
+      - name: Run official original and start exhibition adapters
         shell: bash
         run: |
           set -euo pipefail
@@ -53,7 +53,7 @@ jobs:
             if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
             const t=Date.now();
             const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
-            try{return Response.json({date,results:await collectToda(date),elapsed_ms:Date.now()-t},{headers:{"Cache-Control":"no-store"}});}
+            try{return Response.json({date,results:await collectToda(date),before:await Promise.all([1,2].map(r=>collectTodaBefore(date,r))),elapsed_ms:Date.now()-t},{headers:{"Cache-Control":"no-store"}});}
             catch(e){return Response.json({error:String(e)},{status:502});}
           }};
           JS
@@ -90,5 +90,25 @@ jobs:
                           mismatches.append([race,row["lane"],key,row[key],val])
                       total+=1
           print(json.dumps({"compared":total,"mismatches":mismatches,"matched":total-len(mismatches)},ensure_ascii=False))
+          assert total==60 and not mismatches
+          total=0
+          mismatches=[]
+          for doc in j["before"]:
+              assert doc["complete"],doc
+              date=doc["date"]
+              race=doc["race_no"]
+              root=f"https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/{date}/toda/{race:02d}/"
+              with urllib.request.urlopen(root+"exhibition.json",timeout=15) as res:
+                  pub=json.load(res)
+              assert pub["date"]==date and pub["race_no"]==race and pub["venue"]=="toda" and pub["complete"]
+              old={x["lane"]:x for x in pub["data"]["entries"]}
+              assert sorted(old)==list(range(1,7))
+              for row in doc["entries"]:
+                  for key in ("player_id","exhibition_course","start_time","exhibition_time","tilt"):
+                      val=old[row["lane"]].get(key)
+                      if val is None or row[key] is None or float(val)!=row[key]:
+                          mismatches.append([race,row["lane"],key,row[key],val])
+                      total+=1
+          print(json.dumps({"before_compared":total,"before_mismatches":mismatches,"before_matched":total-len(mismatches)},ensure_ascii=False))
           assert total==60 and not mismatches
           PY
