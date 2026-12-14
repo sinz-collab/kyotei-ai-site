@@ -1,0 +1,83 @@
+name: Cloudflare original exhibition source test
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-original-exhibition-test.yml']
+permissions: {}
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Inspect three official venue sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-data-test-49190617345"
+          base="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          enabled=0
+          cleanup() {
+            if [ "$enabled" = 1 ]; then
+              curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null || { echo 'WARNING: test route cleanup failed'; return 1; }
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er 'select(.success == true) | .result.subdomain | select(type=="string" and length>0)')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]] || exit 1
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
+          cat > "$tmp/worker.js" <<'JS'
+          export default {
+            async fetch(request) {
+              if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
+              const start=Date.now();
+              const sources=[["wakamatsu","https://www.wmb.jp/sp/"],["toda","https://www.boatrace-toda.jp/"],["fukuoka","https://boatrace-fukuoka.com/sp/index.php?page=yosou-cyokuzen"]];
+              const results=await Promise.all(sources.map(async ([venue,url])=>{
+                const t=Date.now();
+                try {
+                  const res=await fetch(url,{signal:AbortSignal.timeout(20000)});
+                  const html=await res.text();
+                  const tables=[],scripts=[],links=[];
+                  let table=null,row=null;
+                  const clean=s=>s.replace(/\s+/g," ").trim();
+                  const parser=new HTMLRewriter()
+                    .on("table",{element(){table=[];tables.push(table);}})
+                    .on("tr",{element(){if(table){row=[];table.push(row);}}})
+                    .on("td,th",{element(){if(row)row.push("");},text(v){if(row&&row.length)row[row.length-1]+=v.text;}})
+                    .on("script[src]",{element(e){const u=e.getAttribute("src");if(u)scripts.push(u.slice(0,250));}})
+                    .on("a[href]",{element(e){const u=e.getAttribute("href");if(u&&/tenji|cyoku|choku|race|data|yosou/i.test(u))links.push(u.slice(0,250));}});
+                  await parser.transform(new Response(html,{headers:{"Content-Type":"text/html; charset=utf-8"}})).text();
+                  const relevant=tables.map(t=>t.map(r=>r.map(clean))).filter(t=>t.some(r=>/一周|1周|１周|まわり足|回り足|直線タイム|オリジナル展示/.test(r.join(" "))));
+                  return {venue,status:res.status,chars:html.length,elapsedMs:Date.now()-t,tables:relevant.slice(0,4).map(t=>t.slice(0,24).map(r=>r.map(v=>v.slice(0,100)))),scripts:[...new Set(scripts)].slice(0,35),links:[...new Set(links)].slice(0,35)};
+                }catch(e){return {venue,error:String(e).slice(0,160),elapsedMs:Date.now()-t};}
+              }));
+              return Response.json({elapsedMs:Date.now()-start,results},{headers:{"Cache-Control":"no-store"}});
+            }
+          };
+          JS
+          sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          enabled=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
+          sleep 5
+          curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" "https://$name.$sub.workers.dev/" > "$tmp/result.json"
+          jq . "$tmp/result.json"
+          jq -e '(.results|length)==3 and all(.results[]; .status==200)' "$tmp/result.json" >/dev/null
+          echo 'Venue connectivity passed; original exhibition values require review.'
