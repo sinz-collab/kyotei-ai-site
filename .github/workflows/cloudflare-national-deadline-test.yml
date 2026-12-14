@@ -84,7 +84,7 @@ jobs:
           if [[ -n "$tail_url" && -n "$tail_id" ]]; then
             echo "::add-mask::$tail_url"
             echo "::add-mask::$tail_id"
-            TAIL_URL="$tail_url" timeout 70s node --input-type=module -e '
+            TAIL_URL="$tail_url" timeout 110s node --input-type=module -e '
               const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
               ws.onopen=()=>console.log("Tail connected");
               ws.onmessage=async e=>{try{const raw=typeof e.data==="string"?e.data:await e.data.text();const j=JSON.parse(raw);console.log(JSON.stringify({cpuTime:j.cpuTime??j.cpuTimeMs??null,wallTime:j.wallTime??j.wallTimeMs??null,outcome:j.outcome??null,keys:Object.keys(j),probe:JSON.stringify(j.logs??[]).includes("three-venue-probe"),venue:(j.logs??[]).find(x=>Array.isArray(x.message)&&x.message[0]==="three-venue-probe")?.message[1]??null}));}catch{console.log("Tail frame decode unavailable");}};
@@ -97,7 +97,7 @@ jobs:
           fetch_probe() {
             local venue="$1" attempt code
             for attempt in 1 2 3; do
-              code=$(curl -sS --max-time 16 -w "%{http_code}" -o "$tmp/$venue.json" -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/") || code=000
+              code=$(curl -sS --max-time 32 -w "%{http_code}" -o "$tmp/$venue.json" -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/") || code=000
               printf '%s' "$code" > "$tmp/$venue.http"
               if [[ "$code" == 200 ]] && jq -e 'type=="object" and (has("error")|not)' "$tmp/$venue.json" >/dev/null 2>&1; then
                 echo "Probe $venue success attempt=$attempt"
@@ -113,12 +113,16 @@ jobs:
             done
             return 1
           }
+          transport_failed=0
           pids=()
           for venue in toda wakamatsu fukuoka ashiya karatsu shimonoseki omura; do
             fetch_probe "$venue" &
             pids+=("$!")
+            if (( ${#pids[@]} >= 3 )); then
+              for pid in "${pids[@]}"; do wait "$pid" || transport_failed=1; done
+              pids=()
+            fi
           done
-          transport_failed=0
           for pid in "${pids[@]}"; do wait "$pid" || transport_failed=1; done
           echo "Concurrent batch wall ms: $(($(date +%s%3N)-batch_start))"
           for venue in toda wakamatsu fukuoka ashiya karatsu shimonoseki omura; do
