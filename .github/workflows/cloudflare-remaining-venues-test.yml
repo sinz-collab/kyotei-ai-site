@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Inspect existing BOATERS exhibition and original tabs separately
+      - name: Compare historical fallback exhibition values
         shell: bash
         run: |
           set -euo pipefail
@@ -51,24 +51,41 @@ jobs:
           export default {async fetch(request){
             if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
             const venue=request.headers.get("x-venue"),t=Date.now();
-            const fixtures={"shimonoseki":["2026-12-13",1],"omura":["2026-12-04",11]};
+            const fixtures={shimonoseki:["2026-12-13",1],omura:["2026-12-04",11]};
             const [name,kind]=venue.split("-");
             if(!fixtures[name]||!["before","original"].includes(kind))return new Response("invalid fixture",{status:400});
-            const [date,race]=fixtures[name];
-            const url="https://boaters-boatrace.com/race/"+name+"/"+date+"/"+race+"R/last-minute"+(kind==="original"?"?last-minute-content=original-tenji":"");
+            const [date,race]=fixtures[name],base="https://boaters-boatrace.com/race/"+name+"/"+date+"/"+race+"R/last-minute";
+            const url=base+(kind==="original"?"?last-minute-content=original-tenji":"");
             try{
               const r=await fetch(url,{signal:AbortSignal.timeout(15000)}),h=await r.text();
+              if(!r.ok||!h.includes('rel="canonical" href="'+base+'"'))throw Error("HTTP or canonical mismatch");
               const clean=s=>s.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<style\b[\s\S]*?<\/style>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ").replace(/\s+/g," ").trim().normalize("NFKC");
-              const plain=clean(h),i=plain.indexOf("直前情報 オリジナル展示");
-              const anchors=[...h.matchAll(/(?:展示タイム|展示\s*タイム|一周|回り足|まわり足|スタート展示|田代|馬袋)/g)].slice(0,14).map(m=>h.slice(Math.max(0,m.index-200),m.index+650));
-              const structured=[];
-              for(const key of ["exhibitionTime","exhibition_time","startTime","start_time","lapTime","lap_time","straightTime","turnTime","originalTenji","original-tenji","racerId","racer_id","startTiming","raceDate"]){
-                const pos=h.indexOf(key);
-                if(pos>=0)structured.push({key,context:h.slice(Math.max(0,pos-90),pos+240)});
+              const plain=clean(h),i=plain.indexOf("直前情報 オリジナル展示"),p=plain.slice(i,i+4200);
+              if(i<0)throw Error("missing data section");
+              const ids=new Map(),names=new Map();
+              for(const m of h.matchAll(/"__typename":"CrawledRaceRacer","id":"\d+","name":"([^"]+)","rank":"[AB][12]","boatNumber":([1-6]),"regN":(\d{4})/g)){
+                const lane=+m[2],id=+m[3];if(ids.has(lane)&&ids.get(lane)!==id)throw Error("ambiguous racer identity");
+                ids.set(lane,id);names.set(lane,m[1].normalize("NFKC").replace(/\s/g,""));
               }
-              const canonical=h.match(/<link[^>]+rel=["']canonical["'][^>]+>/i)?.[0]??null;
+              const valid=rows=>rows.length===6&&rows.map(x=>x.lane).sort().join(",")==="1,2,3,4,5,6"&&rows.every(x=>Number.isInteger(x.player_id));
+              let rows,weather=null;
+              if(kind==="before"){
+                const split=p.split("スタート情報 枠 並び ST");
+                if(split.length!==2)throw Error("missing start section");
+                const re=/(?:^|\s)([1-6])\s+(.+?)\s+[AB][12]\s+(?:-|[\d.]+\s*kg)\s+[\d.]+\s*kg\s+(\d+\.\d+)\s+(-?\d+\.\d+)\s+.*?(?=\s[1-6]\s+\S|直前情報について|$)/g;
+                const a=[...split[0].matchAll(re)].map(m=>({lane:+m[1],name:m[2].replace(/\s/g,""),player_id:ids.get(+m[1]),exhibition_time:+m[3],tilt:+m[4]}));
+                const starts=[...split[1].split("水面気象情報")[0].matchAll(/([1-6])\s+(F?\.\d{2})(?=\s|$)/g)];
+                rows=a.map(x=>{const j=starts.findIndex(m=>+m[1]===x.lane),v=starts[j]?.[2];if(x.name!==names.get(x.lane)||j<0)throw Error("racer/start mismatch");return {...x,exhibition_course:j+1,start_time:Number(v.replace(/^F/,"-"))};});
+                if(starts.length!==6)throw Error("missing starts");
+                const w=split[1].match(/水面気象情報 風速 ([\d.]+) m\/s 風向 (\S+) 天候 (\S+) 気温 (-?[\d.]+) °C 波高 ([\d.]+) cm 水温 (-?[\d.]+) °C/);
+                if(w)weather={wind_speed:+w[1],wind_direction_text:w[2],weather:w[3],air_temperature:+w[4],wave_height:+w[5],water_temperature:+w[6],observation_date_verified:false};
+              }else{
+                const body=p.split("SUM理論")[0];
+                rows=[...body.matchAll(/(?:^|\s)([1-6])\s+(.+?)\s+[AB][12]\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)(?=\s|$)/g)].map(m=>{const lane=+m[1];if(m[2].replace(/\s/g,"")!==names.get(lane))throw Error("racer mismatch");return {lane,player_id:ids.get(lane),lap_time:+m[3],turn_time:+m[4],straight_time:+m[5],exhibition_time:+m[6]};});
+              }
+              if(!valid(rows))throw Error("incomplete rows");
               console.log("three-venue-probe",venue);
-              return Response.json({venue,date,race,kind,status:r.status,url:r.url,length:h.length,canonical,visible:i>=0?plain.slice(i,i+4200):plain.slice(0,2800),anchors,structured,elapsed_ms:Date.now()-t});
+              return Response.json({venue:name,date,race_no:race,kind,rows,weather,source:url,elapsed_ms:Date.now()-t});
             }catch(e){return Response.json({venue,error:String(e)},{status:502});}
           }};
           JS
@@ -110,14 +127,32 @@ jobs:
             curl -sS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq '{success}' || true
           fi
           python - "$tmp" <<'PY'
-          import json,sys,pathlib
+          import json,sys,pathlib,urllib.request
           root=pathlib.Path(sys.argv[1])
-          names=("shimonoseki-before","shimonoseki-original","omura-before","omura-original")
-          for name in names:
+          failures=[]
+          for name,date,race in (("shimonoseki","2026-12-13",1),("omura","2026-12-04",11)):
               try:
-                  d=json.loads((root/(name+".json")).read_text())
-                  print(json.dumps({"probe":name,"source_http":d.get("status"),"evidence_count":len(d.get("anchors",[])),"table_count":len(d.get("structured",[])),"error":d.get("error")},ensure_ascii=False))
-              except Exception as e:
-                  print(json.dumps({"probe":name,"error":str(e)}))
+                  old={}
+                  for kind in ("exhibition","original_exhibition"):
+                      with urllib.request.urlopen(f"https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/{date}/{name}/{race:02d}/{kind}.json",timeout=15) as r: p=json.load(r)
+                      assert p["complete"] and (p["venue"],p["date"],p["race_no"])==(name,date,race)
+                      for row in p["data"]["entries"]: old.setdefault(row["lane"],{}).update(row)
+                  actual={}
+                  for kind in ("before","original"):
+                      d=json.loads((root/(name+"-"+kind+".json")).read_text())
+                      assert (d["venue"],d["date"],d["race_no"])==(name,date,race)
+                      assert len(d["rows"])==6
+                      for row in d["rows"]:
+                          lane=row["lane"]
+                          assert all(actual.get(lane,{}).get(k,v)==v for k,v in row.items() if k!="name"), "tab disagreement"
+                          actual.setdefault(lane,{}).update(row)
+                  mismatch=[]
+                  for lane in range(1,7):
+                      for k in ("player_id","exhibition_course","start_time","tilt","exhibition_time","lap_time","turn_time","straight_time"):
+                          a=actual[lane].get(k); b=old[lane].get(k)
+                          if a is None or b is None or float(a)!=float(b): mismatch.append([lane,k,a,b])
+                  print(json.dumps({"venue":name,"compared":48,"matched":48-len(mismatch),"mismatches":mismatch,"passed":not mismatch},ensure_ascii=False))
+                  if mismatch: failures.append(name)
+              except Exception as e: failures.append(name); print(json.dumps({"venue":name,"error":str(e),"passed":False}))
+          assert not failures,failures
           PY
-          echo 'Discovery only; HTTP success is not data validation.'
