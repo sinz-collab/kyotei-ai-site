@@ -1,0 +1,127 @@
+name: Cloudflare scheduled live collection pilot
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-cron-live-pilot.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify scheduled live collection for one eligible venue without publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-cron-live-shadow-$GITHUB_RUN_ID"
+          base="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          created=0
+          cleanup() {
+            if [ "$created" = 1 ]; then
+              curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[]' "$base/schedules" | jq -e '.success == true' >/dev/null || echo 'WARNING: schedule removal failed'
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$base" | jq -e '.success == true' >/dev/null || { echo 'ERROR: temporary worker deletion failed'; return 1; }
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          existing=$(curl -sS --max-time 20 -o "$tmp/existing.json" -w '%{http_code}' -H "$auth" "$base")
+          if [ "$existing" != 404 ]; then echo "Abort: test worker name not confirmed unused ($existing)"; exit 1; fi
+          # A fixed expiry prevents continued scheduled work even if CI is interrupted.
+          expires=$(($(date +%s)+1200))
+          printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
+          cp cloudflare-collector/{live-plan,kyushu,ashiya-karatsu,boaters,toda}.mjs "$tmp/"
+          cat > "$tmp/worker.js" <<'JS'
+          import {planLive} from "./live-plan.mjs";
+          import {collectKyushu} from "./kyushu.mjs";
+          import {collectAshiyaKaratsu} from "./ashiya-karatsu.mjs";
+          import {collectBoaters} from "./boaters.mjs";
+          import {collectTodaBefore} from "./toda.mjs";
+          export default {
+            async fetch(){return new Response("Not found",{status:404});},
+            async scheduled(event){
+              if(Date.now()/1000>__EXPIRY__)return;
+              if(event.cron!=="*/3 * * * *")throw Error("unexpected cron expression");
+              const r=await fetch("https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/manifest.json",{signal:AbortSignal.timeout(10000)});
+              if(!r.ok)throw Error("manifest HTTP "+r.status);
+              const manifest=await r.json(),plan=planLive(manifest,new Date(event.scheduledTime));
+              // Pilot: one eligible venue per invocation, no writes, no past-race polling.
+              const job=plan.jobs.find(j=>j.venue==="wakamatsu")??plan.jobs[0];
+              if(!job){console.log("cron-live-idle",JSON.stringify(plan));return;}
+              const deadline=Date.parse(job.date+"T"+job.deadline+":00+09:00");
+              if(Date.now()>=deadline){console.log("cron-live-idle","deadline already passed");return;}
+              const date=job.date.replace(/-/g,""),race=job.race_no,v=job.venue;
+              let d,valid=false;
+              try{
+                if(["wakamatsu","fukuoka"].includes(v))d=await collectKyushu(v,date,race);
+                else if(["ashiya","karatsu"].includes(v))d=await collectAshiyaKaratsu(v,date,race);
+                else if(v==="toda"){
+                  const x=await collectTodaBefore(date,race);
+                  d={venue:v,date:job.date,race_no:race,before:x.entries,before_complete:x.complete,source:x.sources};
+                }else{
+                  const x=await collectBoaters(v,job.date,race,"before");
+                  d={venue:v,date:job.date,race_no:race,before:x.rows,before_complete:true,source:x.source};
+                }
+                const rows=d.before??[];
+                valid=d.venue===v&&String(d.date).replace(/-/g,"")===date&&d.race_no===race&&d.before_complete===true&&rows.length===6&&rows.map(x=>x.lane).sort().join(",")==="1,2,3,4,5,6"&&rows.map(x=>x.exhibition_course).sort().join(",")==="1,2,3,4,5,6"&&rows.every(x=>Number.isInteger(x.player_id)&&Number.isFinite(x.start_time));
+                if(["wakamatsu","fukuoka","ashiya","karatsu"].includes(v))valid=valid&&d.complete===true&&d.original?.length===6;
+                if(Date.now()>=deadline)valid=false;
+                console.log(valid?"cron-live-complete":"cron-live-incomplete",JSON.stringify({job,valid,rows:rows.length,originalRows:d.original?.length??0,source:d.source??d.sources,elapsed:Date.now()-event.scheduledTime}));
+              }catch(e){console.log("cron-live-incomplete",JSON.stringify({job,error:String(e)}));}
+
+            }
+          };
+          JS
+          sed -i "s/__EXPIRY__/$expires/" "$tmp/worker.js"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" -F "live-plan.mjs=@$tmp/live-plan.mjs;type=application/javascript+module" -F "kyushu.mjs=@$tmp/kyushu.mjs;type=application/javascript+module" -F "ashiya-karatsu.mjs=@$tmp/ashiya-karatsu.mjs;type=application/javascript+module" -F "boaters.mjs=@$tmp/boaters.mjs;type=application/javascript+module" -F "toda.mjs=@$tmp/toda.mjs;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[{"cron":"*/3 * * * *"}]' "$base/schedules" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$base/schedules" | jq -e '.success == true and ([.result | .. | objects | .cron? | select(type=="string")] | index("*/3 * * * *") != null)' >/dev/null
+          echo 'Cron registration verified. Checking scheduled events through Cloudflare tail.'
+          # Tail sessions may expire; renew them in bounded windows.
+          for attempt in 1 2 3 4; do
+            curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$base/tails" > "$tmp/tail.json"
+            tail_id=$(jq -er '.result.id' "$tmp/tail.json")
+            tail_url=$(jq -er '.result.url' "$tmp/tail.json")
+            echo "::add-mask::$tail_id"
+            echo "::add-mask::$tail_url"
+            TAIL_URL="$tail_url" timeout 240s node --input-type=module -e '
+              const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
+              ws.onmessage=async e=>{
+                try {
+                  const raw=typeof e.data==="string"?e.data:await e.data.text();
+                  const j=JSON.parse(raw);
+                  if(JSON.stringify(j.logs??[]).includes("cron-live-")){
+                    console.log(JSON.stringify({event:j.event,outcome:j.outcome,cpuTime:j.cpuTime??null,wallTime:j.wallTime??null,logs:j.logs}));
+                    if(j.outcome==="ok"&&typeof j.cpuTime==="number"&&j.cpuTime<=10&&JSON.stringify(j.logs??[]).includes("cron-live-complete")){ws.close();process.exit(0);}
+                  }
+                }catch{}
+              };
+              ws.onerror=()=>process.exit(2);
+              ws.onclose=()=>process.exit(2);
+            ' > "$tmp/metrics.txt" 2>&1 && ok=1 || ok=0
+            cat "$tmp/metrics.txt"
+            curl -fsS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq -e '.success == true' >/dev/null || true
+            if [ "$ok" = 1 ]; then echo 'Actual scheduled collection confirmed'; exit 0; fi
+          done
+          echo 'No complete eligible live collection observed within bounded window; inspect idle or incomplete logs'
+          exit 1
