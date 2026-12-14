@@ -1,0 +1,146 @@
+name: Cloudflare official deadline source discovery
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-deadline-discovery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect official schedule sources without production writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-data-test-49190617345"
+          base="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          enabled=0
+          cleanup() {
+            if [ "$enabled" = 1 ]; then
+              curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null || { echo 'WARNING: test route cleanup failed'; return 1; }
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er 'select(.success == true) | .result.subdomain | select(type=="string" and length>0)')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]] || exit 1
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
+          cat > "$tmp/worker.js" <<'JS'
+          const fixtures={
+            toda:["20261214","https://www.boatrace-toda.jp/xml/kaisai/20261214/race_table_01.xml"],
+            wakamatsu:["20261214","https://www.wmb.jp/sp/index.php?page=yosou-yosou"],
+            fukuoka:["20261214","https://boatrace-fukuoka.com/sp/index.php?page=yosou-cyokuzen&race=1"],
+            ashiya:["20261214","https://www.boatrace-ashiya.com/sp/index.php?page=yosou-yosou"],
+            karatsu:["20261214","https://www.boatrace-karatsu.jp/modules/yosou/group-cyokuzen.php?day=20261214&race=1&if=1&kind=1"],
+            shimonoseki:["20261213","https://www.boatrace-shimonoseki.jp/modules/raceinfo/?page=index_raceindex&targetday=20261213"],
+            omura:["20261204","https://pic.omurakyotei.jp/yosou/chokuzen.php?day=20261204&race=11"]
+          };
+          const tag=(s,k)=>s.match(new RegExp("<"+k+">([\\s\\S]*?)</"+k+">","i"))?.[1]?.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim()??null;
+          export default {async fetch(request){
+            if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const venue=request.headers.get("x-venue");
+            if(venue==="health")return Response.json({ready:true,version:"__NONCE__"});
+            if(!fixtures[venue])return new Response("invalid venue",{status:400});
+            const [date,url]=fixtures[venue];
+            try{
+              const r=await fetch(url,{signal:AbortSignal.timeout(12000)}),html=await r.text();
+              const plain=html.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<style\b[\s\S]*?<\/style>/gi," ").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().normalize("NFKC");
+              const hints=[...plain.matchAll(/締切|締め切り|発売終了|発走予定/g)].slice(0,12).map(m=>plain.slice(Math.max(0,m.index-60),m.index+250));
+              const links=[...html.matchAll(/(?:href|src)=["']([^"']+)["']/gi)].map(m=>m[1]).filter(x=>/race|yosou|schedule|deadline|chokuzen|time/i.test(x)).slice(0,25);
+              const xml=venue==="toda"?{hdate:tag(html,"hdate"),jcd:tag(html,"jcd"),race:tag(html,"rno"),stime:tag(html,"stime")}:null;
+              console.log("three-venue-probe",venue);
+              return Response.json({venue,date,url,final_url:r.url,http:r.status,xml,hints,links,date_literal:html.includes(date),times:[...plain.matchAll(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g)].slice(0,24).map(m=>m[0]),preview:plain.slice(0,300),verified:false});
+            }catch(e){return Response.json({venue,error:String(e)},{status:502});}
+          }};
+          JS
+          sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          enabled=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
+          ready=0
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 8 -X POST -H "x-probe-key: $nonce" -H "x-venue: health" "https://$name.$sub.workers.dev/" -o "$tmp/health.json" 2>/dev/null && jq -e --arg n "$nonce" '.ready == true and .version == $n' "$tmp/health.json" >/dev/null; then
+              ready=1
+              echo "Worker readiness verified on attempt $attempt"
+              break
+            fi
+            sleep 5
+          done
+          [[ "$ready" == 1 ]] || { echo 'Worker readiness failed'; exit 1; }
+          tail_http=$(curl -sS --max-time 20 -o "$tmp/tail.json" -w '%{http_code}' -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$base/tails" || true)
+          echo "Tail API HTTP: $tail_http"
+          tail_id=$(jq -r '.result.id // empty' "$tmp/tail.json" 2>/dev/null || true)
+          tail_url=$(jq -r '.result.url // empty' "$tmp/tail.json" 2>/dev/null || true)
+          if [[ -n "$tail_url" && -n "$tail_id" ]]; then
+            echo "::add-mask::$tail_url"
+            echo "::add-mask::$tail_id"
+            TAIL_URL="$tail_url" timeout 70s node --input-type=module -e '
+              const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
+              ws.onopen=()=>console.log("Tail connected");
+              ws.onmessage=async e=>{try{const raw=typeof e.data==="string"?e.data:await e.data.text();const j=JSON.parse(raw);console.log(JSON.stringify({cpuTime:j.cpuTime??j.cpuTimeMs??null,wallTime:j.wallTime??j.wallTimeMs??null,outcome:j.outcome??null,keys:Object.keys(j),probe:JSON.stringify(j.logs??[]).includes("three-venue-probe"),venue:(j.logs??[]).find(x=>Array.isArray(x.message)&&x.message[0]==="three-venue-probe")?.message[1]??null}));}catch{console.log("Tail frame decode unavailable");}};
+              ws.onerror=()=>console.log("Tail socket error");
+            ' > "$tmp/tail-metrics.txt" 2>&1 &
+            tail_pid=$!
+          fi
+          sleep 5
+          batch_start=$(date +%s%3N)
+          fetch_probe() {
+            local venue="$1" attempt code
+            for attempt in 1 2 3; do
+              code=$(curl -sS --max-time 16 -w "%{http_code}" -o "$tmp/$venue.json" -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/") || code=000
+              printf '%s' "$code" > "$tmp/$venue.http"
+              if [[ "$code" == 200 ]] && jq -e 'type=="object" and (has("error")|not)' "$tmp/$venue.json" >/dev/null 2>&1; then
+                echo "Probe $venue success attempt=$attempt"
+                return 0
+              fi
+              echo "Probe $venue failure attempt=$attempt http=$code"
+              # Retry transient transport failures only, never semantic failures or upstream access denials.
+              if [[ "$code" == 404 ]] && grep -q '^error code: 1042' "$tmp/$venue.json"; then :
+              elif [[ "$code" == 000 ]]; then :
+              else return 1
+              fi
+              if [[ "$attempt" != 3 ]]; then sleep "$((attempt * 3))"; fi
+            done
+            return 1
+          }
+          pids=()
+          for venue in toda wakamatsu fukuoka ashiya karatsu shimonoseki omura; do
+            fetch_probe "$venue" &
+            pids+=("$!")
+          done
+          transport_failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || transport_failed=1; done
+          echo "Concurrent batch wall ms: $(($(date +%s%3N)-batch_start))"
+          for venue in toda wakamatsu fukuoka ashiya karatsu shimonoseki omura; do
+            echo "HTTP $venue: $(cat "$tmp/$venue.http")"
+            if ! jq . "$tmp/$venue.json"; then echo "Non-JSON response: $venue"; head -c 300 "$tmp/$venue.json"; echo; fi
+          done
+          if [[ -n "${tail_pid:-}" ]]; then
+            wait "$tail_pid" || true
+            cat "$tmp/tail-metrics.txt"
+            curl -sS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq '{success}' || true
+          fi
+          echo "Discovery only; returned hints are not verified schedules."
+          [[ "$transport_failed" == 0 ]]
