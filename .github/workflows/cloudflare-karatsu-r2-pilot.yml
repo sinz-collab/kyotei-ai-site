@@ -1,0 +1,181 @@
+name: Cloudflare Karatsu automatic R2 pilot
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-karatsu-r2-pilot.yml']
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Observe scheduled Karatsu acquisition and real R2 writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          planner="kyotei-split-plan-$GITHUB_RUN_ID"
+          collector="kyotei-split-collect-$GITHUB_RUN_ID"
+          tmp=$(mktemp -d)
+          p_created=0
+          c_created=0
+          cleanup(){
+            local rc=0
+            if [ "$p_created" = 1 ]; then
+              curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[]' "$root/$planner/schedules" | jq -e '.success == true' >/dev/null || rc=1
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$planner" | jq -e '.success == true' >/dev/null || rc=1
+            fi
+            if [ "$c_created" = 1 ]; then
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$collector" | jq -e '.success == true' >/dev/null || rc=1
+            fi
+            rm -rf "$tmp"
+            echo "Temporary Worker cleanup status: $rc"
+            return "$rc"
+          }
+          trap cleanup EXIT
+          for name in "$planner" "$collector"; do
+            code=$(curl -sS --max-time 20 -o "$tmp/existing.json" -w '%{http_code}' -H "$auth" "$root/$name")
+            [[ "$code" == 404 ]] || exit 1
+          done
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          expiry=$(($(date +%s)+2400))
+          cp cloudflare-collector/{live-refresh,national-deadlines,dynamic-deadlines,ashiya-karatsu,shadow-storage}.mjs "$tmp/"
+          cat > "$tmp/collector.js" <<'JS'
+          import {canCollect} from "./live-refresh.mjs";
+          import {collectAshiyaKaratsu} from "./ashiya-karatsu.mjs";
+          import {saveShadow} from "./shadow-storage.mjs";
+          export default {async fetch(req,env){
+            if(Date.now()/1000>__EXPIRY__||req.method!=="POST"||req.headers.get("x-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const {job}=await req.json();
+            if(job.venue!=="karatsu")return Response.json({accepted:false,reason:"identity_mismatch"},{status:400});
+            if(!canCollect(job,new Date()))return Response.json({accepted:false,reason:"outside_window"});
+            const data=await collectAshiyaKaratsu(job.venue,job.date.replace(/-/g,""),job.race_no);
+            const fetched_at=new Date().toISOString();
+            const common={venue:job.venue,date:job.date,race_no:job.race_no,deadline:job.deadline,source:"cloudflare",trigger:"scheduled",fetched_at,complete:true};
+            if(data.venue!==job.venue||data.date!==job.date.replace(/-/g,"")||data.race_no!==job.race_no)throw Error("identity mismatch");
+            const writes={};
+            if(canCollect(job,new Date())){
+              if(data.complete&&data.original.every(x=>Number.isInteger(x.player_id))){
+                writes.original=await saveShadow(env.SHADOW,{...common,data:{entries:data.original}},"original_exhibition");
+              }
+              if(data.before_complete&&data.complete){
+                const entries=data.before.map(x=>{const o=data.original.find(y=>y.lane===x.lane);if(!o||o.player_id!==x.player_id)throw Error("identity mismatch");return {...x,exhibition_time:o.exhibition_time,tilt:o.tilt}});
+                writes.exhibition=await saveShadow(env.SHADOW,{...common,data:{entries}},"exhibition");
+              }
+            }
+            const saved=w=>w?.accepted===true||w?.reason==="older_or_duplicate";
+            const accepted=saved(writes.original)&&saved(writes.exhibition);
+            if(Object.values(writes).some(w=>!saved(w)))throw Error("storage rejected: "+JSON.stringify(writes));
+            console.log("split-collector",JSON.stringify({race:job.race_no,deadline:job.deadline,before:data.before.length,original:data.original.length,accepted}));
+            return Response.json({accepted,source:"cloudflare",trigger:"scheduled",fetched_at,writes,data});
+          }};
+          JS
+          cat > "$tmp/planner.js" <<'JS'
+          import {refreshLiveJob} from "./live-refresh.mjs";
+          export default {async fetch(){return new Response("Not found",{status:404});},async scheduled(event,env){
+            if(Date.now()/1000>__EXPIRY__||event.cron!=="*/3 * * * *")return;
+            try{
+              const res=await fetch("https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/manifest.json",{cache:"no-store",signal:AbortSignal.timeout(10000)});
+              if(!res.ok)throw Error("manifest unavailable");
+              const m=await res.json(),v=m.venues.find(x=>x.venue==="karatsu"&&x.open===true);
+              const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+              if(m.date!==date||v?.date!==date)throw Error("no_current_manifest");
+              const result=await refreshLiveJob({venue:"karatsu",date,deadlines:v.deadlines,fetched_at:m.updatedAt});
+              if(!result.accepted||result.job.action!=="collect"){console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",date,scheduled_at:new Date(event.scheduledTime).toISOString(),state:result.accepted?"waiting":"schedule_error",job:result.job}));return;}
+              const downstream=await env.COLLECTOR.fetch("https://internal.invalid/collect",{method:"POST",headers:{"x-key":"__NONCE__","content-type":"application/json"},body:JSON.stringify({job:result.job})});
+              const d=await downstream.json();
+              console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",date,scheduled_at:new Date(event.scheduledTime).toISOString(),job:result.job,state:d.accepted?"complete":!downstream.ok?"error":d.reason==="outside_window"?"waiting":d.data?.before?.length||d.data?.original?.length?"partial_or_unverified":"unpublished_or_unverified",downstream:d}));
+            }catch(e){console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",scheduled_at:new Date(event.scheduledTime).toISOString(),state:"error",error:String(e)}));}
+
+          }};
+          JS
+          sed -i "s/__NONCE__/$nonce/g;s/__EXPIRY__/$expiry/g" "$tmp/"{planner,collector}.js
+          jq -n '{main_module:"collector.js",compatibility_date:"2026-12-14",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"}]}' > "$tmp/c.json"
+          jq -n --arg svc "$collector" '{main_module:"planner.js",compatibility_date:"2026-12-14",bindings:[{type:"service",name:"COLLECTOR",service:$svc}]}' > "$tmp/p.json"
+          upload(){
+            local name="$1" module="$2" meta="$3"
+            curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/$meta;type=application/json" -F "$module=@$tmp/$module;type=application/javascript+module" -F "live-refresh.mjs=@$tmp/live-refresh.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@$tmp/national-deadlines.mjs;type=application/javascript+module" -F "dynamic-deadlines.mjs=@$tmp/dynamic-deadlines.mjs;type=application/javascript+module" -F "ashiya-karatsu.mjs=@$tmp/ashiya-karatsu.mjs;type=application/javascript+module" -F "shadow-storage.mjs=@$tmp/shadow-storage.mjs;type=application/javascript+module" "$root/$name" | jq -e '.success == true' >/dev/null
+          }
+          upload "$collector" collector.js c.json
+          c_created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$collector/subdomain" | jq -e '.success == true' >/dev/null
+          upload "$planner" planner.js p.json
+          p_created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$planner/subdomain" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[{"cron":"*/3 * * * *"}]' "$root/$planner/schedules" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$root/$planner/schedules" | jq -e '.success and ([.result|..|objects|.cron?|select(type=="string")]|index("*/3 * * * *")!=null)' >/dev/null
+          echo "Three-minute automatic schedule registered. No public endpoints."
+          mkdir -p "$GITHUB_WORKSPACE/karatsu-evidence"
+          ok=0
+          for attempt in $(seq 1 9); do
+            curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/$planner/tails" > "$tmp/tail.json"
+            url=$(jq -er '.result.url' "$tmp/tail.json")
+            id=$(jq -er '.result.id' "$tmp/tail.json")
+            echo "::add-mask::$url"
+            echo "::add-mask::$id"
+            TAIL_URL="$url" timeout 240s node --input-type=module -e '
+              const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
+              ws.onmessage=async e=>{try{const j=JSON.parse(typeof e.data==="string"?e.data:await e.data.text());for(const l of j.logs??[]){if(l.message?.[0]!=="karatsu-cron")continue;const d=JSON.parse(l.message[1]);console.log(JSON.stringify({...d,cpu_ms:j.cpuTime??null,wall_ms:j.wallTime??null,outcome:j.outcome}));if(d.state==="complete"&&j.outcome==="ok"&&typeof j.cpuTime==="number"&&j.cpuTime<=10){ws.close();process.exit(0);}}}catch{}};
+              ws.onerror=()=>process.exit(2);ws.onclose=()=>process.exit(2);
+            ' > "$tmp/metrics-$attempt.jsonl" 2>&1 && ok=1 || ok=0
+            cat "$tmp/metrics-$attempt.jsonl"
+            cp "$tmp/metrics-$attempt.jsonl" "$GITHUB_WORKSPACE/karatsu-evidence/"
+            curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/$planner/tails/$id" | jq -e '.success == true' >/dev/null || true
+            if [[ "$ok" == 1 ]]; then break; fi
+          done
+          python - "$GITHUB_WORKSPACE/karatsu-evidence" <<'PY'
+          import json,sys,pathlib
+          rows=[]
+          for p in pathlib.Path(sys.argv[1]).glob("*.jsonl"):
+              for line in p.read_text().splitlines():
+                  try:
+                      r=json.loads(line)
+                  except ValueError:
+                      continue
+                  if isinstance(r,dict) and r.get("trigger")=="scheduled":
+                      rows.append(r)
+          rows=sorted({r["scheduled_at"]:r for r in rows if r.get("scheduled_at")}.values(),key=lambda r:r["scheduled_at"])
+          streak=0
+          persistent=False
+          for r in rows:
+              abnormal=r.get("state") in ("error","schedule_error") or r.get("outcome")!="ok"
+              streak=streak+1 if abnormal else 0
+              persistent |= streak>=3
+              if r.get("state")=="complete":
+                  assert isinstance(r.get("cpu_ms"),(int,float)) and r["cpu_ms"]<=10,"CPU budget exceeded or unverified"
+              if "identity mismatch" in str(r.get("error","")).lower() or "identity mismatch" in str(r.get("downstream","")).lower():
+                  raise SystemExit("Racer identity mismatch")
+          assert rows,"No scheduled execution evidence (not an unpublished-data result)"
+          assert not persistent,"Three consecutive observed abnormal executions"
+          complete=sum(r.get("state")=="complete" for r in rows)
+          errors=sum(r.get("state") in ("error","schedule_error") or r.get("outcome")!="ok" for r in rows)
+          print(json.dumps({"scheduled_observations":len(rows),"complete":complete,"abnormal_observations":errors,"acquisition_result":"verified_complete" if complete else "pending_not_verified"},ensure_ascii=False))
+          if not complete:
+              print("No complete data observed: waiting/partial data is not a workflow failure. Acquisition accuracy remains unverified.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: karatsu-cloudflare-acquisition-evidence
+          path: karatsu-evidence/
+          retention-days: 3
