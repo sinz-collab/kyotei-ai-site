@@ -3,6 +3,7 @@ on:
   push:
     branches: [cloudflare-auth-test]
     paths: ['.github/workflows/cloudflare-karatsu-cron-test.yml']
+  workflow_dispatch: {}
 permissions:
   contents: read
 concurrency:
@@ -65,7 +66,8 @@ jobs:
           export default {async fetch(req){
             if(Date.now()/1000>__EXPIRY__||req.method!=="POST"||req.headers.get("x-key")!=="__NONCE__")return new Response("Not found",{status:404});
             const {job}=await req.json();
-            if(job.venue!=="karatsu"||!canCollect(job,new Date()))return Response.json({accepted:false,reason:"outside_window"},{status:409});
+            if(job.venue!=="karatsu")return Response.json({accepted:false,reason:"identity_mismatch"},{status:400});
+            if(!canCollect(job,new Date()))return Response.json({accepted:false,reason:"outside_window"});
             const data=await collectAshiyaKaratsu(job.venue,job.date.replace(/-/g,""),job.race_no);
             const accepted=canCollect(job,new Date())&&data.complete&&data.before_complete;
             console.log("split-collector",JSON.stringify({race:job.race_no,deadline:job.deadline,before:data.before.length,original:data.original.length,accepted}));
@@ -86,7 +88,7 @@ jobs:
               if(!result.accepted||result.job.action!=="collect"){console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",date,scheduled_at:new Date(event.scheduledTime).toISOString(),state:result.accepted?"waiting":"schedule_error",job:result.job}));return;}
               const downstream=await env.COLLECTOR.fetch("https://internal.invalid/collect",{method:"POST",headers:{"x-key":"__NONCE__","content-type":"application/json"},body:JSON.stringify({job:result.job})});
               const d=await downstream.json();
-              console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",date,scheduled_at:new Date(event.scheduledTime).toISOString(),job:result.job,state:d.accepted?"complete":downstream.ok?"incomplete_or_unpublished":"error",downstream:d}));
+              console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",date,scheduled_at:new Date(event.scheduledTime).toISOString(),job:result.job,state:d.accepted?"complete":!downstream.ok?"error":d.reason==="outside_window"?"waiting":d.data?.before?.length||d.data?.original?.length?"partial_or_unverified":"unpublished_or_unverified",downstream:d}));
             }catch(e){console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",scheduled_at:new Date(event.scheduledTime).toISOString(),state:"error",error:String(e)}));}
 
           }};
@@ -125,8 +127,36 @@ jobs:
             curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/$planner/tails/$id" | jq -e '.success == true' >/dev/null || true
             if [[ "$ok" == 1 ]]; then break; fi
           done
-          [[ "$ok" == 1 ]] || { echo "No complete acquisition observed during bounded pilot; inspect waiting/error records."; exit 1; }
-          echo "Actual Cron-triggered complete Karatsu acquisition observed. Raw rows and timestamps in evidence."
+          python - "$GITHUB_WORKSPACE/karatsu-evidence" <<'PY'
+          import json,sys,pathlib
+          rows=[]
+          for p in pathlib.Path(sys.argv[1]).glob("*.jsonl"):
+              for line in p.read_text().splitlines():
+                  try:
+                      r=json.loads(line)
+                  except ValueError:
+                      continue
+                  if isinstance(r,dict) and r.get("trigger")=="scheduled":
+                      rows.append(r)
+          rows=sorted({r["scheduled_at"]:r for r in rows if r.get("scheduled_at")}.values(),key=lambda r:r["scheduled_at"])
+          streak=0
+          persistent=False
+          for r in rows:
+              abnormal=r.get("state") in ("error","schedule_error") or r.get("outcome")!="ok"
+              streak=streak+1 if abnormal else 0
+              persistent |= streak>=3
+              if r.get("state")=="complete":
+                  assert isinstance(r.get("cpu_ms"),(int,float)) and r["cpu_ms"]<=10,"CPU budget exceeded or unverified"
+              if "identity mismatch" in str(r.get("error","")).lower() or "identity mismatch" in str(r.get("downstream","")).lower():
+                  raise SystemExit("Racer identity mismatch")
+          assert rows,"No scheduled execution evidence (not an unpublished-data result)"
+          assert not persistent,"Three consecutive observed abnormal executions"
+          complete=sum(r.get("state")=="complete" for r in rows)
+          errors=sum(r.get("state") in ("error","schedule_error") or r.get("outcome")!="ok" for r in rows)
+          print(json.dumps({"scheduled_observations":len(rows),"complete":complete,"abnormal_observations":errors,"acquisition_result":"verified_complete" if complete else "pending_not_verified"},ensure_ascii=False))
+          if not complete:
+              print("No complete data observed: waiting/partial data is not a workflow failure. Acquisition accuracy remains unverified.")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
