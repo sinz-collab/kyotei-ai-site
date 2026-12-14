@@ -85,3 +85,21 @@ export function raceConditions(distance,explicitText){
   const stabilizer=/安定板使用/.test(explicitText)?true:/安定板不使用|安定板なし/.test(explicitText)?false:null;
   return {distance_m:distance,lap_shortened:shortened,stabilizer};
 }
+
+// Deadline-only read independent of exhibition publication.
+// A deadline by itself never proves a race finished, cancelled or postponed.
+export function parseTodaDeadline(xml,date,race){
+  if(!/^\d{8}$/.test(date)||!Number.isInteger(race)||race<1||race>12)throw Error("invalid request");
+  if(tag(xml,"hdate")!==date||tag(xml,"jcd")!=="02"||Number(tag(xml,"rno"))!==race)throw Error("deadline identity mismatch");
+  const raw=tag(xml,"stime").normalize("NFKC");
+  const m=raw.match(/^([01]?\d|2[0-3]):([0-5]\d)$/)??raw.match(/^([01]\d|2[0-3])([0-5]\d)$/);
+  if(!m)throw Error("deadline format unavailable");
+  return {race,deadline:m[1].padStart(2,"0")+":"+m[2]};
+}
+export async function collectTodaDeadline(date,race){
+  if(!/^\d{8}$/.test(date)||!Number.isInteger(race)||race<1||race>12)throw Error("invalid request");
+  const source=root+"xml/kaisai/"+date+"/race_table_"+String(race).padStart(2,"0")+".xml";
+  const r=await fetch(source,{signal:AbortSignal.timeout(10000),cache:"no-store"});
+  if(!r.ok)throw Error("Toda deadline HTTP "+r.status);
+  return {venue:"toda",date:date.replace(/^(\d{4})(\d{2})(\d{2})$/,"$1-$2-$3"),...parseTodaDeadline(await r.text(),date,race),source,fetched_at:new Date().toISOString(),verified:true};
+}
