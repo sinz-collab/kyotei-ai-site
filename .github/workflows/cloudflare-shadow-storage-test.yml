@@ -1,0 +1,16 @@
+name: Cloudflare shadow storage contract test
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-shadow-storage-test.yml', 'cloudflare-collector/shadow-storage*.mjs']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node cloudflare-collector/shadow-storage.test.mjs
