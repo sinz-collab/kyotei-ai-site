@@ -1,0 +1,42 @@
+name: Inspect independent R2 storage permissions
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-r2-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Read storage availability without creating resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          code=$(curl -sS --max-time 20 -H "$auth" -o "$tmp/r2.json" -w '%{http_code}' "$api/accounts/$CF_ACCOUNT/r2/buckets")
+          echo "R2 list HTTP: $code"
+          jq '{success,errors:[.errors[]?|{code,message}],shadow_bucket_exists:([.result.buckets[]?|select(.name=="kyotei-cloudflare-shadow")]|length>0)}' "$tmp/r2.json"
+          echo "Read-only inspection; no bucket created and no billing settings modified."
+          for path in cloudflare-status.html cloudflare-data/status.json cloudflare-data/live/2026-12-15/karatsu/01/exhibition.json cloudflare-data/live/2026-12-15/karatsu/01/original_exhibition.json; do
+            code=$(curl -LsS --max-time 20 -o "$tmp/response" -w '%{http_code}' "https://cloudflare-auth-test.kyotei-ai-site.pages.dev/$path?inspect=$GITHUB_RUN_ID")
+            echo "$path HTTP $code"
+            if [[ "$path" == *.json ]]; then
+              jq -e '.source=="cloudflare" and .date=="2026-12-15"' "$tmp/response" >/dev/null && echo "Cloudflare evidence identity verified" || echo "Preview evidence not yet verified"
+            else
+              grep -Fq '自動取得の実証記録' "$tmp/response" && echo "Archive label verified" || echo "Preview archive label not yet verified"
+            fi
+          done
