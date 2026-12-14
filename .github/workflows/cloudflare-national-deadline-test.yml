@@ -1,0 +1,160 @@
+name: Cloudflare national deadline validation
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-national-deadline-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate seven official schedules against historical VPS references
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-data-test-49190617345"
+          base="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          enabled=0
+          cleanup() {
+            if [ "$enabled" = 1 ]; then
+              curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null || { echo 'WARNING: test route cleanup failed'; return 1; }
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er 'select(.success == true) | .result.subdomain | select(type=="string" and length>0)')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]] || exit 1
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
+          cp cloudflare-collector/national-deadlines.mjs "$tmp/"
+          cat > "$tmp/worker.js" <<'JS'
+          import {collectNationalDeadlines} from "./national-deadlines.mjs";
+          const dates={"toda":"2026-12-14","wakamatsu":"2026-12-14","fukuoka":"2026-12-14","ashiya":"2026-12-14","karatsu":"2026-12-14","shimonoseki":"2026-12-13","omura":"2026-12-04"};
+          export default {async fetch(request){
+            if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const venue=request.headers.get("x-venue");
+            if(venue==="health")return Response.json({ready:true,version:"__NONCE__"});
+            if(!Object.hasOwn(dates,venue))return new Response("invalid venue",{status:400});
+            try{
+              const doc=await collectNationalDeadlines(venue,dates[venue]);
+              console.log("three-venue-probe",venue);
+              return Response.json(doc);
+            }catch(e){console.log("three-venue-probe",venue);return Response.json({venue,error:String(e)},{status:502});}
+          }};
+          JS
+          sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" -F "national-deadlines.mjs=@$tmp/national-deadlines.mjs;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          enabled=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
+          ready=0
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 8 -X POST -H "x-probe-key: $nonce" -H "x-venue: health" "https://$name.$sub.workers.dev/" -o "$tmp/health.json" 2>/dev/null && jq -e --arg n "$nonce" '.ready == true and .version == $n' "$tmp/health.json" >/dev/null; then
+              ready=1
+              echo "Worker readiness verified on attempt $attempt"
+              break
+            fi
+            sleep 5
+          done
+          [[ "$ready" == 1 ]] || { echo 'Worker readiness failed'; exit 1; }
+          tail_http=$(curl -sS --max-time 20 -o "$tmp/tail.json" -w '%{http_code}' -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$base/tails" || true)
+          echo "Tail API HTTP: $tail_http"
+          tail_id=$(jq -r '.result.id // empty' "$tmp/tail.json" 2>/dev/null || true)
+          tail_url=$(jq -r '.result.url // empty' "$tmp/tail.json" 2>/dev/null || true)
+          if [[ -n "$tail_url" && -n "$tail_id" ]]; then
+            echo "::add-mask::$tail_url"
+            echo "::add-mask::$tail_id"
+            TAIL_URL="$tail_url" timeout 70s node --input-type=module -e '
+              const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
+              ws.onopen=()=>console.log("Tail connected");
+              ws.onmessage=async e=>{try{const raw=typeof e.data==="string"?e.data:await e.data.text();const j=JSON.parse(raw);console.log(JSON.stringify({cpuTime:j.cpuTime??j.cpuTimeMs??null,wallTime:j.wallTime??j.wallTimeMs??null,outcome:j.outcome??null,keys:Object.keys(j),probe:JSON.stringify(j.logs??[]).includes("three-venue-probe"),venue:(j.logs??[]).find(x=>Array.isArray(x.message)&&x.message[0]==="three-venue-probe")?.message[1]??null}));}catch{console.log("Tail frame decode unavailable");}};
+              ws.onerror=()=>console.log("Tail socket error");
+            ' > "$tmp/tail-metrics.txt" 2>&1 &
+            tail_pid=$!
+          fi
+          sleep 5
+          batch_start=$(date +%s%3N)
+          fetch_probe() {
+            local venue="$1" attempt code
+            for attempt in 1 2 3; do
+              code=$(curl -sS --max-time 16 -w "%{http_code}" -o "$tmp/$venue.json" -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/") || code=000
+              printf '%s' "$code" > "$tmp/$venue.http"
+              if [[ "$code" == 200 ]] && jq -e 'type=="object" and (has("error")|not)' "$tmp/$venue.json" >/dev/null 2>&1; then
+                echo "Probe $venue success attempt=$attempt"
+                return 0
+              fi
+              echo "Probe $venue failure attempt=$attempt http=$code"
+              # Retry transient transport failures only, never semantic failures or upstream access denials.
+              if [[ "$code" == 404 ]] && grep -q '^error code: 1042' "$tmp/$venue.json"; then :
+              elif [[ "$code" == 000 ]]; then :
+              else return 1
+              fi
+              if [[ "$attempt" != 3 ]]; then sleep "$((attempt * 3))"; fi
+            done
+            return 1
+          }
+          pids=()
+          for venue in toda wakamatsu fukuoka ashiya karatsu shimonoseki omura; do
+            fetch_probe "$venue" &
+            pids+=("$!")
+          done
+          transport_failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || transport_failed=1; done
+          echo "Concurrent batch wall ms: $(($(date +%s%3N)-batch_start))"
+          for venue in toda wakamatsu fukuoka ashiya karatsu shimonoseki omura; do
+            echo "HTTP $venue: $(cat "$tmp/$venue.http")"
+            if ! jq . "$tmp/$venue.json"; then echo "Non-JSON response: $venue"; head -c 300 "$tmp/$venue.json"; echo; fi
+          done
+          if [[ -n "${tail_pid:-}" ]]; then
+            wait "$tail_pid" || true
+            cat "$tmp/tail-metrics.txt"
+            curl -sS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq '{success}' || true
+          fi
+          python - "$tmp" <<'PY'
+          import json,sys,pathlib
+          root=pathlib.Path(sys.argv[1])
+          dates=json.loads('{"toda":"2026-12-14","wakamatsu":"2026-12-14","fukuoka":"2026-12-14","ashiya":"2026-12-14","karatsu":"2026-12-14","shimonoseki":"2026-12-13","omura":"2026-12-04"}')
+          expected=json.loads('{"toda":[{"race":1,"deadline":"10:45"},{"race":2,"deadline":"11:12"},{"race":3,"deadline":"11:39"},{"race":4,"deadline":"12:06"},{"race":5,"deadline":"12:33"},{"race":6,"deadline":"13:00"},{"race":7,"deadline":"13:27"},{"race":8,"deadline":"13:55"},{"race":9,"deadline":"14:23"},{"race":10,"deadline":"14:52"},{"race":11,"deadline":"15:23"},{"race":12,"deadline":"15:55"}],"wakamatsu":[{"race":1,"deadline":"15:21"},{"race":2,"deadline":"15:47"},{"race":3,"deadline":"16:12"},{"race":4,"deadline":"16:35"},{"race":5,"deadline":"17:01"},{"race":6,"deadline":"17:28"},{"race":7,"deadline":"17:55"},{"race":8,"deadline":"18:23"},{"race":9,"deadline":"18:54"},{"race":10,"deadline":"19:25"},{"race":11,"deadline":"19:58"},{"race":12,"deadline":"20:30"}],"fukuoka":[{"race":1,"deadline":"10:48"},{"race":2,"deadline":"11:15"},{"race":3,"deadline":"11:45"},{"race":4,"deadline":"12:15"},{"race":5,"deadline":"12:49"},{"race":6,"deadline":"13:18"},{"race":7,"deadline":"13:46"},{"race":8,"deadline":"14:16"},{"race":9,"deadline":"14:48"},{"race":10,"deadline":"15:19"},{"race":11,"deadline":"15:53"},{"race":12,"deadline":"16:30"}],"ashiya":[{"race":1,"deadline":"08:51"},{"race":2,"deadline":"09:17"},{"race":3,"deadline":"09:43"},{"race":4,"deadline":"10:09"},{"race":5,"deadline":"10:36"},{"race":6,"deadline":"11:04"},{"race":7,"deadline":"11:36"},{"race":8,"deadline":"12:09"},{"race":9,"deadline":"12:39"},{"race":10,"deadline":"13:13"},{"race":11,"deadline":"13:48"},{"race":12,"deadline":"14:26"}],"karatsu":[{"race":1,"deadline":"08:35"},{"race":2,"deadline":"09:01"},{"race":3,"deadline":"09:27"},{"race":4,"deadline":"09:53"},{"race":5,"deadline":"10:22"},{"race":6,"deadline":"10:53"},{"race":7,"deadline":"11:23"},{"race":8,"deadline":"11:54"},{"race":9,"deadline":"12:22"},{"race":10,"deadline":"12:57"},{"race":11,"deadline":"13:33"},{"race":12,"deadline":"14:12"}],"shimonoseki":[{"race":1,"deadline":"15:21"}],"omura":[{"race":1,"deadline":"15:17"}]}')
+          complete=matched=total=0
+          for venue,date in dates.items():
+              refs=expected[venue]; total+=len(refs)
+              try:
+                  d=json.loads((root/f"{venue}.json").read_text())
+                  rows=d.get("deadlines",[])
+                  ok=d.get("verified") is True and d.get("venue")==venue and d.get("date")==date and len(rows)==12
+                  complete+=int(ok)
+                  actual={r["race"]:r["deadline"] for r in rows} if ok else {}
+                  n=sum(actual.get(r["race"])==r["deadline"] for r in refs)
+                  matched+=n
+                  print(json.dumps({"venue":venue,"date":date,"complete":ok,"matched":n,"reference_count":len(refs),"differences":[{"race":r["race"],"expected":r["deadline"],"actual":actual.get(r["race"])} for r in refs if actual.get(r["race"])!=r["deadline"]],"error":d.get("error")}))
+              except Exception as e: print(json.dumps({"venue":venue,"error":str(e)}))
+          metrics=[]
+          for line in (root/"tail-metrics.txt").read_text().splitlines() if (root/"tail-metrics.txt").exists() else []:
+              try: m=json.loads(line)
+              except ValueError: continue
+              if m.get("probe"): metrics.append(m)
+          cpu_ok={m["venue"] for m in metrics}==set(dates) and all(isinstance(m.get("cpuTime"),(int,float)) and m["cpuTime"]<=10 and m.get("outcome")=="ok" for m in metrics)
+          print(json.dumps({"complete_venues":complete,"total_venues":7,"matched":matched,"reference_count":total,"cpu_gate_passed":cpu_ok}))
+          assert complete==7 and matched==total and cpu_ok
+          PY
+          [[ "$transport_failed" == 0 ]]
