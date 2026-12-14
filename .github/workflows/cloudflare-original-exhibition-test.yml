@@ -15,7 +15,7 @@ jobs:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: Inspect actual Toda before-race XML values
+      - name: Discover Toda weather and national official fallback
         shell: bash
         run: |
           set -euo pipefail
@@ -48,27 +48,17 @@ jobs:
             async fetch(request) {
               if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
               const root="https://www.boatrace-toda.jp/";
-              const start=Date.now();
-              const sys=await fetch(root+"xml/system.xml",{signal:AbortSignal.timeout(15000)});
-              const body=await sys.text();
-              const date=body.match(/<date>(\d{8})<\/date>/)?.[1];
-              const today=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
-              if(!sys.ok||date!==today)return Response.json({error:"date mismatch",date,today},{status:502});
-              const files=["race_table_before_01.xml","race_table_before_02.xml","race_table_01.xml","race_table_02.xml"];
-              const results=await Promise.all(files.map(async file=>{
-                try{
-                  const t=Date.now();
-                  const res=await fetch(root+"xml/kaisai/"+date+"/"+file,{signal:AbortSignal.timeout(15000)});
-                  const xml=await res.text();
-                  const tag=(s,k)=>s.match(new RegExp("<"+k+"(?:\\s[^>]*)?>([\\s\\S]*?)</"+k+">","i"))?.[1]?.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim()??"";
-                  const records=Array.from(xml.matchAll(/<record(?:\s[^>]*)?>([\s\S]*?)<\/record>/gi));
-                  const fields=file.includes("before")?["teiban","toban","ttime","sst","sjiko","scs","tiltc","taiju","ctaiju"]:["teiban","toban","rno","p_st","zsyo","jsyo","m2ren"];
-                  const rows=records.map((m,i)=>({index:i+1,...Object.fromEntries(fields.map(k=>[k,tag(m[1],k)]))}));
-                  const tags=[...new Set(Array.from(xml.matchAll(/<([a-z][a-z0-9_]*)\b[^>]*>/gi),m=>m[1]))];
-                  return {file,status:res.status,elapsed_ms:Date.now()-t,rows:rows.slice(0,12),recordCount:rows.length,tags:tags.slice(0,120),sample:xml.slice(0,1500)};
-                }catch(e){return {file,error:String(e).slice(0,150)};}
-              }));
-              return Response.json({date,results,elapsed_ms:Date.now()-start},{headers:{"Cache-Control":"no-store"}});
+              const res=await fetch(root,{signal:AbortSignal.timeout(15000)});
+              const html=await res.text();
+              const scripts=[...new Set(Array.from(html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi),m=>m[1]))].map(p=>new URL(p,root)).filter(u=>u.origin===new URL(root).origin).map(u=>u.href);
+              const lines=html.split(/\r?\n/);
+              const evidence=lines.flatMap((line,i)=>/weather|wind|wave|water|kisho|気温|水温|波高|風向|風速|安定板|周回|気象/i.test(line)?[{line:i+1,text:line.trim().slice(0,400)}]:[]).slice(0,100);
+              const date="20261214";
+              const national=await fetch("https://www.boatrace.jp/owpc/pc/race/beforeinfo?hd="+date+"&jcd=02&rno=2",{signal:AbortSignal.timeout(15000)});
+              const nh=await national.text();
+              const nl=nh.split(/\r?\n/);
+              const nationalEvidence=nl.flatMap((line,i)=>/weather1|weather2|weather3|is-wind|安定板|周回短縮/.test(line)?[{line:i+1,text:nl.slice(Math.max(0,i-1),i+3).join(" ").trim().slice(0,450)}]:[]).slice(0,60);
+              return Response.json({official:{status:res.status,scripts,evidence},national:{status:national.status,evidence:nationalEvidence}},{headers:{"Cache-Control":"no-store"}});
             }
           };
           JS
@@ -79,5 +69,5 @@ jobs:
           sleep 5
           curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" "https://$name.$sub.workers.dev/" > "$tmp/result.json"
           jq . "$tmp/result.json"
-          jq -e '(.results|length)==4 and all(.results[]; .status==200) and all(.results[] | select(.file|contains("before")); .recordCount==6 and all(.rows[]; (.sst|length)>0 and (.scs|length)>0))' "$tmp/result.json" >/dev/null
-          echo 'Before-race XML sample validation passed; cross-source comparison and ST normalization remain pending.'
+          jq -e '.official.status==200 and .national.status==200 and (.official.scripts|length)>0 and (.national.evidence|length)>0' "$tmp/result.json" >/dev/null
+          echo 'Weather source discovery passed; actual weather semantics require review.'
