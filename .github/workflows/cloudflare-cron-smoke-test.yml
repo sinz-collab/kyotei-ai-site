@@ -1,0 +1,95 @@
+name: Cloudflare bounded cron smoke test
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-cron-smoke-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify actual Cloudflare scheduled invocation and cleanup
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-cron-shadow-smoke"
+          base="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          created=0
+          cleanup() {
+            if [ "$created" = 1 ]; then
+              curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[]' "$base/schedules" | jq -e '.success == true' >/dev/null || echo 'WARNING: schedule removal failed'
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$base" | jq -e '.success == true' >/dev/null || { echo 'ERROR: temporary worker deletion failed'; return 1; }
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          existing=$(curl -sS --max-time 20 -o "$tmp/existing.json" -w '%{http_code}' -H "$auth" "$base")
+          if [ "$existing" != 404 ]; then echo "Abort: test worker name not confirmed unused ($existing)"; exit 1; fi
+          # A fixed expiry prevents continued scheduled work even if CI is interrupted.
+          expires=$(($(date +%s)+1200))
+          printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
+          cat > "$tmp/worker.js" <<'JS'
+          export default {
+            async fetch(){return new Response("Not found",{status:404});},
+            async scheduled(event){
+              if(Date.now()/1000>__EXPIRY__)return;
+              if(event.cron!=="*/3 * * * *")throw Error("unexpected cron expression");
+              console.log("cron-shadow-smoke",event.scheduledTime,event.cron);
+            }
+          };
+          JS
+          sed -i "s/__EXPIRY__/$expires/" "$tmp/worker.js"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[{"cron":"*/3 * * * *"}]' "$base/schedules" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$base/schedules" | jq -e '.success == true and (.result | any(.cron=="*/3 * * * *"))' >/dev/null
+          echo 'Cron registration verified. Checking scheduled events through Cloudflare tail.'
+          # Tail sessions may expire; renew them in bounded windows.
+          for attempt in 1 2 3 4; do
+            curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$base/tails" > "$tmp/tail.json"
+            tail_id=$(jq -er '.result.id' "$tmp/tail.json")
+            tail_url=$(jq -er '.result.url' "$tmp/tail.json")
+            echo "::add-mask::$tail_id"
+            echo "::add-mask::$tail_url"
+            TAIL_URL="$tail_url" timeout 240s node --input-type=module -e '
+              const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
+              ws.onmessage=async e=>{
+                try {
+                  const raw=typeof e.data==="string"?e.data:await e.data.text();
+                  const j=JSON.parse(raw);
+                  if(JSON.stringify(j.logs??[]).includes("cron-shadow-smoke")){
+                    console.log(JSON.stringify({event:j.event,outcome:j.outcome,cpuTime:j.cpuTime??null,wallTime:j.wallTime??null}));
+                    if(j.outcome==="ok"){ws.close();process.exit(0);}
+                  }
+                }catch{}
+              };
+              ws.onerror=()=>process.exit(2);
+              ws.onclose=()=>process.exit(2);
+            ' > "$tmp/metrics.txt" 2>&1 && ok=1 || ok=0
+            cat "$tmp/metrics.txt"
+            curl -fsS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq -e '.success == true' >/dev/null || true
+            if [ "$ok" = 1 ]; then echo 'Actual scheduled invocation confirmed'; exit 0; fi
+          done
+          echo 'No scheduled invocation observed within bounded window'
+          exit 1
