@@ -47,28 +47,28 @@ jobs:
           export default {
             async fetch(request) {
               if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
-              const start=Date.now();
-              const sources=[["wakamatsu","https://www.wmb.jp/sp/"],["toda","https://www.boatrace-toda.jp/"],["fukuoka","https://boatrace-fukuoka.com/sp/index.php?page=yosou-cyokuzen"]];
+              const sources=[
+                ["wakamatsu","https://www.wmb.jp/sp/page/top/js/getYosou.js?1"],
+                ["toda","https://www.boatrace-toda.jp/assets/js/race_table_original.js"],
+                ["toda-system","https://www.boatrace-toda.jp/assets/js/system.js?ver=20261120_2"],
+                ["fukuoka","https://boatrace-fukuoka.com/sp/page/yosou/js/yosou.js"]
+              ];
               const results=await Promise.all(sources.map(async ([venue,url])=>{
-                const t=Date.now();
-                try {
-                  const res=await fetch(url,{signal:AbortSignal.timeout(20000)});
-                  const html=await res.text();
-                  const tables=[],scripts=[],links=[];
-                  let table=null,row=null;
-                  const clean=s=>s.replace(/\s+/g," ").trim();
-                  const parser=new HTMLRewriter()
-                    .on("table",{element(){table=[];tables.push(table);}})
-                    .on("tr",{element(){if(table){row=[];table.push(row);}}})
-                    .on("td,th",{element(){if(row)row.push("");},text(v){if(row&&row.length)row[row.length-1]+=v.text;}})
-                    .on("script[src]",{element(e){const u=e.getAttribute("src");if(u)scripts.push(u.slice(0,250));}})
-                    .on("a[href]",{element(e){const u=e.getAttribute("href");if(u&&/tenji|cyoku|choku|race|data|yosou/i.test(u))links.push(u.slice(0,250));}});
-                  await parser.transform(new Response(html,{headers:{"Content-Type":"text/html; charset=utf-8"}})).text();
-                  const relevant=tables.map(t=>t.map(r=>r.map(clean))).filter(t=>t.some(r=>/一周|1周|１周|まわり足|回り足|直線タイム|オリジナル展示/.test(r.join(" "))));
-                  return {venue,status:res.status,chars:html.length,elapsedMs:Date.now()-t,tables:relevant.slice(0,4).map(t=>t.slice(0,24).map(r=>r.map(v=>v.slice(0,100)))),scripts:[...new Set(scripts)].slice(0,35),links:[...new Set(links)].slice(0,35)};
-                }catch(e){return {venue,error:String(e).slice(0,160),elapsedMs:Date.now()-t};}
+                try{
+                  const res=await fetch(url,{signal:AbortSignal.timeout(15000)});
+                  const body=await res.text();
+                  const lines=body.split(/\r?\n/);
+                  const evidence=[];
+                  for(let i=0;i<lines.length;i++){
+                    if(/ajax|fetch\(|\.json|\.php|\.xml|url\s*:|original|tenji|cyokuzen|chokuzen|回り足|まわり足|一周|直線/i.test(lines[i])){
+                      evidence.push({line:i+1,text:lines.slice(Math.max(0,i-1),i+2).join(" ").slice(0,450)});
+                      if(evidence.length>=35)break;
+                    }
+                  }
+                  return {venue,status:res.status,chars:body.length,contentType:res.headers.get("content-type"),evidence};
+                }catch(e){return {venue,error:String(e).slice(0,120)};}
               }));
-              return Response.json({elapsedMs:Date.now()-start,results},{headers:{"Cache-Control":"no-store"}});
+              return Response.json({results},{headers:{"Cache-Control":"no-store"}});
             }
           };
           JS
@@ -79,5 +79,5 @@ jobs:
           sleep 5
           curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" "https://$name.$sub.workers.dev/" > "$tmp/result.json"
           jq . "$tmp/result.json"
-          jq -e '(.results|length)==3 and all(.results[]; .status==200)' "$tmp/result.json" >/dev/null
-          echo 'Venue connectivity passed; original exhibition values require review.'
+          jq -e '(.results|length)==4 and all(.results[]; .status==200 and (.evidence|length)>0)' "$tmp/result.json" >/dev/null
+          echo 'Public script discovery passed; endpoints and values require review.'
