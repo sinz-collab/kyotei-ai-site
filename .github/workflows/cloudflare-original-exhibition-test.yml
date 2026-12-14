@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Discover four additional official sources concurrently
+      - name: Inspect four venue race pages and official scripts
         shell: bash
         run: |
           set -euo pipefail
@@ -51,14 +51,20 @@ jobs:
           export default {async fetch(request){
             if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
             const venue=request.headers.get("x-venue");
-            const urls={ashiya:"https://www.boatrace-ashiya.com/sp/index.php",karatsu:"https://www.boatrace-karatsu.jp/",shimonoseki:"https://www.boatrace-shimonoseki.jp/",omura:"https://pic.omurakyotei.jp/yosou/chokuzen.php"};
+            const urls={ashiya:["https://www.boatrace-ashiya.com/sp/index.php?page=yosou-yosou","https://www.boatrace-ashiya.com/sp/page/top/js/get_simplesyussou.js"],karatsu:["https://www.boatrace-karatsu.jp/","https://www.boatrace-karatsu.jp/themes/karatsu/js/top.js?ver=1.0"],shimonoseki:["https://www.boatrace-shimonoseki.jp/modules/raceinfo/?page=index_raceindex","https://www.boatrace-shimonoseki.jp/modules/top/js/top.js?ver=1.1.2"],omura:["https://pic.omurakyotei.jp/yosou/start.php","https://pic.omurakyotei.jp/js/getdata.js"]};
             if(!urls[venue])return new Response("invalid venue",{status:400});
-            const t=Date.now(),res=await fetch(urls[venue],{signal:AbortSignal.timeout(15000)}),html=await res.text();
-            const links=[...new Set([...html.matchAll(/(?:href|src|data-url)\s*=\s*["']([^"']+)["']/gi)].map(x=>x[1]))].filter(x=>/raceinfo|cyokuzen|chokuzen|tenji|yosou|original|\.js(?:\?|$)|weather/i.test(x)).slice(0,65);
-            const plain=html.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<[^>]*>/g," ").replace(/\s+/g," ");
-            const evidence=[...plain.matchAll(/.{0,45}(?:オリジナル展示|スタート展示|水面気象|直前情報|まわり足|回り足).{0,90}/g)].map(x=>x[0]).slice(0,15);
+            const t=Date.now();
+            const results=await Promise.all(urls[venue].map(async url=>{
+              try{
+                const r=await fetch(url,{signal:AbortSignal.timeout(12000)}),html=await r.text();
+                const links=[...new Set([...html.matchAll(/(?:href|src|data-url)\s*=\s*["']([^"']+)["']/gi)].map(x=>x[1]))].filter(x=>/cyokuzen|chokuzen|tenji|yosou|start\.php|original|\.js(?:\?|$)|weather/i.test(x)).slice(0,35);
+                const lines=html.split(/\r?\n/);
+                const evidence=lines.flatMap((s,i)=>/ajax|targetday|data-req|data-run|直前情報|スタート展示|オリジナル展示|水面気象|公開まで|\.xml|\.json/i.test(s)?[{line:i+1,text:s.trim().slice(0,420)}]:[]).slice(0,35);
+                return {url:r.url,status:r.status,length:html.length,links,evidence};
+              }catch(e){return {url,error:String(e)};}
+            }));
             console.log("three-venue-probe",venue);
-            return Response.json({venue,status:res.status,source:res.url,length:html.length,links,evidence,elapsed_ms:Date.now()-t});
+            return Response.json({venue,results,elapsed_ms:Date.now()-t});
           }};
           JS
           sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
@@ -97,4 +103,4 @@ jobs:
             cat "$tmp/tail-metrics.txt"
             curl -sS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq '{success}' || true
           fi
-          echo 'Four venue discovery only; inspect payloads and CPU telemetry.'
+          echo 'Four venue detailed source discovery; no production data writes.'
