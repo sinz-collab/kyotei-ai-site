@@ -1,0 +1,88 @@
+{
+  "source": "cloudflare",
+  "trigger": "scheduled",
+  "venue": "karatsu",
+  "date": "2026-12-15",
+  "race_no": 1,
+  "deadline": "08:43",
+  "complete": true,
+  "fetched_at": "2026-12-14T23:36:12.941Z",
+  "evidence_run_id": 49416523323,
+  "scheduled_at": "2026-12-14T23:36:02.000Z",
+  "data": {
+    "entries": [
+      {
+        "lane": 1,
+        "player_id": 3995,
+        "exhibition_course": 1,
+        "start_time": -0.01,
+        "start_raw": "F.01",
+        "series_avg_st": 0.13,
+        "series_st_rank": 2.9,
+        "start_style": "S",
+        "exhibition_time": 6.78,
+        "tilt": -0.5
+      },
+      {
+        "lane": 2,
+        "player_id": 4951,
+        "exhibition_course": 2,
+        "start_time": -0.01,
+        "start_raw": "F.01",
+        "series_avg_st": 0.12,
+        "series_st_rank": 3.1,
+        "start_style": "S",
+        "exhibition_time": 6.74,
+        "tilt": -0.5
+      },
+      {
+        "lane": 3,
+        "player_id": 4731,
+        "exhibition_course": 3,
+        "start_time": 0.05,
+        "start_raw": ".05",
+        "series_avg_st": 0.17,
+        "series_st_rank": 3.7,
+        "start_style": "S",
+        "exhibition_time": 6.85,
+        "tilt": -0.5
+      },
+      {
+        "lane": 4,
+        "player_id": 3370,
+        "exhibition_course": 4,
+        "start_time": 0.17,
+        "start_raw": ".17",
+        "series_avg_st": 0.18,
+        "series_st_rank": 4.1,
+        "start_style": "D",
+        "exhibition_time": 6.74,
+        "tilt": 0
+      },
+      {
+        "lane": 5,
+        "player_id": 4735,
+        "exhibition_course": 5,
+        "start_time": 0.04,
+        "start_raw": ".04",
+        "series_avg_st": 0.1,
+        "series_st_rank": 2,
+        "start_style": "D",
+        "exhibition_time": 6.83,
+        "tilt": 0
+      },
+      {
+        "lane": 6,
+        "player_id": 5492,
+        "exhibition_course": 6,
+        "start_time": 0.1,
+        "start_raw": ".10",
+        "series_avg_st": 0.24,
+        "series_st_rank": 3.7,
+        "start_style": "D",
+        "exhibition_time": 6.78,
+        "tilt": -0.5
+      }
+    ]
+  }
+}
