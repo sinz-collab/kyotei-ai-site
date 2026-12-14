@@ -15,7 +15,7 @@ jobs:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: Discover Toda start exhibition and weather feeds
+      - name: Inspect actual Toda before-race XML values
         shell: bash
         run: |
           set -euo pipefail
@@ -48,17 +48,27 @@ jobs:
             async fetch(request) {
               if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
               const root="https://www.boatrace-toda.jp/";
-              const paths=["assets/js/race_table_before.js","assets/js/race_table.js","assets/js/system.js?ver=20261120_2"];
-              const results=await Promise.all(paths.map(async path=>{
+              const start=Date.now();
+              const sys=await fetch(root+"xml/system.xml",{signal:AbortSignal.timeout(15000)});
+              const body=await sys.text();
+              const date=body.match(/<date>(\d{8})<\/date>/)?.[1];
+              const today=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
+              if(!sys.ok||date!==today)return Response.json({error:"date mismatch",date,today},{status:502});
+              const files=["race_table_before_01.xml","race_table_before_02.xml","race_table_01.xml","race_table_02.xml"];
+              const results=await Promise.all(files.map(async file=>{
                 try{
-                  const res=await fetch(root+path,{signal:AbortSignal.timeout(15000)});
-                  const body=await res.text();
-                  const lines=body.split(/\r?\n/);
-                  const evidence=lines.flatMap((line,i)=>/\.xml|\.json|\.find\(|wind|weather|wave|water|tenji|slit|stabil|安定板|短縮|進入|展示/i.test(line)?[{line:i+1,text:line.trim().slice(0,400)}]:[]).slice(0,100);
-                  return {path,status:res.status,chars:body.length,evidence};
-                }catch(e){return {path,error:String(e).slice(0,120)};}
+                  const t=Date.now();
+                  const res=await fetch(root+"xml/kaisai/"+date+"/"+file,{signal:AbortSignal.timeout(15000)});
+                  const xml=await res.text();
+                  const tag=(s,k)=>s.match(new RegExp("<"+k+"(?:\\s[^>]*)?>([\\s\\S]*?)</"+k+">","i"))?.[1]?.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim()??"";
+                  const records=Array.from(xml.matchAll(/<record(?:\s[^>]*)?>([\s\S]*?)<\/record>/gi));
+                  const fields=file.includes("before")?["teiban","toban","ttime","sst","sjiko","scs","tiltc","taiju","ctaiju"]:["teiban","toban","rno","p_st","zsyo","jsyo","m2ren"];
+                  const rows=records.map((m,i)=>({index:i+1,...Object.fromEntries(fields.map(k=>[k,tag(m[1],k)]))}));
+                  const tags=[...new Set(Array.from(xml.matchAll(/<([a-z][a-z0-9_]*)\b[^>]*>/gi),m=>m[1]))];
+                  return {file,status:res.status,elapsed_ms:Date.now()-t,rows:rows.slice(0,12),recordCount:rows.length,tags:tags.slice(0,120),sample:xml.slice(0,1500)};
+                }catch(e){return {file,error:String(e).slice(0,150)};}
               }));
-              return Response.json({results},{headers:{"Cache-Control":"no-store"}});
+              return Response.json({date,results,elapsed_ms:Date.now()-start},{headers:{"Cache-Control":"no-store"}});
             }
           };
           JS
@@ -69,5 +79,5 @@ jobs:
           sleep 5
           curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" "https://$name.$sub.workers.dev/" > "$tmp/result.json"
           jq . "$tmp/result.json"
-          jq -e '(.results|length)==3 and all(.results[]; .status==200 and (.evidence|length)>0)' "$tmp/result.json" >/dev/null
-          echo 'Toda before-race script discovery passed; field semantics and data remain to be verified.'
+          jq -e '(.results|length)==4 and all(.results[]; .status==200) and all(.results[] | select(.file|contains("before")); .recordCount==6 and all(.rows[]; (.sst|length)>0 and (.scs|length)>0))' "$tmp/result.json" >/dev/null
+          echo 'Before-race XML sample validation passed; cross-source comparison and ST normalization remain pending.'
