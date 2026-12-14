@@ -47,12 +47,12 @@ jobs:
           export default {
             async fetch(request) {
               if (request.method !== "POST" || request.headers.get("x-probe-key") !== "__NONCE__") return new Response("Not found",{status:404});
-              const results=[];
-              for (const [kind, markers] of [
+              const started=Date.now();
+              const results=await Promise.all([
                 ["racelist",["ボートレーサー","モーター","全国"]],
                 ["beforeinfo",["展示タイム","スタート展示"]],
                 ["raceresult",["レースタイム","3連単"]]
-              ]) {
+              ].map(async ([kind, markers]) => {
                 const start=Date.now();
                 try {
                   const response=await fetch("https://www.boatrace.jp/owpc/pc/race/"+kind+"?hd=20261126&jcd=03&rno=2",{signal:AbortSignal.timeout(12000)});
@@ -63,10 +63,16 @@ jobs:
                     const rewriter=new HTMLRewriter().on("table",{element(e){table=[];tables.push(table);}}).on("tr",{element(e){if(table){row=[];table.push(row);}}}).on("th, td",{element(e){if(row)row.push("");},text(t){if(row && row.length)row[row.length-1]+=t.text;}});
                     await rewriter.transform(new Response(html,{headers:{"Content-Type":"text/html; charset=utf-8"}})).text();
                   }
-                  results.push({kind,status:response.status,chars:html.length,markers:markers.map(m=>html.includes(m)),elapsedMs:Date.now()-start,...(kind==="beforeinfo"?{tableSamples:tables.slice(0,12).map(t=>t.slice(0,9).map(row=>row.map(cell=>cell.replace(/\s+/g," ").trim().slice(0,100))))}:{})});
-                } catch { results.push({kind,error:"fetch failed",elapsedMs:Date.now()-start}); }
-              }
-              return Response.json({sample:"20261126-03-2",results},{headers:{"Cache-Control":"no-store"}});
+                  return {kind,status:response.status,chars:html.length,markers:markers.map(m=>html.includes(m)),elapsedMs:Date.now()-start,...(kind==="beforeinfo"?{tableSamples:tables.slice(0,12).map(t=>t.slice(0,40).map(row=>row.map(cell=>cell.replace(/\s+/g," ").trim().slice(0,100))))}:{})};
+                } catch { return {kind,error:"fetch failed",elapsedMs:Date.now()-start}; }
+              }));
+              const before=results.find(r=>r.kind==="beforeinfo");
+              const tables=before?.tableSamples??[];
+              const exhibit=tables.find(t=>t.some(r=>r.includes("展示タイム")))??[];
+              const st=tables.find(t=>t.some(r=>r.includes("スタート展示")))??[];
+              const boats=exhibit.filter(r=>/^[1-6]$/.test(r[0])&&/^\d+\.\d{2}$/.test(r[4]??"")).map(r=>({boat:Number(r[0]),name:r[2],time:Number(r[4]),tilt:r[5]}));
+              const starts=st.flatMap(r=>{const m=r.join(" ").match(/^([1-6])\s+((?:F|L)?\.\d{2})$/);return m?[{boat:Number(m[1]),st:m[2]}]:[];});
+              return Response.json({sample:"20261126-03-2",elapsedMs:Date.now()-started,boats,starts,results},{headers:{"Cache-Control":"no-store"}});
             }
           };
           JS
@@ -77,5 +83,5 @@ jobs:
           sleep 5
           curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" "https://$name.$sub.workers.dev/" > "$tmp/result.json"
           jq . "$tmp/result.json"
-          jq -e '(.results|length)==3 and all(.results[]; .status==200) and all(.results[] | select(.kind!="beforeinfo"); all(.markers[]; .==true)) and any(.results[]; .kind=="beforeinfo" and (.tableSamples|length)>0)' "$tmp/result.json" >/dev/null
-          echo 'Historical source connectivity and table diagnostics passed; exhibition values require review.'
+          jq -e '(.results|length)==3 and all(.results[]; .status==200) and ([.boats[].boat]|sort)==[1,2,3,4,5,6] and ([.starts[].boat]|sort)==[1,2,3,4,5,6] and all(.boats[]; .time>=5 and .time<=9)' "$tmp/result.json" >/dev/null
+          echo 'Parallel fetch and six-boat exhibition extraction passed.'
