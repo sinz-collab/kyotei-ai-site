@@ -2,7 +2,7 @@ name: Cloudflare shadow storage contract test
 on:
   push:
     branches: [cloudflare-auth-test]
-    paths: ['.github/workflows/cloudflare-shadow-storage-test.yml', 'cloudflare-collector/shadow-storage*.mjs', 'cloudflare-collector/dynamic-deadlines*.mjs']
+    paths: ['.github/workflows/cloudflare-shadow-storage-test.yml', 'cloudflare-collector/shadow-storage*.mjs', 'cloudflare-collector/dynamic-deadlines*.mjs', 'cloudflare-collector/live-refresh*.mjs', 'cloudflare-collector/national-deadlines.mjs']
 permissions:
   contents: read
 jobs:
@@ -16,3 +16,5 @@ jobs:
       - run: node cloudflare-collector/shadow-storage.test.mjs
 
       - run: node cloudflare-collector/dynamic-deadlines.test.mjs
+
+      - run: node cloudflare-collector/live-refresh.test.mjs
