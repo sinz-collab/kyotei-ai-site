@@ -31,7 +31,7 @@ jobs:
           fi
           [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
           echo "::add-mask::$CF_ACCOUNT"
-          name="kyotei-cron-shadow-smoke"
+          name="kyotei-cron-shadow-smoke-$GITHUB_RUN_ID"
           base="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
           tmp=$(mktemp -d)
           created=0
@@ -63,7 +63,7 @@ jobs:
           created=1
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
           curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[{"cron":"*/3 * * * *"}]' "$base/schedules" | jq -e '.success == true' >/dev/null
-          curl -fsS --max-time 20 -H "$auth" "$base/schedules" | jq -e '.success == true and (.result | any(.cron=="*/3 * * * *"))' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$base/schedules" | jq -e '.success == true and ([.result | .. | objects | .cron? | select(type=="string")] | index("*/3 * * * *") != null)' >/dev/null
           echo 'Cron registration verified. Checking scheduled events through Cloudflare tail.'
           # Tail sessions may expire; renew them in bounded windows.
           for attempt in 1 2 3 4; do
