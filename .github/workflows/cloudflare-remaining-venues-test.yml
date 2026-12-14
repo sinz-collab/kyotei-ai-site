@@ -1,0 +1,122 @@
+name: Cloudflare remaining venue historical source test
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-remaining-venues-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Probe historical Omura and Shimonoseki public sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-data-test-49190617345"
+          base="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          enabled=0
+          cleanup() {
+            if [ "$enabled" = 1 ]; then
+              curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null || { echo 'WARNING: test route cleanup failed'; return 1; }
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er 'select(.success == true) | .result.subdomain | select(type=="string" and length>0)')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]] || exit 1
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
+          cat > "$tmp/worker.js" <<'JS'
+          export default {async fetch(request){
+            if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const venue=request.headers.get("x-venue"),t=Date.now();
+            const urls={
+              "omura-before":"https://pic.omurakyotei.jp/yosou/chokuzen.php?day=20261204&race=11",
+              "omura-start":"https://pic.omurakyotei.jp/yosou/start.php?day=20261204&race=11",
+              "shimonoseki-local":"https://www.boatrace-shimonoseki.jp/modules/raceinfo/?page=index_raceindex&targetday=20261213",
+              "shimonoseki-fallback":"https://boaters-boatrace.com/race/shimonoseki/2026-12-13/1R/last-minute",
+              "omura-fallback":"https://boaters-boatrace.com/race/omura/2026-12-04/11R/last-minute"
+            };
+            if(!urls[venue])return new Response("invalid venue",{status:400});
+            try{
+              const r=await fetch(urls[venue],{signal:AbortSignal.timeout(15000)}),h=await r.text();
+              const clean=s=>s.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<style\b[\s\S]*?<\/style>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;/g," ").replace(/\s+/g," ").trim().normalize("NFKC");
+              const links=[...new Set([...h.matchAll(/(?:href|src|data-url)\s*=\s*["']([^"']+)["']/gi)].map(m=>m[1]))].filter(x=>/chokuzen|cyokuzen|tenji|original|start\.php|yosou|race=|rno=|\.js(?:\?|$)/i.test(x)).slice(0,45);
+              const evidence=[...clean(h).matchAll(/.{0,40}(?:オリジナル展示|展示タイム|スタート展示|水面気象状況|回り足|まわり足|安定板|周回短縮|公開まで|アクセス拒否).{0,160}/g)].map(m=>m[0]).slice(0,18);
+              const candidates=[...h.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)].map(m=>m[0]).filter(x=>/一周|まわり足|回り足|展示タイム|展示[\s<]|スタート展示/.test(x)).slice(0,4);
+              const tables=candidates.map(s=>[...s.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)].map(m=>[...m[0].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c=>clean(c[1]))).slice(0,15));
+              console.log("three-venue-probe",venue);
+              return Response.json({venue,status:r.status,url:r.url,length:h.length,evidence,links,tables,elapsed_ms:Date.now()-t});
+            }catch(e){return Response.json({venue,error:String(e)},{status:502});}
+          }};
+          JS
+          sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          enabled=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
+          tail_http=$(curl -sS --max-time 20 -o "$tmp/tail.json" -w '%{http_code}' -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$base/tails" || true)
+          echo "Tail API HTTP: $tail_http"
+          tail_id=$(jq -r '.result.id // empty' "$tmp/tail.json" 2>/dev/null || true)
+          tail_url=$(jq -r '.result.url // empty' "$tmp/tail.json" 2>/dev/null || true)
+          if [[ -n "$tail_url" && -n "$tail_id" ]]; then
+            echo "::add-mask::$tail_url"
+            echo "::add-mask::$tail_id"
+            TAIL_URL="$tail_url" timeout 25s node --input-type=module -e '
+              const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
+              ws.onopen=()=>console.log("Tail connected");
+              ws.onmessage=async e=>{try{const raw=typeof e.data==="string"?e.data:await e.data.text();const j=JSON.parse(raw);console.log(JSON.stringify({cpuTime:j.cpuTime??j.cpuTimeMs??null,wallTime:j.wallTime??j.wallTimeMs??null,outcome:j.outcome??null,keys:Object.keys(j),probe:JSON.stringify(j.logs??[]).includes("three-venue-probe"),venue:(j.logs??[]).find(x=>Array.isArray(x.message)&&x.message[0]==="three-venue-probe")?.message[1]??null}));}catch{console.log("Tail frame decode unavailable");}};
+              ws.onerror=()=>console.log("Tail socket error");
+            ' > "$tmp/tail-metrics.txt" 2>&1 &
+            tail_pid=$!
+          fi
+          sleep 5
+          batch_start=$(date +%s%3N)
+          pids=()
+          for venue in omura-before omura-start shimonoseki-local shimonoseki-fallback omura-fallback; do
+            curl -sS --max-time 60 -w "%{http_code}" -o "$tmp/$venue.json" -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/" > "$tmp/$venue.http" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid" || true; done
+          echo "Concurrent batch wall ms: $(($(date +%s%3N)-batch_start))"
+          for venue in omura-before omura-start shimonoseki-local shimonoseki-fallback omura-fallback; do
+            echo "HTTP $venue: $(cat "$tmp/$venue.http")"
+            if ! jq . "$tmp/$venue.json"; then echo "Non-JSON response: $venue"; head -c 300 "$tmp/$venue.json"; echo; fi
+          done
+          if [[ -n "${tail_pid:-}" ]]; then
+            wait "$tail_pid" || true
+            cat "$tmp/tail-metrics.txt"
+            curl -sS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq '{success}' || true
+          fi
+          python - "$tmp" <<'PY'
+          import json,sys,pathlib
+          root=pathlib.Path(sys.argv[1])
+          names=("omura-before","omura-start","shimonoseki-local","shimonoseki-fallback","omura-fallback")
+          for name in names:
+              try:
+                  d=json.loads((root/(name+".json")).read_text())
+                  print(json.dumps({"probe":name,"source_http":d.get("status"),"evidence_count":len(d.get("evidence",[])),"table_count":len(d.get("tables",[])),"error":d.get("error")},ensure_ascii=False))
+              except Exception as e:
+                  print(json.dumps({"probe":name,"error":str(e)}))
+          PY
+          echo 'Discovery only; HTTP success is not data validation.'
