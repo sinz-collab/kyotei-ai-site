@@ -54,3 +54,24 @@ export async function collectTodaBefore(date,race){
   const [xml,entry]=await Promise.all(responses.map(r=>r.text()));
   return {venue:"toda",date:date.replace(/^(\d{4})(\d{2})(\d{2})$/,"$1-$2-$3"),race_no:race,sources:urls,fetched_at:new Date().toISOString(),...parseBefore(xml,entry,date,race)};
 }
+
+export function parseWeather(xml){
+  const records=[...xml.matchAll(/<record(?:\s[^>]*)?>([\s\S]*?)<\/record>/gi)];
+  if(records.length!==1)throw Error("weather record count");
+  const s=records[0][1],race=numeric(tag(s,"rno"));
+  const data={weather:tag(s,"tenko")||null,air_temperature:numeric(tag(s,"kion")),water_temperature:numeric(tag(s,"suion")),wave_height:numeric(tag(s,"hako")),wind_speed:numeric(tag(s,"fusoku")),wind_direction_text:tag(s,"fuko1")||null,wind_relative:tag(s,"fuko2")||null,water_level_raw:tag(s,"suii")||null,current_speed_raw:tag(s,"ryusoku")||null};
+  return {reported_race:race,complete:Number.isInteger(race)&&race>=1&&race<=12&&["air_temperature","water_temperature","wave_height","wind_speed"].every(k=>Number.isFinite(data[k]))&&!!data.weather,data};
+}
+export async function collectTodaWeather(date){
+  const urls=[root+"xml/system.xml",root+"xml/weather.xml"];
+  const res=await Promise.all(urls.map(url=>fetch(url,{signal:AbortSignal.timeout(15000)})));
+  if(res.some(r=>!r.ok))throw Error("weather unavailable");
+  const [sys,xml]=await Promise.all(res.map(r=>r.text()));
+  if(tag(sys,"date")!==date)throw Error("weather system date mismatch");
+  return {date,source:urls[1],fetched_at:new Date().toISOString(),observation_date_verified:false,...parseWeather(xml)};
+}
+export function raceConditions(distance,explicitText){
+  const shortened=distance===1800?false:distance===1200?true:null;
+  const stabilizer=/安定板使用/.test(explicitText)?true:/安定板不使用|安定板なし/.test(explicitText)?false:null;
+  return {distance_m:distance,lap_shortened:shortened,stabilizer};
+}
