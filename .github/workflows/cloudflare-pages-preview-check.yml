@@ -1,0 +1,47 @@
+name: Verify independent Pages preview
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-pages-preview-check.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Verify preview deployment and independent source configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/pages/projects/kyotei-ai-site"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsS --max-time 20 -H "$auth" "$root" | jq -e '.success and .result.production_branch=="main"' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$root/deployments?per_page=25" > "$tmp/deployments.json"
+          jq -e '.success==true' "$tmp/deployments.json" >/dev/null
+          url=$(jq -er '[.result[] | select(.environment=="preview" and .deployment_trigger.metadata.branch=="cloudflare-auth-test" and .latest_stage.status=="success")][0].url' "$tmp/deployments.json")
+          [[ "$url" =~ ^https://[a-z0-9-]+\.kyotei-ai-site\.pages\.dev$ ]] || exit 1
+          echo "Verified preview deployment: $url"
+          for path in index.html config.js cloudflare-status.html; do
+            curl -fsS --max-time 20 "$url/$path?check=$GITHUB_RUN_ID" > "$tmp/$path"
+          done
+          grep -Fq '20261215-cloudflare-validation' "$tmp/index.html"
+          grep -Fq 'cloudflare-data' "$tmp/config.js"
+          ! grep -Fq 'raw.githubusercontent.com' "$tmp/config.js"
+          grep -Fq 'Cloudflare 自動取得状況' "$tmp/cloudflare-status.html"
+          echo "Independent preview configuration and status page verified."
+          curl -fsS --max-time 20 "https://kyotei-ai-site.pages.dev/config.js?check=$GITHUB_RUN_ID" > "$tmp/public.js"
+          grep -Fq 'raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data' "$tmp/public.js"
+          echo "Public URL remains on original data source; no settings changed."
