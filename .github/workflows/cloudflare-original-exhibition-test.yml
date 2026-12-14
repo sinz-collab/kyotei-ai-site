@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Split Toda CPU load and validate five concurrent collectors
+      - name: Validate seven venue fixtures concurrently
         shell: bash
         run: |
           set -euo pipefail
@@ -47,8 +47,9 @@ jobs:
           nonce=$(openssl rand -hex 24)
           echo "::add-mask::$nonce"
           printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
-          cp cloudflare-collector/{toda,kyushu,ashiya-karatsu}.mjs "$tmp/"
+          cp cloudflare-collector/{toda,kyushu,ashiya-karatsu,boaters}.mjs "$tmp/"
           cat > "$tmp/worker.js" <<'JS'
+          import {collectBoaters} from './boaters.mjs';
           import {collectAshiyaKaratsu} from './ashiya-karatsu.mjs';
           import {collectKyushu} from './kyushu.mjs';
           import {collectToda,collectTodaBefore,collectTodaWeather} from './toda.mjs';
@@ -58,7 +59,10 @@ jobs:
             const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
             try{
               let doc;
-              if(venue==="toda-original"){
+              if(/^(shimonoseki|omura)-(before|original)$/.test(venue)){
+                const [v,k]=venue.split("-");
+                doc=await collectBoaters(v,v==="omura"?"2026-12-04":"2026-12-13",v==="omura"?11:1,k);
+              }else if(venue==="toda-original"){
                 const o=await collectToda(date,[1]);
                 doc={date,race_no:1,original:o[0].data.entries,complete:o[0].complete};
               }else if(venue==="toda-before"){
@@ -75,7 +79,7 @@ jobs:
           }};
           JS
           sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
-          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" -F "toda.mjs=@$tmp/toda.mjs;type=application/javascript+module" -F "kyushu.mjs=@$tmp/kyushu.mjs;type=application/javascript+module" -F "ashiya-karatsu.mjs=@$tmp/ashiya-karatsu.mjs;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" -F "toda.mjs=@$tmp/toda.mjs;type=application/javascript+module" -F "kyushu.mjs=@$tmp/kyushu.mjs;type=application/javascript+module" -F "ashiya-karatsu.mjs=@$tmp/ashiya-karatsu.mjs;type=application/javascript+module" -F "boaters.mjs=@$tmp/boaters.mjs;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
           enabled=1
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
           tail_http=$(curl -sS --max-time 20 -o "$tmp/tail.json" -w '%{http_code}' -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$base/tails" || true)
@@ -96,13 +100,13 @@ jobs:
           sleep 5
           batch_start=$(date +%s%3N)
           pids=()
-          for venue in toda-original toda-before toda-weather wakamatsu fukuoka ashiya karatsu; do
+          for venue in toda-original toda-before toda-weather wakamatsu fukuoka ashiya karatsu shimonoseki-before shimonoseki-original omura-before omura-original; do
             curl -sS --max-time 60 -w "%{http_code}" -o "$tmp/$venue.json" -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/" > "$tmp/$venue.http" &
             pids+=("$!")
           done
           for pid in "${pids[@]}"; do wait "$pid" || true; done
           echo "Concurrent batch wall ms: $(($(date +%s%3N)-batch_start))"
-          for venue in toda-original toda-before toda-weather wakamatsu fukuoka ashiya karatsu; do
+          for venue in toda-original toda-before toda-weather wakamatsu fukuoka ashiya karatsu shimonoseki-before shimonoseki-original omura-before omura-original; do
             echo "HTTP $venue: $(cat "$tmp/$venue.http")"
             if ! jq . "$tmp/$venue.json"; then echo "Non-JSON response: $venue"; head -c 300 "$tmp/$venue.json"; echo; fi
           done
@@ -120,18 +124,28 @@ jobs:
           for d in docs: merged.update(d)
           merged["venue"]="toda"
           (root/"toda.json").write_text(json.dumps(merged))
+          for v,date,race in (("shimonoseki","2026-12-13",1),("omura","2026-12-04",11)):
+              b,o=[json.loads((root/(v+"-"+k+".json")).read_text()) for k in ("before","original")]
+              assert all((d["venue"],d["date"],d["race_no"])==(v,date,race) for d in (b,o))
+              by={x["lane"]:x for x in b["rows"]}
+              assert len(by)==6 and len(o["rows"])==6
+              for x in o["rows"]:
+                  assert all(by[x["lane"]].get(k)==x[k] for k in ("player_id","exhibition_time"))
+                  x["tilt"]=by[x["lane"]]["tilt"]
+              (root/(v+".json")).write_text(json.dumps({"venue":v,"date":date.replace("-",""),"race_no":race,"original":o["rows"],"before":b["rows"],"complete":True,"before_complete":True,"weather":b["weather"]}))
           PY
           python - "$tmp" <<'PY'
           import json,sys,urllib.request
           failed=[]
-          for venue in ("toda","wakamatsu","fukuoka","ashiya","karatsu"):
+          for venue in ("toda","wakamatsu","fukuoka","ashiya","karatsu","shimonoseki","omura"):
               try:
                   d=json.load(open(f"{sys.argv[1]}/{venue}.json"))
                   date=d["date"]; date=f"{date[:4]}-{date[4:6]}-{date[6:]}"
+                  race=d["race_no"]
                   old={}
                   for kind in ("exhibition","original_exhibition"):
-                      with urllib.request.urlopen(f"https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/{date}/{venue}/01/{kind}.json",timeout=15) as r: p=json.load(r)
-                      assert p["complete"] and p["venue"]==venue and p["date"]==date and p["race_no"]==1
+                      with urllib.request.urlopen(f"https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/{date}/{venue}/{race:02d}/{kind}.json",timeout=15) as r: p=json.load(r)
+                      assert p["complete"] and p["venue"]==venue and p["date"]==date and p["race_no"]==race
                       for row in p["data"]["entries"]: old.setdefault(row["lane"],{}).update(row)
                   mismatch=[]; total=0
                   for group,keys in (("original",("tilt","exhibition_time","lap_time","turn_time","straight_time")),("before",("player_id","exhibition_course","start_time"))):
@@ -151,7 +165,7 @@ jobs:
               try: m=json.loads(line)
               except ValueError: continue
               if m.get("probe"): metrics.append(m)
-          expected={"toda-original","toda-before","toda-weather","wakamatsu","fukuoka","ashiya","karatsu"}
+          expected={"toda-original","toda-before","toda-weather","wakamatsu","fukuoka","ashiya","karatsu","shimonoseki-before","shimonoseki-original","omura-before","omura-original"}
           assert {m.get("venue") for m in metrics}==expected, "missing CPU telemetry"
           over=[(m["venue"],m.get("cpuTime")) for m in metrics if not isinstance(m.get("cpuTime"),(int,float)) or m["cpuTime"]>10 or m.get("outcome")!="ok"]
           print(json.dumps({"cpu_gate_passed":not over,"over_limit":over,"invocations":len(metrics)}))
