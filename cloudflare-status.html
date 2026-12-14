@@ -18,10 +18,10 @@ async function refresh(){
   if(age<0)throw Error("future timestamp");
   const rows=d.records.filter(x=>x.source==="cloudflare"&&["scheduled","manual"].includes(x.trigger)&&Number.isInteger(x.race_no)&&x.race_no>=1&&x.race_no<=12&&Number.isFinite(Date.parse(x.fetched_at))&&Date.parse(x.fetched_at)<=Date.now()&&x.date===today);
   el("body").replaceChildren();
-  for(const x of rows){const tr=document.createElement("tr");for(const v of [x.venue,x.race_no+"R",x.trigger==="scheduled"?"自動":"手動",x.exhibition_complete===true?"6艇完了":"未完了",x.original_complete===true?"6艇完了":"未完了",x.fetched_at]){const td=document.createElement("td");td.textContent=String(v??"未確認");tr.append(td)}el("body").append(tr)}
+  for(const x of rows){const tr=document.createElement("tr");for(const v of [x.venue,x.race_no+"R",x.trigger==="scheduled"?"自動":"手動",x.exhibition_complete===true?"6艇完了":"未完了",x.original_complete===true?"6艇完了":"未完了",new Date(x.fetched_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"})]){const td=document.createElement("td");td.textContent=String(v??"未確認");tr.append(td)}el("body").append(tr)}
   el("rows").hidden=!rows.length;
-  el("state").textContent=age>6*60000?"記録更新から6分超（待機・遅延の可能性）":rows.length?"取得記録あり":"本日の取得記録なし";
-  el("stamp").textContent="最終記録更新："+d.updated_at;
+  el("state").textContent=d.mode==="archived_pilot_evidence"?"自動取得の実証記録（保存済み・継続稼働ではありません）":age>6*60000?"記録更新から6分超（待機・遅延の可能性）":rows.length?"取得記録あり":"本日の取得記録なし";
+  el("stamp").textContent="最終記録更新："+new Date(d.updated_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"});
  }catch{el("state").textContent="Cloudflare取得記録未確認（保存・配信未接続、または通信障害）";el("stamp").textContent="最終取得：未確認";el("rows").hidden=true;el("body").replaceChildren()}
  finally{busy=false}
 }
