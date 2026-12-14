@@ -15,7 +15,7 @@ jobs:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: Validate Toda historical XML values
+      - name: Inspect official Toda date configuration
         shell: bash
         run: |
           set -euo pipefail
@@ -47,21 +47,17 @@ jobs:
           export default {
             async fetch(request) {
               if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
-              const start=Date.now();
-              const url="https://www.boatrace-toda.jp/xml/kaisai/20261126/race_table_original_02.xml";
-              const res=await fetch(url,{signal:AbortSignal.timeout(15000)});
-              const xml=await res.text();
-              const fields=["ttime","rnd","cnr","str","tiltc","taiju","ctaiju","ttm_rank","rnd_rank","cnr_rank","str_rank"];
-              const rows=Array.from(xml.matchAll(/<record(?:\s[^>]*)?>([\s\S]*?)<\/record>/gi),(m,i)=>{
-                const row={boat:i+1};
-                for(const key of fields){
-                  const val=m[1].match(new RegExp("<"+key+"(?:\\s[^>]*)?>([\\s\\S]*?)</"+key+">","i"))?.[1]?.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim();
-                  row[key]=val&&/^[+-]?\d+(?:\.\d+)?$/.test(val)?Number(val):null;
-                }
-                return row;
-              });
-              const expected=[6.53,6.64,6.64,6.64,6.53,6.51];
-              return Response.json({sample:"20261126-03-2",status:res.status,chars:xml.length,elapsedMs:Date.now()-start,rows,exhibitionMatches:rows.length===6&&rows.every((r,i)=>r.ttime===expected[i]),diagnostic:rows.length===0?xml.slice(0,300):undefined},{headers:{"Cache-Control":"no-store"}});
+              const root="https://www.boatrace-toda.jp/";
+              const sources=["xml/system.xml","assets/js/system.js?ver=20261120_2","assets/js/common.js"];
+              const results=await Promise.all(sources.map(async path=>{
+                try{
+                  const res=await fetch(root+path,{signal:AbortSignal.timeout(15000)});
+                  const body=await res.text();
+                  const lines=body.split(/\r?\n/);
+                  return {path,status:res.status,chars:body.length,evidence:path.endsWith(".xml")?body.slice(0,12000):lines.flatMap((line,i)=>/\bDATE\b|\bPREV\b|function download|baseURL|baseUrl|kaisai/i.test(line)?[{line:i+1,text:lines.slice(Math.max(0,i-1),i+2).join(" ").slice(0,350)}]:[]).slice(0,35)};
+                }catch(e){return {path,error:String(e).slice(0,120)};}
+              }));
+              return Response.json({results},{headers:{"Cache-Control":"no-store"}});
             }
           };
           JS
@@ -72,5 +68,5 @@ jobs:
           sleep 5
           curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" "https://$name.$sub.workers.dev/" > "$tmp/result.json"
           jq . "$tmp/result.json"
-          jq -e '.status==200 and (.rows|length)==6 and .exhibitionMatches and all(.rows[]; (.rnd|type)=="number" and .rnd>0 and (.cnr|type)=="number" and .cnr>0 and (.str|type)=="number" and .str>0)' "$tmp/result.json" >/dev/null
-          echo 'Toda six-row XML validation and exhibition comparison passed.'
+          jq -e '(.results|length)==3 and all(.results[]; .status==200)' "$tmp/result.json" >/dev/null
+          echo 'Date configuration discovery passed; review actual date and path before testing values.'
