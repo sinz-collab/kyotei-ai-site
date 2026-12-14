@@ -34,14 +34,28 @@ jobs:
           url=$(jq -er '[.result[] | select(.environment=="preview" and .deployment_trigger.metadata.branch=="cloudflare-auth-test" and .latest_stage.status=="success")][0].url' "$tmp/deployments.json")
           [[ "$url" =~ ^https://[a-z0-9-]+\.kyotei-ai-site\.pages\.dev$ ]] || exit 1
           echo "Verified preview deployment: $url"
-          for path in index.html config.js cloudflare-status.html; do
-            curl -fsS --max-time 20 "$url/$path?check=$GITHUB_RUN_ID" > "$tmp/$path"
+          jq '[.result[] | select(.deployment_trigger.metadata.branch=="cloudflare-auth-test") | {url,environment,status:.latest_stage.status,commit:.deployment_trigger.metadata.commit_hash}] | .[:5]' "$tmp/deployments.json"
+          curl -fsS --max-time 20 -H "$auth" "$root" | jq '.result | {build_config:{build_command:.build_config.build_command,destination_dir:.build_config.destination_dir,root_dir:.build_config.root_dir}}'
+          failed=0
+          for base in "$url" "https://cloudflare-auth-test.kyotei-ai-site.pages.dev"; do
+            echo "Inspecting $base"
+            for path in index.html config.js cloudflare-status.html; do
+              code=$(curl -LsS --max-time 20 -o "$tmp/$path" -w '%{http_code}' "$base/$path?check=$GITHUB_RUN_ID")
+              echo "$path HTTP $code bytes $(wc -c < "$tmp/$path")"
+            done
+            python - "$tmp" <<'PY' || failed=1
+          import pathlib,sys,re
+          p=pathlib.Path(sys.argv[1])
+          h=(p/"index.html").read_text()
+          c=(p/"config.js").read_text()
+          s=(p/"cloudflare-status.html").read_text()
+          checks={"build": "20261215-cloudflare-validation" in h,"independent_root":"cloudflare-data" in c,"no_production_fallback":"raw.githubusercontent.com" not in c,"status_marker":"Cloudflare 自動取得状況" in s}
+          print("Build markers:",re.findall(r'var build = "([^"]+)"',h))
+          print("Checks:",checks)
+          sys.exit(0 if all(checks.values()) else 1)
+          PY
           done
-          grep -Fq '20261215-cloudflare-validation' "$tmp/index.html"
-          grep -Fq 'cloudflare-data' "$tmp/config.js"
-          ! grep -Fq 'raw.githubusercontent.com' "$tmp/config.js"
-          grep -Fq 'Cloudflare 自動取得状況' "$tmp/cloudflare-status.html"
-          echo "Independent preview configuration and status page verified."
           curl -fsS --max-time 20 "https://kyotei-ai-site.pages.dev/config.js?check=$GITHUB_RUN_ID" > "$tmp/public.js"
           grep -Fq 'raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data' "$tmp/public.js"
           echo "Public URL remains on original data source; no settings changed."
+          [[ "$failed" == 0 ]]
