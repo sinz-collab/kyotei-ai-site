@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Run official original and start exhibition adapters
+      - name: Run integrated Toda adapters and historical condition probes
         shell: bash
         run: |
           set -euo pipefail
@@ -53,7 +53,16 @@ jobs:
             if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
             const t=Date.now();
             const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
-            try{return Response.json({date,results:await collectToda(date),before:await Promise.all([1,2].map(r=>collectTodaBefore(date,r))),elapsed_ms:Date.now()-t},{headers:{"Cache-Control":"no-store"}});}
+            try{return Response.json({date,results:await collectToda(date),before:await Promise.all([1,2].map(r=>collectTodaBefore(date,r))),weather:await collectTodaWeather(date),historical:await Promise.all([1,2,12].map(async race=>{
+              try{
+                const url="https://www.boatrace.jp/owpc/pc/race/raceresult?hd=20261129&jcd=02&rno="+race;
+                const res=await fetch(url,{signal:AbortSignal.timeout(15000)});
+                const html=await res.text();
+                const plain=html.replace(/<[^>]*>/g," ").replace(/\s+/g," ");
+                const evidence=[...plain.matchAll(/.{0,40}(?:安定板|周回短縮|1200m|1800m|1200ｍ|1800ｍ).{0,40}/g)].map(x=>x[0]).slice(0,12);
+                return {race,status:res.status,evidence};
+              }catch(e){return {race,error:String(e)};}
+            })),elapsed_ms:Date.now()-t},{headers:{"Cache-Control":"no-store"}});}
             catch(e){return Response.json({error:String(e)},{status:502});}
           }};
           JS
@@ -64,6 +73,12 @@ jobs:
           sleep 5
           curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" "https://$name.$sub.workers.dev/" > "$tmp/result.json"
           jq . "$tmp/result.json"
+          # Read-only metrics query; no token or account identifier printed.
+          since=$(date -u -d '15 minutes ago' +%FT%TZ)
+          until=$(date -u +%FT%TZ)
+          jq -n --arg account "$CF_ACCOUNT" --arg script "$name" --arg since "$since" --arg until "$until" '{query:"query { viewer { accounts(filter:{accountTag:\""+$account+"\"}) { workersInvocationsAdaptive(limit:1,filter:{scriptName:\""+$script+"\",datetime_geq:\""+$since+"\",datetime_leq:\""+$until+"\"}) { sum { requests } quantiles { cpuTimeP50 cpuTimeP99 wallTimeP50 } } } } }"}' > "$tmp/metrics-query.json"
+          curl -sS --max-time 20 -H "$auth" -H 'Content-Type: application/json' --data-binary @"$tmp/metrics-query.json" "$api/graphql" > "$tmp/metrics.json" || true
+          jq '{metrics:(.data.viewer.accounts[0].workersInvocationsAdaptive // []),errors:[.errors[]? | {message}]}' "$tmp/metrics.json" || echo 'CPU metrics unavailable'
           python - "$tmp/result.json" <<'PY'
           import json, sys, urllib.request
           j=json.load(open(sys.argv[1]))
@@ -111,4 +126,8 @@ jobs:
                       total+=1
           print(json.dumps({"before_compared":total,"before_mismatches":mismatches,"before_matched":total-len(mismatches)},ensure_ascii=False))
           assert total==60 and not mismatches
+          w=j["weather"]
+          print(json.dumps({"weather_complete":w["complete"],"reported_race":w["reported_race"],"weather_data":w["data"],"observation_date_verified":w["observation_date_verified"]},ensure_ascii=False))
+          assert w["complete"]
+          print(json.dumps({"historical_conditions":j["historical"]},ensure_ascii=False))
           PY
