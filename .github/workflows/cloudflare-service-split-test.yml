@@ -1,0 +1,110 @@
+name: Cloudflare isolated service split test
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-service-split-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test private service binding with delayed race fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          planner="kyotei-split-plan-$GITHUB_RUN_ID"
+          collector="kyotei-split-collect-$GITHUB_RUN_ID"
+          tmp=$(mktemp -d)
+          p_created=0
+          c_created=0
+          cleanup(){
+            local rc=0
+            if [ "$p_created" = 1 ]; then
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$planner" | jq -e '.success == true' >/dev/null || rc=1
+            fi
+            if [ "$c_created" = 1 ]; then
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$collector" | jq -e '.success == true' >/dev/null || rc=1
+            fi
+            rm -rf "$tmp"
+            echo "Temporary Worker cleanup status: $rc"
+            return "$rc"
+          }
+          trap cleanup EXIT
+          for name in "$planner" "$collector"; do
+            code=$(curl -sS --max-time 20 -o "$tmp/existing.json" -w '%{http_code}' -H "$auth" "$root/$name")
+            [[ "$code" == 404 ]] || exit 1
+          done
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          expiry=$(($(date +%s)+480))
+          cp cloudflare-collector/{live-refresh,national-deadlines,dynamic-deadlines}.mjs "$tmp/"
+          cat > "$tmp/collector.js" <<'JS'
+          import {canCollect} from "./live-refresh.mjs";
+          export default {async fetch(req){
+            if(Date.now()/1000>__EXPIRY__||req.method!=="POST"||req.headers.get("x-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const {job,now}=await req.json();
+            if(!canCollect(job,new Date(now)))return Response.json({accepted:false},{status:409});
+            console.log("split-collector",job.race_no,job.deadline);
+            return Response.json({accepted:true,simulated:true,race:job.race_no,deadline:job.deadline});
+          }};
+          JS
+          cat > "$tmp/planner.js" <<'JS'
+          import {refreshLiveJob} from "./live-refresh.mjs";
+          export default {async fetch(req,env){
+            if(Date.now()/1000>__EXPIRY__||req.method!=="POST"||req.headers.get("x-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const date="2026-12-14",venue="wakamatsu",now=date+"T20:40:00+09:00";
+            const fmt=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+            const previous={date,venue,verified:true,fetched_at:date+"T09:00:00+09:00",deadlines:Array.from({length:12},(_,i)=>({race:i+1,deadline:fmt(900+30*i),status:i<11?"finished":"pending"}))};
+            const latest={...previous,fetched_at:date+"T20:35:00+09:00",terminal_status_verified:false,deadlines:previous.deadlines.map((r,i)=>({race:r.race,deadline:i===11?"20:45":r.deadline}))};
+            const result=await refreshLiveJob(previous,{fetchSchedule:async()=>latest,clock:()=>new Date(now)});
+            if(!result.accepted||result.job.action!=="collect")return Response.json({error:"planner rejected fixture"},{status:500});
+            const downstream=await env.COLLECTOR.fetch("https://internal.invalid/collect",{method:"POST",headers:{"x-key":"__NONCE__","content-type":"application/json"},body:JSON.stringify({job:result.job,now})});
+            console.log("split-planner",downstream.status);
+            return Response.json({job:result.job,changes:result.changes,downstream:await downstream.json()},{status:downstream.status});
+          }};
+          JS
+          sed -i "s/__NONCE__/$nonce/g;s/__EXPIRY__/$expiry/g" "$tmp/"{planner,collector}.js
+          jq -n '{main_module:"collector.js",compatibility_date:"2026-12-14"}' > "$tmp/c.json"
+          jq -n --arg svc "$collector" '{main_module:"planner.js",compatibility_date:"2026-12-14",bindings:[{type:"service",name:"COLLECTOR",service:$svc}]}' > "$tmp/p.json"
+          upload(){
+            local name="$1" module="$2" meta="$3"
+            curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/$meta;type=application/json" -F "$module=@$tmp/$module;type=application/javascript+module" -F "live-refresh.mjs=@$tmp/live-refresh.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@$tmp/national-deadlines.mjs;type=application/javascript+module" -F "dynamic-deadlines.mjs=@$tmp/dynamic-deadlines.mjs;type=application/javascript+module" "$root/$name" | jq -e '.success == true' >/dev/null
+          }
+          upload "$collector" collector.js c.json
+          c_created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$collector/subdomain" | jq -e '.success == true' >/dev/null
+          upload "$planner" planner.js p.json
+          p_created=1
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]] || exit 1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/$planner/subdomain" | jq -e '.success == true' >/dev/null
+          ok=0
+          for attempt in $(seq 1 12); do
+            code=$(curl -sS --max-time 10 -o "$tmp/result.json" -w '%{http_code}' -X POST -H "x-key: $nonce" "https://$planner.$sub.workers.dev/") || code=000
+            if [[ "$code" == 200 ]] && jq -e '.job.race_no==12 and .job.deadline=="20:45" and .changes[0].previous=="20:30" and .downstream.accepted==true and .downstream.simulated==true and .downstream.deadline=="20:45"' "$tmp/result.json" >/dev/null; then ok=1; break; fi
+            if [[ "$code" != 000 && "$code" != 404 ]]; then break; fi
+            sleep 5
+          done
+          cat "$tmp/result.json"
+          [[ "$ok" == 1 ]]
+          echo "Separate Worker service binding validated with simulated delayed race; CPU and real LIVE acquisition not measured."
