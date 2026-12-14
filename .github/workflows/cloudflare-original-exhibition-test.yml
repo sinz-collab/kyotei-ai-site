@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Compare Ashiya original exhibition and discover remaining endpoints
+      - name: Validate Ashiya changed entry and probe Karatsu direct data
         shell: bash
         run: |
           set -euo pipefail
@@ -59,19 +59,24 @@ jobs:
                 const root="https://www.boatrace-ashiya.com/sp/",date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
                 const r=await get(root+"ajax/ajax_yosou.php?targetday="+date+"&race=1&req=cyokuzen&run=0",{"X-Requested-With":"XMLHttpRequest","Referer":root+"index.php?page=yosou-yosou","Accept":"text/html, */*; q=0.01"});
                 const tables=[...r.body.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)].map(m=>({text:clean(m[0]),rows:[...m[0].matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)].map(x=>[...x[0].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(y=>clean(y[1])))}));
-                const original=tables.find(x=>/一周/.test(x.text)&&/まわり足/.test(x.text)&&/チルト/.test(x.text));
-                const rows=(original?.rows??[]).filter(x=>/^[1-6]$/.test(x[0])&&x.length>=7).map(x=>({lane:Number(x[0]),tilt:Number(x[2]),exhibition_time:Number(x[3]),lap_time:Number(x[4]),turn_time:Number(x[5]),straight_time:Number(x[6])}));
-                result={date,status:r.status,rows,complete:rows.length===6&&rows.map(x=>x.lane).sort().join(",")==="1,2,3,4,5,6"&&rows.every(x=>["exhibition_time","lap_time","turn_time","straight_time"].every(k=>Number.isFinite(x[k])&&x[k]>0)),tables:tables.filter(x=>/スタート展示|登番|一周/.test(x.text)).map(x=>x.rows.slice(0,14)),weather:clean(r.body).match(/水面気象状況.{0,150}/)?.[0]};
+                const ids=tables.find(x=>/登番/.test(x.text)&&/チルト/.test(x.text));
+                const byLane=new Map((ids?.rows??[]).filter(x=>/^[1-6]$/.test(x[0])&&/^\d{4}\s/.test(x[2]??"")).map(x=>[Number(x[0]),Number(x[2].slice(0,4))]));
+                const st=tables.find(x=>/今節平均ST/.test(x.text)&&/スタート展示/.test(x.text));
+                const raw=(st?.rows??[]).filter(x=>/^[1-6]$/.test(x[0])&&/^[1-6]$/.test(x[1]));
+                const starts=raw.flatMap(x=>x.slice(3)).join(" ").match(/(?:[FL])?\.\d{2}/g)??[];
+                const rows=raw.map(x=>{const v=starts[Number(x[0])-1]??"";return {lane:Number(x[1]),player_id:byLane.get(Number(x[1])),exhibition_course:Number(x[0]),start_raw:v,start_time:/^F?\.\d{2}$/.test(v)?Number(v.replace(/^F/,"-")):null};});
+                const complete=starts.length===6&&rows.length===6&&rows.every(x=>Number.isInteger(x.player_id)&&Number.isFinite(x.start_time))&&["lane","exhibition_course"].every(k=>rows.map(x=>x[k]).sort().join(",")==="1,2,3,4,5,6");
+                result={date,status:r.status,rows,complete};
               }else if(venue==="karatsu"){
-                const r=await get("https://www.boatrace-karatsu.jp/");
-                const i=r.body.indexOf("function setframe");
-                result={status:r.status,frame_context:i>=0?r.body.slice(i,i+6500):null,lines:r.body.split(/\r?\n/).filter(x=>/setframe|iframe.*src|group-cyokuzen|targetday|ajax.*php/.test(x)).map(x=>x.trim().slice(0,450)).slice(0,45)};
+                const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
+                const r=await get("https://www.boatrace-karatsu.jp/modules/yosou/group-cyokuzen.php?day="+date+"&race=1&if=1");
+                result={status:r.status,url:r.url,length:r.body.length,sample:clean(r.body).slice(0,4200),links:[...r.body.matchAll(/(?:href|src|data-kind)=["']([^"']+)["']/gi)].map(m=>m[1]).filter(x=>/cyokuzen|tenji|original|\.php|\.js/i.test(x)).slice(0,25)};
               }else if(venue==="shimonoseki"){
-                const r=await get("https://www.boatrace-shimonoseki.jp/modules/raceinfo/?page=index_raceindex&targetday=20261213");
-                result={status:r.status,links:[...r.body.matchAll(/(?:href|src)=["']([^"']+)["']/gi)].map(x=>x[1]).filter(x=>/race|yosou|cyokuzen|chokuzen|tenji/.test(x)).slice(0,65),context:r.body.split(/\r?\n/).filter(x=>/直前|展示|targetday|data-race/.test(x)).map(x=>x.trim().slice(0,450)).slice(0,35)};
+                const r=await get("https://www.boatrace.jp/owpc/pc/race/beforeinfo?rno=1&jcd=19&hd=20261213");
+                result={status:r.status,url:r.url,length:r.body.length,sample:clean(r.body).match(/展示タイム.{0,1800}/)?.[0]??null};
               }else if(venue==="omura"){
-                const r=await get("https://pic.omurakyotei.jp/yosou/?day=20261215");
-                result={status:r.status,links:[...r.body.matchAll(/(?:href|src)=["']([^"']+)["']/gi)].map(x=>x[1]).filter(x=>/day=|race=|chokuzen|start\.php/.test(x)).slice(0,35),context:clean(r.body).match(/.{0,70}公開まで.{0,100}/)?.[0]??null};
+                const r=await get("https://pic.omurakyotei.jp/yosou/chokuzen.php?day=20261215");
+                result={status:r.status,url:r.url,length:r.body.length,publication:clean(r.body).match(/.{0,40}公開まで.{0,100}/)?.[0]??null,links:[...r.body.matchAll(/(?:href|src)=["']([^"']+)["']/gi)].map(m=>m[1]).filter(x=>/race=|chokuzen|start\.php/.test(x)).slice(0,20)};
               }else return new Response("invalid venue",{status:400});
             }catch(e){result={error:String(e)};}
             console.log("three-venue-probe",venue);
@@ -120,15 +125,15 @@ jobs:
           d=json.load(open(sys.argv[1]+"/ashiya.json"))["result"]
           date=d["date"]; date=f"{date[:4]}-{date[4:6]}-{date[6:]}"
           old={}
-          for kind in ("exhibition","original_exhibition"):
+          for kind in ("exhibition",):
               with urllib.request.urlopen(f"https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/{date}/ashiya/01/{kind}.json",timeout=15) as r: p=json.load(r)
               assert p["complete"] and p["venue"]=="ashiya" and p["date"]==date and p["race_no"]==1
               for row in p["data"]["entries"]: old.setdefault(row["lane"],{}).update(row)
           mismatch=[]; total=0
           for row in d["rows"]:
-              for k in ("tilt","exhibition_time","lap_time","turn_time","straight_time"):
+              for k in ("player_id","exhibition_course","start_time"):
                   total+=1
-                  if old[row["lane"]].get(k) is None or float(old[row["lane"]][k])!=row[k]: mismatch.append([row["lane"],k,row[k],old[row["lane"]].get(k)])
-          print(json.dumps({"venue":"ashiya","compared":total,"matched":total-len(mismatch),"mismatches":mismatch,"passed":d["complete"] and total==30 and not mismatch},ensure_ascii=False))
-          assert d["complete"] and total==30 and not mismatch
+                  if old[row["lane"]].get(k) is None or float(old[row["lane"]][k])!=row.get(k): mismatch.append([row["lane"],k,row.get(k),old[row["lane"]].get(k)])
+          print(json.dumps({"venue":"ashiya","compared":total,"matched":total-len(mismatch),"mismatches":mismatch,"passed":d["complete"] and total==18 and not mismatch},ensure_ascii=False))
+          assert d["complete"] and total==18 and not mismatch
           PY
