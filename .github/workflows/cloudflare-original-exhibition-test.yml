@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validate Ashiya changed entry and probe Karatsu direct data
+      - name: Inspect Karatsu start and original tables and additional race fixtures
         shell: bash
         run: |
           set -euo pipefail
@@ -51,32 +51,28 @@ jobs:
           export default {async fetch(request){
             if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
             const venue=request.headers.get("x-venue"),t=Date.now();
+            const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
             const get=async(url,headers={})=>{const r=await fetch(url,{headers,signal:AbortSignal.timeout(12000)});return {status:r.status,url:r.url,body:await r.text()};};
             const clean=s=>s.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;/g," ").replace(/\s+/g," ").trim().normalize("NFKC");
+            const tables=html=>[...html.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)].map(m=>({text:clean(m[0]).slice(0,160),rows:[...m[0].matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)].map(x=>[...x[0].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(y=>clean(y[1]))).slice(0,15)}));
             let result;
             try{
               if(venue==="ashiya"){
-                const root="https://www.boatrace-ashiya.com/sp/",date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
-                const r=await get(root+"ajax/ajax_yosou.php?targetday="+date+"&race=1&req=cyokuzen&run=0",{"X-Requested-With":"XMLHttpRequest","Referer":root+"index.php?page=yosou-yosou","Accept":"text/html, */*; q=0.01"});
-                const tables=[...r.body.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)].map(m=>({text:clean(m[0]),rows:[...m[0].matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)].map(x=>[...x[0].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(y=>clean(y[1])))}));
-                const ids=tables.find(x=>/登番/.test(x.text)&&/チルト/.test(x.text));
-                const byLane=new Map((ids?.rows??[]).filter(x=>/^[1-6]$/.test(x[0])&&/^\d{4}\s/.test(x[2]??"")).map(x=>[Number(x[0]),Number(x[2].slice(0,4))]));
-                const st=tables.find(x=>/今節平均ST/.test(x.text)&&/スタート展示/.test(x.text));
-                const raw=(st?.rows??[]).filter(x=>/^[1-6]$/.test(x[0])&&/^[1-6]$/.test(x[1]));
-                const starts=raw.flatMap(x=>x.slice(3)).join(" ").match(/(?:[FL])?\.\d{2}/g)??[];
-                const rows=raw.map(x=>{const v=starts[Number(x[0])-1]??"";return {lane:Number(x[1]),player_id:byLane.get(Number(x[1])),exhibition_course:Number(x[0]),start_raw:v,start_time:/^F?\.\d{2}$/.test(v)?Number(v.replace(/^F/,"-")):null};});
-                const complete=starts.length===6&&rows.length===6&&rows.every(x=>Number.isInteger(x.player_id)&&Number.isFinite(x.start_time))&&["lane","exhibition_course"].every(k=>rows.map(x=>x[k]).sort().join(",")==="1,2,3,4,5,6");
-                result={date,status:r.status,rows,complete};
+                const root="https://www.boatrace-ashiya.com/sp/";
+                const r=await get(root+"ajax/ajax_yosou.php?targetday="+date+"&race=2&req=cyokuzen&run=0",{"X-Requested-With":"XMLHttpRequest","Referer":root+"index.php?page=yosou-yosou","Accept":"text/html, */*; q=0.01"});
+                result={date,race:2,status:r.status,tables:tables(r.body),weather:clean(r.body).match(/水面気象状況.{0,130}/)?.[0]??null};
               }else if(venue==="karatsu"){
-                const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
-                const r=await get("https://www.boatrace-karatsu.jp/modules/yosou/group-cyokuzen.php?day="+date+"&race=1&if=1");
-                result={status:r.status,url:r.url,length:r.body.length,sample:clean(r.body).slice(0,4200),links:[...r.body.matchAll(/(?:href|src|data-kind)=["']([^"']+)["']/gi)].map(m=>m[1]).filter(x=>/cyokuzen|tenji|original|\.php|\.js/i.test(x)).slice(0,25)};
+                const root="https://www.boatrace-karatsu.jp/modules/yosou/group-cyokuzen.php?day="+date+"&race=1&if=1";
+                const kind=Number(request.headers.get("x-kind"));
+                if(![1,2].includes(kind))return new Response("invalid kind",{status:400});
+                const r=await get(root+"&kind="+kind);
+                result={date,race:1,kind,status:r.status,url:r.url,length:r.body.length,sample:clean(r.body).slice(0,3500),tables:tables(r.body),image_alt:[...r.body.matchAll(/<img\b[^>]*>/gi)].map(m=>m[0]).filter(x=>/start|slit|ST|boat/i.test(x)).slice(0,16)};
               }else if(venue==="shimonoseki"){
                 const r=await get("https://www.boatrace.jp/owpc/pc/race/beforeinfo?rno=1&jcd=19&hd=20261213");
-                result={status:r.status,url:r.url,length:r.body.length,sample:clean(r.body).match(/展示タイム.{0,1800}/)?.[0]??null};
+                result={status:r.status,url:r.url,length:r.body.length,sample:clean(r.body).slice(0,2600),tables:tables(r.body).slice(0,5)};
               }else if(venue==="omura"){
-                const r=await get("https://pic.omurakyotei.jp/yosou/chokuzen.php?day=20261215");
-                result={status:r.status,url:r.url,length:r.body.length,publication:clean(r.body).match(/.{0,40}公開まで.{0,100}/)?.[0]??null,links:[...r.body.matchAll(/(?:href|src)=["']([^"']+)["']/gi)].map(m=>m[1]).filter(x=>/race=|chokuzen|start\.php/.test(x)).slice(0,20)};
+                const r=await get("https://pic.omurakyotei.jp/yosou/kekka_list.php?day=20261204");
+                result={status:r.status,url:r.url,length:r.body.length,links:[...r.body.matchAll(/(?:href|src)=["']([^"']+)["']/gi)].map(m=>m[1]).filter(x=>/20261204|race=|chokuzen|start\.php/.test(x)).slice(0,25),sample:clean(r.body).match(/.{0,40}公開まで.{0,100}/)?.[0]??null};
               }else return new Response("invalid venue",{status:400});
             }catch(e){result={error:String(e)};}
             console.log("three-venue-probe",venue);
@@ -105,13 +101,13 @@ jobs:
           sleep 5
           batch_start=$(date +%s%3N)
           pids=()
-          for venue in ashiya karatsu shimonoseki omura; do
-            curl -sS --max-time 60 -w "%{http_code}" -o "$tmp/$venue.json" -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/" > "$tmp/$venue.http" &
+          for venue in ashiya karatsu1 karatsu2 shimonoseki omura; do
+            curl -sS --max-time 60 -w "%{http_code}" -o "$tmp/$venue.json" -X POST -H "x-probe-key: $nonce" -H "x-venue: ${venue%[12]}" -H "x-kind: ${venue: -1}" "https://$name.$sub.workers.dev/" > "$tmp/$venue.http" &
             pids+=("$!")
           done
           for pid in "${pids[@]}"; do wait "$pid" || true; done
           echo "Concurrent batch wall ms: $(($(date +%s%3N)-batch_start))"
-          for venue in ashiya karatsu shimonoseki omura; do
+          for venue in ashiya karatsu1 karatsu2 shimonoseki omura; do
             echo "HTTP $venue: $(cat "$tmp/$venue.http")"
             if ! jq . "$tmp/$venue.json"; then echo "Non-JSON response: $venue"; head -c 300 "$tmp/$venue.json"; echo; fi
           done
@@ -120,20 +116,4 @@ jobs:
             cat "$tmp/tail-metrics.txt"
             curl -sS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq '{success}' || true
           fi
-          python - "$tmp" <<'PY'
-          import json,sys,urllib.request
-          d=json.load(open(sys.argv[1]+"/ashiya.json"))["result"]
-          date=d["date"]; date=f"{date[:4]}-{date[4:6]}-{date[6:]}"
-          old={}
-          for kind in ("exhibition",):
-              with urllib.request.urlopen(f"https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/{date}/ashiya/01/{kind}.json",timeout=15) as r: p=json.load(r)
-              assert p["complete"] and p["venue"]=="ashiya" and p["date"]==date and p["race_no"]==1
-              for row in p["data"]["entries"]: old.setdefault(row["lane"],{}).update(row)
-          mismatch=[]; total=0
-          for row in d["rows"]:
-              for k in ("player_id","exhibition_course","start_time"):
-                  total+=1
-                  if old[row["lane"]].get(k) is None or float(old[row["lane"]][k])!=row.get(k): mismatch.append([row["lane"],k,row.get(k),old[row["lane"]].get(k)])
-          print(json.dumps({"venue":"ashiya","compared":total,"matched":total-len(mismatch),"mismatches":mismatch,"passed":d["complete"] and total==18 and not mismatch},ensure_ascii=False))
-          assert d["complete"] and total==18 and not mismatch
-          PY
+          echo 'Fixture discovery; inspect actual data and per-invocation CPU before accepting.'
