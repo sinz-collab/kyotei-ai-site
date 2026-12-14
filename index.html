@@ -6,7 +6,7 @@
   <title>SINZ EDGE</title>
   <script>
     (function () {
-      var build = "20261213-wakamatsu-rc1-entry-fix";
+      var build = "20261215-cloudflare-validation";
       var url = new URL(location.href);
       if (url.searchParams.get("v") !== build) {
         url.searchParams.set("v", build);
@@ -14,7 +14,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=20261213-wakamatsu-rc1-entry-fix">
+  <link rel="stylesheet" href="styles.css?v=20261215-cloudflare-validation">
   <link rel="stylesheet" href="racer-labels.css?v=20260730-racer-labels-1">
   <link rel="stylesheet" href="motor-recent.css?v=20260819-motor-recent10-1">
 </head>
@@ -33,6 +33,7 @@
     </header>
 
     <section class="content">
+      <div class="date-card" role="status"><b>Cloudflare専用検証環境</b><span>独立データのみ表示。VPSデータへの代替取得は行いません。</span><a href="cloudflare-status.html">自動取得状況を確認</a></div>
       <section id="topView">
         <div class="date-card">
           <b id="dateTitle">読み込み中...</b>
@@ -71,9 +72,9 @@
     </section>
   </main>
 
-  <script src="config.js?v=20261113-wakamatsu-probability-display"></script>
+  <script src="config.js?v=20261215-cloudflare-validation"></script>
   <script src="scores.js?v=20261113-wakamatsu-probability-display"></script>
-  <script src="app.js?v=20261213-wakamatsu-rc1-entry-fix"></script>
+  <script src="app.js?v=20261215-cloudflare-validation"></script>
   <script src="motor-recent.js?v=20260819-motor-recent10-1"></script>
   <script src="racer-labels.js?v=20260730-racer-labels-1"></script>
 </body>
