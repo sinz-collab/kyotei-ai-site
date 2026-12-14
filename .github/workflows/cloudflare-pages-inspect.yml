@@ -51,3 +51,5 @@ jobs:
           print("Independent data root present:", "cloudflare-data" in c)
           print("Status page marker present:", "Cloudflare 自動取得状況" in s)
           PY
+
+# Recheck after Pages permission update.
