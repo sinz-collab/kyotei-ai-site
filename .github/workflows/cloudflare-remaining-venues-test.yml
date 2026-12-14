@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Probe historical Omura and Shimonoseki public sources
+      - name: Inspect existing BOATERS exhibition and original tabs separately
         shell: bash
         run: |
           set -euo pipefail
@@ -51,23 +51,24 @@ jobs:
           export default {async fetch(request){
             if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
             const venue=request.headers.get("x-venue"),t=Date.now();
-            const urls={
-              "omura-before":"https://pic.omurakyotei.jp/yosou/chokuzen.php?day=20261204&race=11",
-              "omura-start":"https://pic.omurakyotei.jp/yosou/start.php?day=20261204&race=11",
-              "shimonoseki-local":"https://www.boatrace-shimonoseki.jp/modules/raceinfo/?page=index_raceindex&targetday=20261213",
-              "shimonoseki-fallback":"https://boaters-boatrace.com/race/shimonoseki/2026-12-13/1R/last-minute",
-              "omura-fallback":"https://boaters-boatrace.com/race/omura/2026-12-04/11R/last-minute"
-            };
-            if(!urls[venue])return new Response("invalid venue",{status:400});
+            const fixtures={"shimonoseki":["2026-12-13",1],"omura":["2026-12-04",11]};
+            const [name,kind]=venue.split("-");
+            if(!fixtures[name]||!["before","original"].includes(kind))return new Response("invalid fixture",{status:400});
+            const [date,race]=fixtures[name];
+            const url="https://boaters-boatrace.com/race/"+name+"/"+date+"/"+race+"R/last-minute"+(kind==="original"?"?last-minute-content=original-tenji":"");
             try{
-              const r=await fetch(urls[venue],{signal:AbortSignal.timeout(15000)}),h=await r.text();
-              const clean=s=>s.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<style\b[\s\S]*?<\/style>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;/g," ").replace(/\s+/g," ").trim().normalize("NFKC");
-              const links=[...new Set([...h.matchAll(/(?:href|src|data-url)\s*=\s*["']([^"']+)["']/gi)].map(m=>m[1]))].filter(x=>/chokuzen|cyokuzen|tenji|original|start\.php|yosou|race=|rno=|\.js(?:\?|$)/i.test(x)).slice(0,45);
-              const evidence=[...clean(h).matchAll(/.{0,40}(?:オリジナル展示|展示タイム|スタート展示|水面気象状況|回り足|まわり足|安定板|周回短縮|公開まで|アクセス拒否).{0,160}/g)].map(m=>m[0]).slice(0,18);
-              const candidates=[...h.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)].map(m=>m[0]).filter(x=>/一周|まわり足|回り足|展示タイム|展示[\s<]|スタート展示/.test(x)).slice(0,4);
-              const tables=candidates.map(s=>[...s.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)].map(m=>[...m[0].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c=>clean(c[1]))).slice(0,15));
+              const r=await fetch(url,{signal:AbortSignal.timeout(15000)}),h=await r.text();
+              const clean=s=>s.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<style\b[\s\S]*?<\/style>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ").replace(/\s+/g," ").trim().normalize("NFKC");
+              const plain=clean(h),i=plain.indexOf("直前情報 オリジナル展示");
+              const anchors=[...h.matchAll(/(?:展示タイム|展示\s*タイム|一周|回り足|まわり足|スタート展示|田代|馬袋)/g)].slice(0,14).map(m=>h.slice(Math.max(0,m.index-200),m.index+650));
+              const structured=[];
+              for(const key of ["exhibitionTime","exhibition_time","startTime","start_time","lapTime","lap_time","straightTime","turnTime","originalTenji","original-tenji","racerId","racer_id","startTiming","raceDate"]){
+                const pos=h.indexOf(key);
+                if(pos>=0)structured.push({key,context:h.slice(Math.max(0,pos-90),pos+240)});
+              }
+              const canonical=h.match(/<link[^>]+rel=["']canonical["'][^>]+>/i)?.[0]??null;
               console.log("three-venue-probe",venue);
-              return Response.json({venue,status:r.status,url:r.url,length:h.length,evidence,links,tables,elapsed_ms:Date.now()-t});
+              return Response.json({venue,date,race,kind,status:r.status,url:r.url,length:h.length,canonical,visible:i>=0?plain.slice(i,i+4200):plain.slice(0,2800),anchors,structured,elapsed_ms:Date.now()-t});
             }catch(e){return Response.json({venue,error:String(e)},{status:502});}
           }};
           JS
@@ -93,13 +94,13 @@ jobs:
           sleep 5
           batch_start=$(date +%s%3N)
           pids=()
-          for venue in omura-before omura-start shimonoseki-local shimonoseki-fallback omura-fallback; do
+          for venue in shimonoseki-before shimonoseki-original omura-before omura-original; do
             curl -sS --max-time 60 -w "%{http_code}" -o "$tmp/$venue.json" -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/" > "$tmp/$venue.http" &
             pids+=("$!")
           done
           for pid in "${pids[@]}"; do wait "$pid" || true; done
           echo "Concurrent batch wall ms: $(($(date +%s%3N)-batch_start))"
-          for venue in omura-before omura-start shimonoseki-local shimonoseki-fallback omura-fallback; do
+          for venue in shimonoseki-before shimonoseki-original omura-before omura-original; do
             echo "HTTP $venue: $(cat "$tmp/$venue.http")"
             if ! jq . "$tmp/$venue.json"; then echo "Non-JSON response: $venue"; head -c 300 "$tmp/$venue.json"; echo; fi
           done
@@ -111,11 +112,11 @@ jobs:
           python - "$tmp" <<'PY'
           import json,sys,pathlib
           root=pathlib.Path(sys.argv[1])
-          names=("omura-before","omura-start","shimonoseki-local","shimonoseki-fallback","omura-fallback")
+          names=("shimonoseki-before","shimonoseki-original","omura-before","omura-original")
           for name in names:
               try:
                   d=json.loads((root/(name+".json")).read_text())
-                  print(json.dumps({"probe":name,"source_http":d.get("status"),"evidence_count":len(d.get("evidence",[])),"table_count":len(d.get("tables",[])),"error":d.get("error")},ensure_ascii=False))
+                  print(json.dumps({"probe":name,"source_http":d.get("status"),"evidence_count":len(d.get("anchors",[])),"table_count":len(d.get("structured",[])),"error":d.get("error")},ensure_ascii=False))
               except Exception as e:
                   print(json.dumps({"probe":name,"error":str(e)}))
           PY
