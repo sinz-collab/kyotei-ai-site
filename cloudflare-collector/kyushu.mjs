@@ -96,7 +96,7 @@ export function parseBeforeRows(html,venue){
 }
 export function parseWeatherSample(s,venue){
   if(!s)return null;
-  const m=venue==="wakamatsu"?s.match(/水面気象状況[: ]+(\d{1,2}:\d{2})現在\s+天候 風向 風速\s+(\S+)\s+([^()]+)\(([^)]+)\)\s+([\d.]+)m\s+波高 気温 水温\s+([\d.]+)cm\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/):s.match(/水面気象状況\s+(\d{1,2}:\d{2})現在\s+天候 風向 波高\s+(\S+)\s+(\S+)\s+(\S+)\s+([\d.]+)cm\s+風速 気温 水温\s+([\d.]+)m\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/);
+  const m=venue==="wakamatsu"?s.match(/水面気象状況[: ]+(\d{1,2}:\d{2}現在|\d{1,2}R終了時点)\s+天候 風向 風速\s+(\S+)\s+([^()]+)\(([^)]+)\)\s+([\d.]+)m\s+波高 気温 水温\s+([\d.]+)cm\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/):s.match(/水面気象状況\s+(\d{1,2}:\d{2})現在\s+天候 風向 波高\s+(\S+)\s+(\S+)\s+(\S+)\s+([\d.]+)cm\s+風速 気温 水温\s+([\d.]+)m\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/);
   if(!m)return null;
-  return {observation_time:m[1],weather:m[2]==="くもり"?"曇り":m[2],wind_direction_text:m[3].trim(),wind_relative:m[4],wind_speed:Number(m[venue==="wakamatsu"?5:6]),wave_height:Number(m[venue==="wakamatsu"?6:5]),air_temperature:Number(m[7]),water_temperature:Number(m[8]),observation_date_verified:false};
+  return {observation_time:m[1].includes(":")?m[1].replace("現在",""):null,observation_race:m[1].includes("R終了時点")?Number(m[1].split("R")[0]):null,observation_phase:m[1].includes("R終了時点")?"post_race":"current",weather:m[2]==="くもり"?"曇り":m[2],wind_direction_text:m[3].trim(),wind_relative:m[4],wind_speed:Number(m[venue==="wakamatsu"?5:6]),wave_height:Number(m[venue==="wakamatsu"?6:5]),air_temperature:Number(m[7]),water_temperature:Number(m[8]),observation_date_verified:false};
 }
