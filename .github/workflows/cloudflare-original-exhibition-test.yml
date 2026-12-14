@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Concurrent three-venue shadow comparison
+      - name: Discover four additional official sources concurrently
         shell: bash
         run: |
           set -euo pipefail
@@ -47,29 +47,22 @@ jobs:
           nonce=$(openssl rand -hex 24)
           echo "::add-mask::$nonce"
           printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
-          cp cloudflare-collector/kyushu.mjs "$tmp/worker.js"
-          cp cloudflare-collector/toda.mjs "$tmp/toda.mjs"
-          cat >> "$tmp/worker.js" <<'JS'
-          import {collectToda,collectTodaBefore,collectTodaWeather,raceConditions} from './toda.mjs';
-          export default {
-            async fetch(request) {
-              if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
-              const venue=request.headers.get("x-venue"),start=Date.now();
-              const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
-              try{
-                let doc;
-                if(venue==="toda"){
-                  const [original,before,weather]=await Promise.all([collectToda(date,[1]),collectTodaBefore(date,1),collectTodaWeather(date)]);
-                  doc={venue,date,race_no:1,original:original[0].data.entries,before:before.entries,complete:original[0].complete,before_complete:before.complete,weather,conditions:raceConditions(before.distance_m,"")};
-                }else doc=await collectKyushu(venue,date,1);
-                console.log("three-venue-probe",venue);
-                return Response.json({...doc,elapsed_ms:Date.now()-start},{headers:{"Cache-Control":"no-store"}});
-              }catch(e){return Response.json({venue,error:String(e)},{status:502});}
-            }
-          };
+          cat > "$tmp/worker.js" <<'JS'
+          export default {async fetch(request){
+            if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const venue=request.headers.get("x-venue");
+            const urls={ashiya:"https://www.boatrace-ashiya.com/sp/index.php",karatsu:"https://www.boatrace-karatsu.jp/",shimonoseki:"https://www.boatrace-shimonoseki.jp/",omura:"https://pic.omurakyotei.jp/yosou/chokuzen.php"};
+            if(!urls[venue])return new Response("invalid venue",{status:400});
+            const t=Date.now(),res=await fetch(urls[venue],{signal:AbortSignal.timeout(15000)}),html=await res.text();
+            const links=[...new Set([...html.matchAll(/(?:href|src|data-url)\s*=\s*["']([^"']+)["']/gi)].map(x=>x[1]))].filter(x=>/raceinfo|cyokuzen|chokuzen|tenji|yosou|original|\.js(?:\?|$)|weather/i.test(x)).slice(0,65);
+            const plain=html.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<[^>]*>/g," ").replace(/\s+/g," ");
+            const evidence=[...plain.matchAll(/.{0,45}(?:オリジナル展示|スタート展示|水面気象|直前情報|まわり足|回り足).{0,90}/g)].map(x=>x[0]).slice(0,15);
+            console.log("three-venue-probe",venue);
+            return Response.json({venue,status:res.status,source:res.url,length:html.length,links,evidence,elapsed_ms:Date.now()-t});
+          }};
           JS
           sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
-          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" -F "toda.mjs=@$tmp/toda.mjs;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
           enabled=1
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
           tail_http=$(curl -sS --max-time 20 -o "$tmp/tail.json" -w '%{http_code}' -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$base/tails" || true)
@@ -90,52 +83,18 @@ jobs:
           sleep 5
           batch_start=$(date +%s%3N)
           pids=()
-          for venue in toda wakamatsu fukuoka; do
+          for venue in ashiya karatsu shimonoseki omura; do
             curl -sS --max-time 60 -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/" > "$tmp/$venue.json" &
             pids+=("$!")
           done
           for pid in "${pids[@]}"; do wait "$pid" || true; done
           echo "Concurrent batch wall ms: $(($(date +%s%3N)-batch_start))"
-          for venue in toda wakamatsu fukuoka; do
-            jq '{venue,complete,before_complete,weather,conditions,elapsed_ms,error}' "$tmp/$venue.json" || true
+          for venue in ashiya karatsu shimonoseki omura; do
+            jq . "$tmp/$venue.json" || true
           done
           if [[ -n "${tail_pid:-}" ]]; then
             wait "$tail_pid" || true
             cat "$tmp/tail-metrics.txt"
             curl -sS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq '{success}' || true
           fi
-          python - "$tmp" <<'PY'
-          import json,sys,urllib.request
-          failed=[]
-          for venue in ("toda","wakamatsu","fukuoka"):
-              doc=json.load(open(f"{sys.argv[1]}/{venue}.json"))
-              if "error" in doc:
-                  print(json.dumps({"venue":venue,"error":doc["error"],"passed":False})); failed.append(venue); continue
-              date=doc["date"]; date=f"{date[:4]}-{date[4:6]}-{date[6:]}"
-              base=f"https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/{date}/{venue}/01/"
-              old={}
-              for kind in ("exhibition","original_exhibition"):
-                  with urllib.request.urlopen(base+kind+".json",timeout=15) as res:
-                      pub=json.load(res)
-                  assert pub["complete"] and pub["venue"]==venue and pub["date"]==date and pub["race_no"]==1
-                  for row in pub["data"]["entries"]: old.setdefault(row["lane"],{}).update(row)
-              mismatch=[]; total=0
-              for row in doc["original"]:
-                  for k in ("tilt","exhibition_time","lap_time","turn_time","straight_time"):
-                      expected=old[row["lane"]].get(k)
-                      total+=1
-                      if expected is None or float(expected)!=row[k]: mismatch.append([row["lane"],k,row[k],expected])
-              print(json.dumps({"venue":venue,"compared":total,"matched":total-len(mismatch),"mismatches":mismatch,"complete":doc["complete"],"passed":doc["complete"] and total==30 and not mismatch},ensure_ascii=False))
-              if not doc["complete"] or total!=30 or mismatch: failed.append(venue)
-              mismatch=[]; total=0
-              for row in doc["before"]:
-                  for k in ("player_id","start_time","exhibition_course"):
-                      total+=1
-                      expected=old[row["lane"]].get(k)
-                      if expected is None or row.get(k) is None or float(expected)!=row[k]: mismatch.append([row["lane"],k,row.get(k),expected])
-              print(json.dumps({"venue":venue,"before_compared":total,"before_matched":total-len(mismatch),"mismatches":mismatch,"passed":doc["before_complete"] and total==18 and not mismatch},ensure_ascii=False))
-              print(json.dumps({"venue":venue,"weather":doc["weather"],"weather_status":"observation time not aligned; do not assert VPS equality"},ensure_ascii=False))
-              if not doc["complete"] or not doc["before_complete"] or total!=18 or mismatch or doc["weather"] is None: failed.append(venue)
-          assert not failed,failed
-          PY
-          echo 'Extended shadow comparison completed; inspect per-venue pass flags.'
+          echo 'Four venue discovery only; inspect payloads and CPU telemetry.'
