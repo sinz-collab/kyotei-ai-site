@@ -40,3 +40,5 @@ jobs:
               grep -Fq '自動取得の実証記録' "$tmp/response" && echo "Archive label verified" || echo "Preview archive label not yet verified"
             fi
           done
+
+# Recheck R2 access after permission update; no resource creation.
