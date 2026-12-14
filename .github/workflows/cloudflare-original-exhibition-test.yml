@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Inspect four venue race pages and official scripts
+      - name: Probe Ashiya AJAX and historical source discovery
         shell: bash
         run: |
           set -euo pipefail
@@ -50,21 +50,32 @@ jobs:
           cat > "$tmp/worker.js" <<'JS'
           export default {async fetch(request){
             if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
-            const venue=request.headers.get("x-venue");
-            const urls={ashiya:["https://www.boatrace-ashiya.com/sp/index.php?page=yosou-yosou","https://www.boatrace-ashiya.com/sp/page/top/js/get_simplesyussou.js"],karatsu:["https://www.boatrace-karatsu.jp/","https://www.boatrace-karatsu.jp/themes/karatsu/js/top.js?ver=1.0"],shimonoseki:["https://www.boatrace-shimonoseki.jp/modules/raceinfo/?page=index_raceindex","https://www.boatrace-shimonoseki.jp/modules/top/js/top.js?ver=1.1.2"],omura:["https://pic.omurakyotei.jp/yosou/start.php","https://pic.omurakyotei.jp/js/getdata.js"]};
-            if(!urls[venue])return new Response("invalid venue",{status:400});
-            const t=Date.now();
-            const results=await Promise.all(urls[venue].map(async url=>{
-              try{
-                const r=await fetch(url,{signal:AbortSignal.timeout(12000)}),html=await r.text();
-                const links=[...new Set([...html.matchAll(/(?:href|src|data-url)\s*=\s*["']([^"']+)["']/gi)].map(x=>x[1]))].filter(x=>/cyokuzen|chokuzen|tenji|yosou|start\.php|original|\.js(?:\?|$)|weather/i.test(x)).slice(0,35);
-                const lines=html.split(/\r?\n/);
-                const evidence=lines.flatMap((s,i)=>/ajax|targetday|data-req|data-run|直前情報|スタート展示|オリジナル展示|水面気象|公開まで|\.xml|\.json/i.test(s)?[{line:i+1,text:s.trim().slice(0,420)}]:[]).slice(0,35);
-                return {url:r.url,status:r.status,length:html.length,links,evidence};
-              }catch(e){return {url,error:String(e)};}
-            }));
+            const venue=request.headers.get("x-venue"),t=Date.now();
+            const get=async(url,headers={})=>{try{const r=await fetch(url,{headers,signal:AbortSignal.timeout(12000)});return {status:r.status,url:r.url,body:await r.text()};}catch(e){return {status:0,url,body:"",error:String(e)};}};
+            const sample=r=>({status:r.status,url:r.url,length:r.body.length,error:r.error,context:r.body.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<[^>]*>/g," ").replace(/\s+/g," ").slice(0,2400)});
+            let result;
+            if(venue==="ashiya"){
+              const root="https://www.boatrace-ashiya.com/sp/",ref=root+"index.php?page=yosou-yosou";
+              const [page,script]=await Promise.all([get(ref),get(root+"page/yosou/js/get_yosou.js")]);
+              const lines=script.body.split(/\r?\n/),i=lines.findIndex(x=>/url:.*ajax/.test(x));
+              const date=page.body.match(/data-req="cyokuzen"\s+data-day="(\d{8})"/)?.[1];
+              const endpoint=script.body.match(/["'](\.\/ajax\/[\w-]+\.php)\?targetday=["']\s*\+\s*setDay\s*\+\s*["']&race=["']/)?.[1];
+              const response=endpoint&&date&&date===new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"")?await get(new URL(endpoint,root).href+"?targetday="+date+"&race=1&req=cyokuzen&run=0",{"X-Requested-With":"XMLHttpRequest","Referer":ref,"Accept":"text/html, */*; q=0.01"}):null;
+              result={date,endpoint: endpoint??null,script_status:script.status,ajax_context:i<0?null:lines.slice(Math.max(0,i-8),i+12).join("\n"),sample:response?sample(response):null};
+            }else if(venue==="karatsu"){
+              const r=await get("https://www.boatrace-karatsu.jp/");
+              const i=r.body.indexOf("直前情報");
+              result={status:r.status,context:i<0?null:r.body.slice(Math.max(0,i-2200),i+2200),forms:[...r.body.matchAll(/<form\b[^>]*>/gi)].map(m=>m[0]).slice(0,12),iframes:[...r.body.matchAll(/<iframe\b[^>]*>/gi)].map(m=>m[0]).slice(0,12)};
+            }else if(venue==="shimonoseki"){
+              const r=await get("https://www.boatrace-shimonoseki.jp/modules/raceinfo/?page=index_raceindex");
+              result={status:r.status,length:r.body.length,error:r.error,links:[...r.body.matchAll(/(?:href|src)=["']([^"']+)["']/gi)].map(m=>m[1]).filter(x=>/raceindex|cyokuzen|chokuzen|yosou|targetday|\.js(?:\?|$)/i.test(x)).slice(0,30)};
+            }else if(venue==="omura"){
+              const root="https://pic.omurakyotei.jp/yosou/";
+              const r=await get(root+"kekka_list.php");
+              result={status:r.status,length:r.body.length,links:[...r.body.matchAll(/(?:href|value)=["']([^"']+)["']/gi)].map(m=>m[1]).filter(x=>/day=\d{8}|^\d{8}$/.test(x)).slice(0,25),date_context:[...r.body.matchAll(/.{0,70}(?:name=["']day["']|name=["']race["']).{0,150}/g)].map(m=>m[0]).slice(0,8)};
+            }else return new Response("invalid venue",{status:400});
             console.log("three-venue-probe",venue);
-            return Response.json({venue,results,elapsed_ms:Date.now()-t});
+            return Response.json({venue,result,elapsed_ms:Date.now()-t});
           }};
           JS
           sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
@@ -90,13 +101,14 @@ jobs:
           batch_start=$(date +%s%3N)
           pids=()
           for venue in ashiya karatsu shimonoseki omura; do
-            curl -sS --max-time 60 -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/" > "$tmp/$venue.json" &
+            curl -sS --max-time 60 -w "%{http_code}" -o "$tmp/$venue.json" -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/" > "$tmp/$venue.http" &
             pids+=("$!")
           done
           for pid in "${pids[@]}"; do wait "$pid" || true; done
           echo "Concurrent batch wall ms: $(($(date +%s%3N)-batch_start))"
           for venue in ashiya karatsu shimonoseki omura; do
-            jq . "$tmp/$venue.json" || true
+            echo "HTTP $venue: $(cat "$tmp/$venue.http")"
+            if ! jq . "$tmp/$venue.json"; then echo "Non-JSON response: $venue"; head -c 300 "$tmp/$venue.json"; echo; fi
           done
           if [[ -n "${tail_pid:-}" ]]; then
             wait "$tail_pid" || true
