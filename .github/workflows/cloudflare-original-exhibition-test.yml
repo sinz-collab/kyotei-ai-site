@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Compare original and start exhibition with published VPS data
+      - name: Concurrent three-venue shadow comparison
         shell: bash
         run: |
           set -euo pipefail
@@ -48,14 +48,20 @@ jobs:
           echo "::add-mask::$nonce"
           printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
           cp cloudflare-collector/kyushu.mjs "$tmp/worker.js"
+          cp cloudflare-collector/toda.mjs "$tmp/toda.mjs"
           cat >> "$tmp/worker.js" <<'JS'
+          import {collectToda,collectTodaBefore,collectTodaWeather,raceConditions} from './toda.mjs';
           export default {
             async fetch(request) {
               if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
               const venue=request.headers.get("x-venue"),start=Date.now();
               const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
               try{
-                const doc=await collectKyushu(venue,date,1);
+                let doc;
+                if(venue==="toda"){
+                  const [original,before,weather]=await Promise.all([collectToda(date,[1]),collectTodaBefore(date,1),collectTodaWeather(date)]);
+                  doc={venue,date,race_no:1,original:original[0].data.entries,before:before.entries,complete:original[0].complete,before_complete:before.complete,weather,conditions:raceConditions(before.distance_m,"")};
+                }else doc=await collectKyushu(venue,date,1);
                 console.log("three-venue-probe",venue);
                 return Response.json({...doc,elapsed_ms:Date.now()-start},{headers:{"Cache-Control":"no-store"}});
               }catch(e){return Response.json({venue,error:String(e)},{status:502});}
@@ -63,7 +69,7 @@ jobs:
           };
           JS
           sed -i "s/__NONCE__/$nonce/" "$tmp/worker.js"
-          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" -F "toda.mjs=@$tmp/toda.mjs;type=application/javascript+module" "$base" | jq -e '.success == true' >/dev/null
           enabled=1
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success == true' >/dev/null
           tail_http=$(curl -sS --max-time 20 -o "$tmp/tail.json" -w '%{http_code}' -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$base/tails" || true)
@@ -76,15 +82,22 @@ jobs:
             TAIL_URL="$tail_url" timeout 25s node --input-type=module -e '
               const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
               ws.onopen=()=>console.log("Tail connected");
-              ws.onmessage=async e=>{try{const raw=typeof e.data==="string"?e.data:await e.data.text();const j=JSON.parse(raw);console.log(JSON.stringify({cpuTime:j.cpuTime??j.cpuTimeMs??null,wallTime:j.wallTime??j.wallTimeMs??null,outcome:j.outcome??null,keys:Object.keys(j),probe:JSON.stringify(j.logs??[]).includes("three-venue-probe")}));}catch{console.log("Tail frame decode unavailable");}};
+              ws.onmessage=async e=>{try{const raw=typeof e.data==="string"?e.data:await e.data.text();const j=JSON.parse(raw);console.log(JSON.stringify({cpuTime:j.cpuTime??j.cpuTimeMs??null,wallTime:j.wallTime??j.wallTimeMs??null,outcome:j.outcome??null,keys:Object.keys(j),probe:JSON.stringify(j.logs??[]).includes("three-venue-probe"),venue:(j.logs??[]).find(x=>Array.isArray(x.message)&&x.message[0]==="three-venue-probe")?.message[1]??null}));}catch{console.log("Tail frame decode unavailable");}};
               ws.onerror=()=>console.log("Tail socket error");
             ' > "$tmp/tail-metrics.txt" 2>&1 &
             tail_pid=$!
           fi
           sleep 5
-          for venue in wakamatsu fukuoka; do
-            curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/" > "$tmp/$venue.json"
-            jq . "$tmp/$venue.json"
+          batch_start=$(date +%s%3N)
+          pids=()
+          for venue in toda wakamatsu fukuoka; do
+            curl -sS --max-time 60 -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/" > "$tmp/$venue.json" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid" || true; done
+          echo "Concurrent batch wall ms: $(($(date +%s%3N)-batch_start))"
+          for venue in toda wakamatsu fukuoka; do
+            jq '{venue,complete,before_complete,weather,conditions,elapsed_ms,error}' "$tmp/$venue.json" || true
           done
           if [[ -n "${tail_pid:-}" ]]; then
             wait "$tail_pid" || true
@@ -93,8 +106,11 @@ jobs:
           fi
           python - "$tmp" <<'PY'
           import json,sys,urllib.request
-          for venue in ("wakamatsu","fukuoka"):
+          failed=[]
+          for venue in ("toda","wakamatsu","fukuoka"):
               doc=json.load(open(f"{sys.argv[1]}/{venue}.json"))
+              if "error" in doc:
+                  print(json.dumps({"venue":venue,"error":doc["error"],"passed":False})); failed.append(venue); continue
               date=doc["date"]; date=f"{date[:4]}-{date[4:6]}-{date[6:]}"
               base=f"https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/{date}/{venue}/01/"
               old={}
@@ -110,6 +126,7 @@ jobs:
                       total+=1
                       if expected is None or float(expected)!=row[k]: mismatch.append([row["lane"],k,row[k],expected])
               print(json.dumps({"venue":venue,"compared":total,"matched":total-len(mismatch),"mismatches":mismatch,"complete":doc["complete"],"passed":doc["complete"] and total==30 and not mismatch},ensure_ascii=False))
+              if not doc["complete"] or total!=30 or mismatch: failed.append(venue)
               mismatch=[]; total=0
               for row in doc["before"]:
                   for k in ("player_id","start_time","exhibition_course"):
@@ -118,5 +135,7 @@ jobs:
                       if expected is None or row.get(k) is None or float(expected)!=row[k]: mismatch.append([row["lane"],k,row.get(k),expected])
               print(json.dumps({"venue":venue,"before_compared":total,"before_matched":total-len(mismatch),"mismatches":mismatch,"passed":doc["before_complete"] and total==18 and not mismatch},ensure_ascii=False))
               print(json.dumps({"venue":venue,"weather":doc["weather"],"weather_status":"observation time not aligned; do not assert VPS equality"},ensure_ascii=False))
+              if not doc["complete"] or not doc["before_complete"] or total!=18 or mismatch or doc["weather"] is None: failed.append(venue)
+          assert not failed,failed
           PY
           echo 'Extended shadow comparison completed; inspect per-venue pass flags.'
