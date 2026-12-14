@@ -15,7 +15,7 @@ jobs:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: Batch remaining Toda data and CPU telemetry probe
+      - name: Batch Wakamatsu Fukuoka discovery and Toda condition probe
         shell: bash
         run: |
           set -euo pipefail
@@ -47,25 +47,26 @@ jobs:
           export default {
             async fetch(request) {
               if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
-              const root="https://www.boatrace-toda.jp/",start=Date.now();
-              const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
-              const prefix=root+"xml/kaisai/"+date+"/";
-              const tag=(s,k)=>s.match(new RegExp("<"+k+">([^<]*)</"+k+">","i"))?.[1]?.trim()??null;
-              const get=async url=>{try{const r=await fetch(url,{signal:AbortSignal.timeout(15000)});return {status:r.status,body:await r.text()}}catch(e){return {status:0,body:"",error:String(e)}}};
-              const [script,entry,before,original,national]=await Promise.all([root+"assets/js/weather.js",prefix+"race_table_02.xml",prefix+"race_table_before_02.xml",prefix+"race_table_original_02.xml","https://www.boatrace.jp/owpc/pc/race/beforeinfo?hd="+date+"&jcd=02&rno=2"].map(get));
-              const evidence=script.body.split(/\r?\n/).flatMap((s,i)=>/\.xml|\.json|download|\.find\(|wind|weather|wave|water|安定板|周回/i.test(s)?[{line:i+1,text:s.trim().slice(0,350)}]:[]).slice(0,100);
-              const literalPaths=[...new Set(Array.from(script.body.matchAll(/['"](\.\/xml\/[a-zA-Z0-9_/-]+\.xml)['"]/g),m=>m[1]))].slice(0,2);
-              const direct=await Promise.all(literalPaths.map(async path=>{const x=await get(new URL(path,root).href);return {path,status:x.status,sample:x.body.slice(0,3500)}}));
-              const weather=national.body.match(/<div class="weather1">[\s\S]*?<div class="weather1_stand">/)?.[0]??"";
-              const conditions={observation:weather.match(/水面気象情報[^<]*/)?.[0]??null,wind_code:weather.match(/\bis-wind(\d+)\b/)?.[1]??null,text:weather.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,400)};
-              const flags=[...national.body.matchAll(/.{0,80}(?:安定板|周回短縮).{0,80}/g)].map(m=>m[0]).slice(0,10);
-              const records=s=>[...s.matchAll(/<record(?:\s[^>]*)?>([\s\S]*?)<\/record>/gi)].map(m=>m[1]);
-              const distance=tag(entry.body,"kyori");
-              const identity=tag(entry.body,"hdate")===date&&tag(entry.body,"jcd")==="02"&&Number(tag(entry.body,"rno"))===2;
-              const rows=records(before.body).map(s=>({lane:tag(s,"teiban"),st:tag(s,"sst"),flag:tag(s,"sjiko"),course:tag(s,"scs"),time:tag(s,"ttime")}));
-              const ori=records(original.body).map(s=>({time:tag(s,"ttime"),lap:tag(s,"rnd"),turn:tag(s,"cnr"),straight:tag(s,"str")}));
-              console.log("toda-batch-probe");
-              return Response.json({date,weather_script:{status:script.status,evidence,direct},national:{status:national.status,conditions,flags},entry:{status:entry.status,identity,distance_m:identity&&/^\d+$/.test(distance??"")?Number(distance):null,shortened:identity&&distance==="1800"?false:null,stabilizer:null},exhibition:{status:before.status,rows},original:{status:original.status,rows:ori},elapsed_ms:Date.now()-start},{headers:{"Cache-Control":"no-store"}});
+              const start=Date.now();
+              const get=async (url)=>{const t=Date.now();try{const r=await fetch(url,{signal:AbortSignal.timeout(12000)});return {status:r.status,body:await r.text(),elapsed_ms:Date.now()-t}}catch(e){return {status:0,body:"",error:String(e),elapsed_ms:Date.now()-t}}};
+              const sources=[
+                ["wakamatsu-script","https://www.wmb.jp/sp/page/top/js/getYosou.js?1"],
+                ["wakamatsu-top","https://www.wmb.jp/sp/"],
+                ["fukuoka-info","https://boatrace-fukuoka.com/sp/index.php?page=fukuokainfo-jodata"],
+                ["fukuoka-top","https://boatrace-fukuoka.com/sp/index.php?page=yosou-cyokuzen"],
+                ["toda-rough-12","https://www.boatrace.jp/owpc/pc/race/raceresult?hd=20261129&jcd=02&rno=12"]
+              ];
+              const results=await Promise.all(sources.map(async ([key,url])=>{
+                const r=await get(url);
+                const lines=r.body.split(/\r?\n/);
+                const evidence=lines.flatMap((s,i)=>/ajax|setReq|setRun|setDay|targetday|\.xml|\.json|オリジナル|展示|スリット|気象|安定板|1200m/i.test(s)?[{line:i+1,text:s.trim().slice(0,500)}]:[]).slice(0,55);
+                const links=[...new Set(Array.from(r.body.matchAll(/(?:src|href)=["']([^"']+)["']/gi),m=>m[1]))].filter(x=>/\.js(?:\?|$)|jodata|tenji|cyokuzen|chokuzen|original|weather/i.test(x)).slice(0,40);
+                const plain=r.body.replace(/<[^>]*>/g," ").replace(/\s+/g," ");
+                const condition=key==="toda-rough-12"?{stabilizer:/1200m\s+安定板使用/.test(plain)?true:null,distance_m:/1200m\s+安定板使用/.test(plain)?1200:null}:undefined;
+                return {key,status:r.status,elapsed_ms:r.elapsed_ms,links,evidence,condition};
+              }));
+              console.log("three-venue-probe");
+              return Response.json({results,elapsed_ms:Date.now()-start},{headers:{"Cache-Control":"no-store"}});
             }
           };
           JS
@@ -83,7 +84,7 @@ jobs:
             TAIL_URL="$tail_url" timeout 25s node --input-type=module -e '
               const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
               ws.onopen=()=>console.log("Tail connected");
-              ws.onmessage=e=>{try{const j=JSON.parse(e.data);if(JSON.stringify(j.logs??[]).includes("toda-batch-probe")){console.log(JSON.stringify({cpuTime:j.cpuTime??j.cpuTimeMs??null,wallTime:j.wallTime??j.wallTimeMs??null,outcome:j.outcome??null,keys:Object.keys(j)}));ws.close();}}catch{}};
+              ws.onmessage=async e=>{try{const raw=typeof e.data==="string"?e.data:await e.data.text();const j=JSON.parse(raw);console.log(JSON.stringify({cpuTime:j.cpuTime??j.cpuTimeMs??null,wallTime:j.wallTime??j.wallTimeMs??null,outcome:j.outcome??null,keys:Object.keys(j),probe:JSON.stringify(j.logs??[]).includes("three-venue-probe")}));if(JSON.stringify(j.logs??[]).includes("three-venue-probe"))ws.close();}catch{console.log("Tail frame decode unavailable");}};
               ws.onerror=()=>console.log("Tail socket error");
             ' > "$tmp/tail-metrics.txt" 2>&1 &
             tail_pid=$!
@@ -96,5 +97,5 @@ jobs:
             cat "$tmp/tail-metrics.txt"
             curl -sS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq '{success}' || true
           fi
-          jq '{weather_script_http:.weather_script.status, national_http:.national.status, entry_identity:.entry.identity, distance_m:.entry.distance_m, shortened:.entry.shortened, stabilizer:.entry.stabilizer, exhibition_rows:(.exhibition.rows|length), original_rows:(.original.rows|length), elapsed_ms}' "$tmp/result.json"
-          echo 'Batch diagnostic completed; individual fields and CPU telemetry require review.'
+          jq '[.results[]|{key,status,elapsed_ms,condition}]' "$tmp/result.json"
+          echo 'Three venue diagnostic completed; inspect individual results.'
