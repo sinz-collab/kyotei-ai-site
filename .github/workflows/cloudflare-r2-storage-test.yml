@@ -1,0 +1,112 @@
+name: Cloudflare independent R2 storage test
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-r2-storage-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-r2-storage-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Provision private shadow bucket and test actual conditional storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          bucket=kyotei-cloudflare-shadow
+          r2="$api/accounts/$CF_ACCOUNT/r2/buckets"
+          base="$api/accounts/$CF_ACCOUNT/workers/scripts/kyotei-r2-test-$GITHUB_RUN_ID"
+          tmp=$(mktemp -d)
+          created=0
+          cleanup(){
+            local rc=0
+            if [[ "$created" == 1 ]]; then
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$base" | jq -e '.success==true' >/dev/null || rc=1
+            fi
+            rm -rf "$tmp"
+            echo "Temporary Worker cleanup status: $rc"
+            return "$rc"
+          }
+          trap cleanup EXIT
+          curl -fsS --max-time 20 -H "$auth" "$r2" > "$tmp/buckets.json"
+          jq -e '.success==true' "$tmp/buckets.json" >/dev/null
+          if ! jq -e --arg b "$bucket" '.result.buckets | any(.name==$b)' "$tmp/buckets.json" >/dev/null; then
+            jq -n --arg name "$bucket" '{name:$name,storageClass:"Standard"}' > "$tmp/create.json"
+            curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d @"$tmp/create.json" "$r2" | jq -e '.success==true' >/dev/null
+            echo "Dedicated Standard bucket created"
+          else
+            echo "Dedicated bucket already exists"
+          fi
+          curl -fsS --max-time 20 -H "$auth" "$r2/$bucket" | jq -e --arg b "$bucket" '.success==true and .result.name==$b' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$r2/$bucket/domains/managed" | jq -e '.success==true and .result.enabled==false' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$r2/$bucket/domains/custom" | jq -e '.success==true and (.result.domains|length)==0' >/dev/null
+          echo "Private bucket verified (managed URL disabled, no custom domains)"
+          code=$(curl -sS --max-time 20 -o "$tmp/existing" -w '%{http_code}' -H "$auth" "$base")
+          [[ "$code" == 404 ]] || exit 1
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          expiry=$(($(date +%s)+300))
+          cp cloudflare-collector/shadow-storage.mjs "$tmp/"
+          cat > "$tmp/worker.js" <<'JS'
+          import {saveShadow,shadowKey} from "./shadow-storage.mjs";
+          export default {async fetch(req,env){
+            if(req.method!=="POST"||req.headers.get("x-key")!=="__NONCE__"||Date.now()/1000>__EXPIRY__)return new Response("Not found",{status:404});
+            const prefix="tests/__RUN_ID__/";
+            const store={get:k=>env.SHADOW.get(prefix+k),put:(k,v,o)=>env.SHADOW.put(prefix+k,v,o)};
+            const common={venue:"karatsu",date:"2026-12-15",race_no:1,complete:true,fetched_at:"2026-12-15T08:33:13+09:00"};
+            const entries=Array.from({length:6},(_,i)=>({lane:i+1,player_id:4000+i,exhibition_course:i+1,start_time:.12,exhibition_time:6.8,tilt:0,lap_time:37,turn_time:5.5,straight_time:7.8}));
+            const candidate={...common,data:{entries}};
+            const kinds=["exhibition","original_exhibition"];
+            const result={};
+            try{
+              for(const kind of kinds){
+                const first=await saveShadow(store,candidate,kind);
+                const duplicate=await saveShadow(store,candidate,kind);
+                const invalid=await saveShadow(store,{...candidate,complete:false},kind);
+                const newer=await saveShadow(store,{...candidate,fetched_at:"2026-12-15T08:36:12+09:00"},kind);
+                const stale=await saveShadow(store,candidate,kind);
+                const saved=await (await store.get(shadowKey(candidate,kind))).json();
+                result[kind]={first:first.accepted,duplicate:duplicate.reason,invalid:invalid.reason,newer:newer.accepted,stale:stale.reason,preserved:saved.fetched_at==="2026-12-15T08:36:12+09:00"};
+              }
+            }finally{
+              for(const kind of kinds)await env.SHADOW.delete(prefix+shadowKey(candidate,kind));
+            }
+            return Response.json(result);
+          }};
+          JS
+          sed -i "s/__NONCE__/$nonce/g;s/__EXPIRY__/$expiry/g;s/__RUN_ID__/$GITHUB_RUN_ID/g" "$tmp/worker.js"
+          jq -n --arg b "$bucket" '{main_module:"worker.js",compatibility_date:"2026-12-14",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:$b}]}' > "$tmp/meta.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/meta.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" -F "shadow-storage.mjs=@$tmp/shadow-storage.mjs;type=application/javascript+module" "$base" | jq -e '.success==true' >/dev/null
+          created=1
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]] || exit 1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success==true' >/dev/null
+          url="https://kyotei-r2-test-$GITHUB_RUN_ID.$sub.workers.dev/"
+          for attempt in $(seq 1 8); do
+            code=$(curl -sS --max-time 30 -o "$tmp/result" -w '%{http_code}' -X POST -H "x-key: $nonce" "$url") || code=000
+            [[ "$code" == 200 ]] && break
+            [[ "$code" == 404 || "$code" == 000 ]] || break
+            sleep 5
+          done
+          [[ "$code" == 200 ]]
+          cat "$tmp/result"
+          jq -e 'length==2 and all(.[]; .first==true and .duplicate=="older_or_duplicate" and .invalid=="invalid_or_incomplete" and .newer==true and .stale=="older_or_duplicate" and .preserved==true)' "$tmp/result"
+          echo "Actual R2 write/read and conditional protection verified. Synthetic test objects removed; dedicated private bucket retained."
