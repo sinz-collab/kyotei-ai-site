@@ -49,9 +49,19 @@ export async function collectTodaBefore(date,race){
   if(!/^\d{8}$/.test(date)||!Number.isInteger(race)||race<1||race>12)throw Error("invalid request");
   const prefix=root+"xml/kaisai/"+date+"/",suffix=String(race).padStart(2,"0")+".xml";
   const urls=[prefix+"race_table_before_"+suffix,prefix+"race_table_"+suffix];
-  const responses=await Promise.all(urls.map(url=>fetch(url,{signal:AbortSignal.timeout(15000)})));
-  if(responses.some(r=>!r.ok))throw Error("official XML unavailable");
-  const [xml,entry]=await Promise.all(responses.map(r=>r.text()));
+  // Retry only transient upstream errors. 404 can mean not published or withdrawn.
+  const read=async(url,kind)=>{
+    for(let attempt=1;attempt<=2;attempt++){
+      let r;
+      try{r=await fetch(url,{signal:AbortSignal.timeout(8000)});}
+      catch(e){if(attempt===1){await new Promise(resolve=>setTimeout(resolve,500));continue;}throw Error("Toda "+kind+" network failure");}
+      if(r.ok)return r.text();
+      const status=r.status;
+      if(attempt===1&&[408,500,502,503,504].includes(status)){await new Promise(resolve=>setTimeout(resolve,500));continue;}
+      throw Error("Toda "+kind+" HTTP "+status+(status===404?" (not published or withdrawn)":""));
+    }
+  };
+  const [xml,entry]=await Promise.all(urls.map((url,i)=>read(url,i===0?"before":"entry")));
   return {venue:"toda",date:date.replace(/^(\d{4})(\d{2})(\d{2})$/,"$1-$2-$3"),race_no:race,sources:urls,fetched_at:new Date().toISOString(),...parseBefore(xml,entry,date,race)};
 }
 
