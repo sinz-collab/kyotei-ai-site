@@ -1,0 +1,25 @@
+{
+  "source": "cloudflare",
+  "date": "2026-12-15",
+  "updated_at": "2026-12-14T23:36:12.941Z",
+  "records": [
+    {
+      "source": "cloudflare",
+      "trigger": "scheduled",
+      "venue": "karatsu",
+      "date": "2026-12-15",
+      "race_no": 1,
+      "deadline": "08:43",
+      "complete": true,
+      "fetched_at": "2026-12-14T23:36:12.941Z",
+      "evidence_run_id": 49416523323,
+      "scheduled_at": "2026-12-14T23:36:02.000Z",
+      "exhibition_complete": true,
+      "original_complete": true,
+      "cpu_ms": 7,
+      "first_complete_at": "2026-12-14T23:33:13.354Z"
+    }
+  ],
+  "mode": "archived_pilot_evidence",
+  "continuous": false
+}
