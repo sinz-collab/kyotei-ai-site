@@ -1,7 +1,4 @@
-const DEFAULT_DATA_BASES = [
-  "../../kyotei-ai-data/data",
-  "https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data",
-];
+const DEFAULT_DATA_BASES = ["./cloudflare-data"];
 const DATA_BASES = (Array.isArray(window.KYOTEI_DATA_BASES) && window.KYOTEI_DATA_BASES.length
   ? window.KYOTEI_DATA_BASES
   : (window.KYOTEI_DATA_BASE ? [window.KYOTEI_DATA_BASE] : DEFAULT_DATA_BASES)
@@ -11,7 +8,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261213-wakamatsu-rc1-entry-fix";
+const SITE_BUILD = "20261215-cloudflare-validation";
 
 let manifest = null;
 let currentPayload = null;
