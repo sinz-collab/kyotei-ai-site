@@ -51,5 +51,52 @@ export async function collectKyushu(venue,date,race){
   const r=await fetch(url,{headers:headers(venue==="fukuoka"?root+"index.php?page=yosou-cyokuzen&race="+race:root),signal:AbortSignal.timeout(12000)});
   const html=await r.text();if(!r.ok||!html.trim())throw Error("empty official response");
   const original=parseOriginalRows(html,venue);
-  return {venue,date,race_no:race,source:url,complete:original.length===6&&original.map(x=>x.lane).sort().join(",")==="1,2,3,4,5,6",original,diagnostic:inspectOfficial(html,venue),weather_sample:clean(page??html).match(/水面気象状況.{0,200}/)?.[0]??null};
+  const before=parseBeforeRows(html,venue);
+  const weatherSample=clean(page??html).match(/水面気象状況.{0,200}/)?.[0]??null;
+  return {venue,date,race_no:race,source:url,complete:original.length===6&&original.map(x=>x.lane).sort().join(",")==="1,2,3,4,5,6",original,before,before_complete:before.length===6&&before.every(x=>Number.isInteger(x.player_id)&&Number.isFinite(x.start_time)&&Number.isInteger(x.exhibition_course))&&before.map(x=>x.exhibition_course).sort().join(',')==='1,2,3,4,5,6',weather:parseWeatherSample(weatherSample,venue),weather_sample:weatherSample};
+}
+
+export function parseBeforeRows(html,venue){
+  const t=tables(html),out=new Map();
+  const put=(lane,v)=>out.set(lane,{...out.get(lane),lane,...v});
+  const lanes=rows=>rows.filter(r=>/^[1-6]$/.test(r[0]??""));
+  if(venue==="wakamatsu"){
+    const ids=t.find(x=>/級別\/登録番号/.test(x.text));
+    for(const r of ids?.rows??[])for(let i=0;i+1<r.length;i+=2){
+      const m=r[i+1].match(/^[AB][12]\s+(\d{4})\b/);
+      if(/^[1-6]$/.test(r[i])&&m)put(Number(r[i]),{player_id:Number(m[1])});
+    }
+    const st=t.find(x=>/今節平均\s*ST/.test(x.text)&&/スタート展示/.test(x.text));
+    const rows=lanes(st?.rows??[]);
+    const raw=rows.flatMap(r=>r.slice(5)).join(" ");
+    const starts=[...raw.matchAll(/(?:^|\s)([SD])\s+([FL]?\.\d{2})(?=\s|$)/g)];
+    if(rows.length===6&&starts.length===6)for(const r of rows){
+      const course=Number(r[0]),lane=Number(r[1]),m=starts[course-1];
+      if(m&&/^[1-6]$/.test(r[1]))put(lane,{exhibition_course:course,name:r[2],series_avg_st:num(r[3]),series_st_rank:num(r[4]),start_raw:m[2],start_time:parseST(m[2]),start_style:m[1]});
+    }
+  }else{
+    const ids=t.find(x=>/登録番号/.test(x.text)&&/展示\s*タイム/.test(x.text));
+    for(const r of lanes(ids?.rows??[])){
+      const m=r[1]?.match(/(\d{4})\s*\//);
+      if(m)put(Number(r[0]),{player_id:Number(m[1])});
+    }
+    const st=t.find(x=>/スタート展示/.test(x.text)&&/S\/D/.test(x.text));
+    const rows=lanes(st?.rows??[]);
+    if(rows.length===6)rows.forEach((r,i)=>{
+      if(!/^[SD]$/.test(r[1])||!/^([FL])?\.\d{2}$/.test(r.at(-1)))return;
+      put(Number(r[0]),{exhibition_course:i+1,start_style:r[1],start_raw:r.at(-1),start_time:parseST(r.at(-1))});
+    });
+    const series=t.find(x=>/今節平均ST/.test(x.text)&&/今節ST順/.test(x.text));
+    for(const r of lanes(series?.rows??[])){
+      const a=r.at(-1).split(/\s+/);
+      if(a.length===2)put(Number(r[0]),{series_avg_st:num(a[0]),series_st_rank:num(a[1])});
+    }
+  }
+  return [...out.values()].sort((a,b)=>a.lane-b.lane);
+}
+export function parseWeatherSample(s,venue){
+  if(!s)return null;
+  const m=venue==="wakamatsu"?s.match(/水面気象状況[: ]+(\d{1,2}:\d{2})現在\s+天候 風向 風速\s+(\S+)\s+([^()]+)\(([^)]+)\)\s+([\d.]+)m\s+波高 気温 水温\s+([\d.]+)cm\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/):s.match(/水面気象状況\s+(\d{1,2}:\d{2})現在\s+天候 風向 波高\s+(\S+)\s+(\S+)\s+(\S+)\s+([\d.]+)cm\s+風速 気温 水温\s+([\d.]+)m\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/);
+  if(!m)return null;
+  return {observation_time:m[1],weather:m[2]==="くもり"?"曇り":m[2],wind_direction_text:m[3].trim(),wind_relative:m[4],wind_speed:Number(m[venue==="wakamatsu"?5:6]),wave_height:Number(m[venue==="wakamatsu"?6:5]),air_temperature:Number(m[7]),water_temperature:Number(m[8]),observation_date_verified:false};
 }
