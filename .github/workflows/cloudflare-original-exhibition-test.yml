@@ -3,7 +3,8 @@ on:
   push:
     branches: [cloudflare-auth-test]
     paths: ['.github/workflows/cloudflare-original-exhibition-test.yml']
-permissions: {}
+permissions:
+  contents: read
 concurrency:
   group: cloudflare-isolated-worker-test
   cancel-in-progress: false
@@ -15,7 +16,10 @@ jobs:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: Retest official AJAX response and empty parameter handling
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare official original exhibition with published VPS data
         shell: bash
         run: |
           set -euo pipefail
@@ -43,33 +47,18 @@ jobs:
           nonce=$(openssl rand -hex 24)
           echo "::add-mask::$nonce"
           printf '{"main_module":"worker.js","compatibility_date":"2026-12-14"}' > "$tmp/metadata.json"
-          cat > "$tmp/worker.js" <<'JS'
+          cp cloudflare-collector/kyushu.mjs "$tmp/worker.js"
+          cat >> "$tmp/worker.js" <<'JS'
           export default {
             async fetch(request) {
               if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
-              const start=Date.now(),venue=request.headers.get("x-venue");
-              const get=async(url,headers={})=>{const t=Date.now();try{const r=await fetch(url,{headers,signal:AbortSignal.timeout(12000)});return {status:r.status,body:await r.text(),elapsed_ms:Date.now()-t}}catch(e){return {status:0,body:"",error:String(e),elapsed_ms:Date.now()-t}}};
-              const inspect=(r)=>{const text=r.body.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();const terms=["展示タイム","展示ST","スタート展示","進入","スリット","オリジナル展示","一周","１周","回り足","直線","風速","波高","水温","安定板"];return {status:r.status,length:r.body.length,elapsed_ms:r.elapsed_ms,terms:terms.filter(k=>text.includes(k)),sample:text.slice(0,5500),head:r.body.slice(0,350)};};
-              let result;
-              if(venue==="wakamatsu"){
-                const root="https://www.wmb.jp/sp/";
-                const script=await get(root+"page/top/js/getYosou.js?1");
-                const lines=script.body.split(/\r?\n/);
-                const i=lines.findIndex(x=>x.includes("url:")&&x.includes("ajax_yosou"));
-                const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
-                const url=root+"ajax/ajax_yosou.php?targetday="+date+"&race=1&req=cyokuzen&run=0";
-                const sample=await get(url,{"X-Requested-With":"XMLHttpRequest","Referer":root,"Accept":"text/html, */*; q=0.01"});
-                result={script_http:script.status,ajax_context:i>=0?lines.slice(Math.max(0,i-12),i+22).join("\n"):null,sample:inspect(sample)};
-              }else if(venue==="fukuoka"){
-                const root="https://boatrace-fukuoka.com/sp/";
-                const page=await get(root+"index.php?page=yosou-cyokuzen&race=1");
-                const vars=Object.fromEntries(["prmD","targetD","prmR"].map(k=>[k,page.body.match(new RegExp("\\b"+k+"\\s*=\\s*[\"']([^\"']*)[\"']"))?.[1]??null]));
-                const query=Object.values(vars).join("");
-                const sample=Object.values(vars).every(v=>v!==null)&&!/[<>\s]/.test(query)?await get(root+"ajax/ajax_cyokuzen.php?"+query,{"X-Requested-With":"XMLHttpRequest","Referer":root+"index.php?page=yosou-cyokuzen&race=1","Accept":"text/html, */*; q=0.01"}):{status:0,body:"",elapsed_ms:0};
-                result={parameters:vars,page:inspect(page),sample:inspect(sample)};
-              }else{return new Response("invalid venue",{status:400});}
-              console.log("three-venue-probe",venue);
-              return Response.json({venue,result,elapsed_ms:Date.now()-start},{headers:{"Cache-Control":"no-store"}});
+              const venue=request.headers.get("x-venue"),start=Date.now();
+              const date=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,"");
+              try{
+                const doc=await collectKyushu(venue,date,1);
+                console.log("three-venue-probe",venue);
+                return Response.json({...doc,elapsed_ms:Date.now()-start},{headers:{"Cache-Control":"no-store"}});
+              }catch(e){return Response.json({venue,error:String(e)},{status:502});}
             }
           };
           JS
@@ -102,4 +91,24 @@ jobs:
             cat "$tmp/tail-metrics.txt"
             curl -sS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq '{success}' || true
           fi
-          echo 'AJAX response diagnostic complete; HTTP success alone is not data success.'
+          python - "$tmp" <<'PY'
+          import json,sys,urllib.request
+          for venue in ("wakamatsu","fukuoka"):
+              doc=json.load(open(f"{sys.argv[1]}/{venue}.json"))
+              date=doc["date"]; date=f"{date[:4]}-{date[4:6]}-{date[6:]}"
+              base=f"https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/{date}/{venue}/01/"
+              old={}
+              for kind in ("exhibition","original_exhibition"):
+                  with urllib.request.urlopen(base+kind+".json",timeout=15) as res:
+                      pub=json.load(res)
+                  assert pub["complete"] and pub["venue"]==venue and pub["date"]==date and pub["race_no"]==1
+                  for row in pub["data"]["entries"]: old.setdefault(row["lane"],{}).update(row)
+              mismatch=[]; total=0
+              for row in doc["original"]:
+                  for k in ("tilt","exhibition_time","lap_time","turn_time","straight_time"):
+                      expected=old[row["lane"]].get(k)
+                      total+=1
+                      if expected is None or float(expected)!=row[k]: mismatch.append([row["lane"],k,row[k],expected])
+              print(json.dumps({"venue":venue,"compared":total,"matched":total-len(mismatch),"mismatches":mismatch,"complete":doc["complete"],"passed":doc["complete"] and total==30 and not mismatch},ensure_ascii=False))
+          PY
+          echo 'Shadow comparison completed; inspect per-venue pass flags.'
