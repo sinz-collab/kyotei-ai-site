@@ -1,8 +1,5 @@
-window.KYOTEI_DATA_BASES =
-  window.KYOTEI_DATA_BASES ||
-  (location.protocol === "file:" || ["localhost", "127.0.0.1", "::1"].includes(location.hostname)
-    ? ["../../kyotei-ai-data/data", "https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data"]
-    : ["https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data"]);
-
-// Set this to the VPS public endpoint. If omitted, the Git repository backup is used.
-window.KYOTEI_LIVE_DATA_BASES = window.KYOTEI_LIVE_DATA_BASES || [];
+// Cloudflare validation branch only. Never fall back to production VPS/GitHub data.
+window.KYOTEI_DATA_BASES = [new URL("./cloudflare-data/", location.href).href.replace(/\/$/, "")];
+window.KYOTEI_LIVE_DATA_BASES = [window.KYOTEI_DATA_BASES[0] + "/live"];
+window.KYOTEI_DATA_BASE = window.KYOTEI_DATA_BASES[0];
+window.KYOTEI_VALIDATION_MODE = true;
