@@ -15,7 +15,7 @@ jobs:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: Batch Wakamatsu Fukuoka discovery and Toda condition probe
+      - name: Inspect Wakamatsu and Fukuoka actual official request parameters
         shell: bash
         run: |
           set -euo pipefail
@@ -48,25 +48,36 @@ jobs:
             async fetch(request) {
               if(request.method!=="POST"||request.headers.get("x-probe-key")!=="__NONCE__")return new Response("Not found",{status:404});
               const start=Date.now();
-              const get=async (url)=>{const t=Date.now();try{const r=await fetch(url,{signal:AbortSignal.timeout(12000)});return {status:r.status,body:await r.text(),elapsed_ms:Date.now()-t}}catch(e){return {status:0,body:"",error:String(e),elapsed_ms:Date.now()-t}}};
-              const sources=[
-                ["wakamatsu-script","https://www.wmb.jp/sp/page/top/js/getYosou.js?1"],
-                ["wakamatsu-top","https://www.wmb.jp/sp/"],
-                ["fukuoka-info","https://boatrace-fukuoka.com/sp/index.php?page=fukuokainfo-jodata"],
-                ["fukuoka-top","https://boatrace-fukuoka.com/sp/index.php?page=yosou-cyokuzen"],
-                ["toda-rough-12","https://www.boatrace.jp/owpc/pc/race/raceresult?hd=20261129&jcd=02&rno=12"]
-              ];
-              const results=await Promise.all(sources.map(async ([key,url])=>{
-                const r=await get(url);
-                const lines=r.body.split(/\r?\n/);
-                const evidence=lines.flatMap((s,i)=>/ajax|setReq|setRun|setDay|targetday|\.xml|\.json|オリジナル|展示|スリット|気象|安定板|1200m/i.test(s)?[{line:i+1,text:s.trim().slice(0,500)}]:[]).slice(0,55);
-                const links=[...new Set(Array.from(r.body.matchAll(/(?:src|href)=["']([^"']+)["']/gi),m=>m[1]))].filter(x=>/\.js(?:\?|$)|jodata|tenji|cyokuzen|chokuzen|original|weather/i.test(x)).slice(0,40);
-                const plain=r.body.replace(/<[^>]*>/g," ").replace(/\s+/g," ");
-                const condition=key==="toda-rough-12"?{stabilizer:/1200m\s+安定板使用/.test(plain)?true:null,distance_m:/1200m\s+安定板使用/.test(plain)?1200:null}:undefined;
-                return {key,status:r.status,elapsed_ms:r.elapsed_ms,links,evidence,condition};
-              }));
-              console.log("three-venue-probe");
-              return Response.json({results,elapsed_ms:Date.now()-start},{headers:{"Cache-Control":"no-store"}});
+              const venue=request.headers.get("x-venue")||"wakamatsu";
+              const get=async(url)=>{const t=Date.now();try{const r=await fetch(url,{signal:AbortSignal.timeout(12000)});return {status:r.status,body:await r.text(),elapsed_ms:Date.now()-t}}catch(e){return {status:0,body:"",error:String(e),elapsed_ms:Date.now()-t}}};
+              const clean=s=>s.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();
+              const snippets=(html,re,n=4)=>html.split(/\r?\n/).flatMap((s,i,a)=>re.test(s)?[{line:i+1,text:a.slice(Math.max(0,i-n),i+n+1).join("\n").slice(0,2200)}]:[]).slice(0,12);
+              let result;
+              if(venue==="wakamatsu"){
+                const root="https://www.wmb.jp/sp/";
+                const [page,script]=await Promise.all([get(root),get(root+"page/top/js/getYosou.js?1")]);
+                const attrs=[...page.body.matchAll(/<[^>]+data-day\s*=\s*["'][^"']+["'][^>]*>/gi)].map(m=>{const a={};for(const v of m[0].matchAll(/\bdata-([\w-]+)\s*=\s*["']([^"']*)["']/g))a[v[1]]=v[2];return a;}).filter(a=>a.day&&a.race&&a.req!==undefined&&a.run!==undefined);
+                const uniq=[...new Map(attrs.map(a=>[JSON.stringify([a.day,a.race,a.req,a.run]),a])).values()];
+                const selected=uniq.slice(0,4);
+                const samples=await Promise.all(selected.map(async a=>{const u=new URL("ajax/ajax_yosou.php",root);u.search=new URLSearchParams({targetday:a.day,race:a.race,req:a.req,run:a.run});const r=await get(u.href);return {params:a,status:r.status,elapsed_ms:r.elapsed_ms,length:r.body.length,text:clean(r.body).slice(0,2200),evidence:snippets(r.body,/展示|スリット|回り足|直線|一周|風速|安定板/,1).slice(0,6)};}));
+                result={page_http:page.status,script_http:script.status,attributes:uniq.slice(0,25),samples,parameter_context:snippets(script.body,/selectTargetReq|selectTargetRun|function getYosou/,2),weather_context:snippets(page.body,/リアルタイム水面気象状況/,10)};
+              }else if(venue==="fukuoka"){
+                const root="https://boatrace-fukuoka.com/sp/";
+                const page=await get(root+"index.php?page=yosou-cyokuzen");
+                const context=snippets(page.body,/prmD|prmR|targetD|ajax_cyokuzen/,3);
+                const links=[...new Set([...page.body.matchAll(/(?:href|data-url)=["']([^"']+)["']/gi)].map(m=>m[1]).filter(x=>/yosou|tenji|race|jodata|original/i.test(x)))].slice(0,35);
+                const date=page.body.match(/targetday=(\d{8})["']\s+selected/)?.[1]??null;
+                const prmD=page.body.match(/\bprmD\s*=\s*["']([^"']+)["']/)?.[1]??null;
+                const prmR=page.body.match(/\bprmR\s*=\s*["']([^"']+)["']/)?.[1]??null;
+                let sample=null;
+                if(date&&prmD&&prmR&&!/[<>\s]/.test(prmD+prmR)){
+                  const u=new URL("ajax/ajax_cyokuzen.php?"+prmD+date+prmR,root);
+                  if(u.origin===new URL(root).origin){const r=await get(u.href);sample={status:r.status,elapsed_ms:r.elapsed_ms,text:clean(r.body).slice(0,2500),evidence:snippets(r.body,/展示|スリット|回り足|直線|一周|気象/,1).slice(0,6)};}
+                }
+                result={page_http:page.status,date,prmD,prmR,context,links,sample,weather_context:snippets(page.body,/水面気象状況/,12)};
+              }else{return new Response("invalid venue",{status:400});}
+              console.log("three-venue-probe",venue);
+              return Response.json({venue,result,elapsed_ms:Date.now()-start},{headers:{"Cache-Control":"no-store"}});
             }
           };
           JS
@@ -84,18 +95,19 @@ jobs:
             TAIL_URL="$tail_url" timeout 25s node --input-type=module -e '
               const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
               ws.onopen=()=>console.log("Tail connected");
-              ws.onmessage=async e=>{try{const raw=typeof e.data==="string"?e.data:await e.data.text();const j=JSON.parse(raw);console.log(JSON.stringify({cpuTime:j.cpuTime??j.cpuTimeMs??null,wallTime:j.wallTime??j.wallTimeMs??null,outcome:j.outcome??null,keys:Object.keys(j),probe:JSON.stringify(j.logs??[]).includes("three-venue-probe")}));if(JSON.stringify(j.logs??[]).includes("three-venue-probe"))ws.close();}catch{console.log("Tail frame decode unavailable");}};
+              ws.onmessage=async e=>{try{const raw=typeof e.data==="string"?e.data:await e.data.text();const j=JSON.parse(raw);console.log(JSON.stringify({cpuTime:j.cpuTime??j.cpuTimeMs??null,wallTime:j.wallTime??j.wallTimeMs??null,outcome:j.outcome??null,keys:Object.keys(j),probe:JSON.stringify(j.logs??[]).includes("three-venue-probe")}));}catch{console.log("Tail frame decode unavailable");}};
               ws.onerror=()=>console.log("Tail socket error");
             ' > "$tmp/tail-metrics.txt" 2>&1 &
             tail_pid=$!
           fi
           sleep 5
-          curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" "https://$name.$sub.workers.dev/" > "$tmp/result.json"
-          jq . "$tmp/result.json"
+          for venue in wakamatsu fukuoka; do
+            curl -fsS --max-time 60 -X POST -H "x-probe-key: $nonce" -H "x-venue: $venue" "https://$name.$sub.workers.dev/" > "$tmp/$venue.json"
+            jq . "$tmp/$venue.json"
+          done
           if [[ -n "${tail_pid:-}" ]]; then
             wait "$tail_pid" || true
             cat "$tmp/tail-metrics.txt"
             curl -sS --max-time 15 -X DELETE -H "$auth" "$base/tails/$tail_id" | jq '{success}' || true
           fi
-          jq '[.results[]|{key,status,elapsed_ms,condition}]' "$tmp/result.json"
-          echo 'Three venue diagnostic completed; inspect individual results.'
+          echo 'Venue-specific parameter discovery complete; inspect results and CPU frames.'
