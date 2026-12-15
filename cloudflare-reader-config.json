@@ -1,5 +1,6 @@
 {
   "reader": "https://kyotei-shadow-reader.sinz1981.workers.dev/",
   "mode": "bounded_pilot",
-  "source": "cloudflare"
+  "source": "cloudflare",
+  "weatherReader": "https://kyotei-shadow-weather-reader.sinz1981.workers.dev/"
 }
