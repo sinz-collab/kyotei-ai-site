@@ -10,7 +10,7 @@ export default {async fetch(req,env){
  const m=u.pathname.match(/^\/live\/(\d{4}-\d{2}-\d{2})\/(karatsu|fukuoka|omura)\/(0[1-9]|1[0-2])\/(exhibition|original_exhibition|weather)\.json$/);
  if(!m)return json({error:"not_found"},404);
  const [,date,venue,race,kind]=m;
- if(kind==="weather"&&venue!=="karatsu")return json({error:"not_found"},404);
+ if(kind==="weather"&&!["karatsu","fukuoka"].includes(venue))return json({error:"not_found"},404);
  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
  if(date!==today)return json({error:"not_found"},404);
  const object=await env.SHADOW.get("shadow"+u.pathname);
