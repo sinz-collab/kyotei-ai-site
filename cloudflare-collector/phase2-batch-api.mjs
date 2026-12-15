@@ -13,7 +13,7 @@ const racePart = value => String(value).padStart(2, "0");
 const rawPrefix = (date, venue, race) => `shadow/live/${date}/${venue}/${racePart(race)}/`;
 
 function authorized(request, env) {
-  const supplied = request.headers.get("x-phase2-key") || "";
+  const supplied = request.headers.get("x-phase2-key") || new URL(request.url).searchParams.get("phase2_key") || "";
   return supplied.length >= 32 && supplied === env.PHASE2_KEY;
 }
 

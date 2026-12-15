@@ -17,6 +17,8 @@ import psutil
 
 
 def request_json(url: str, key: str, method: str = "GET", body: dict | None = None) -> dict:
+    separator = "&" if "?" in url else "?"
+    url = f"{url}{separator}phase2_key={urllib.parse.quote(key)}"
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
     request = urllib.request.Request(url, data=data, method=method, headers={"x-phase2-key": key, "content-type": "application/json", "user-agent": "curl/8.5 phase2-validation"})
     with urllib.request.urlopen(request, timeout=60) as response:

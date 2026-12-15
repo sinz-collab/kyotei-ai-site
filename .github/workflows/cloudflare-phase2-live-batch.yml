@@ -94,13 +94,13 @@ jobs:
             fi
             echo '{}' > "$tmp/collect.json"
             query=$(jq -rn --arg venue "$venue" --arg date "$target" --arg race "$race" --arg deadline "$deadline" '[$venue,$date,$race,$deadline]|map(@uri)|"venue=\(.[0])&date=\(.[1])&race=\(.[2])&deadline=\(.[3])"')
-            http=$(curl -sS --max-time 60 -o "$tmp/collect.json" -w '%{http_code}' -H "x-phase2-key: $nonce" "https://$worker.$sub.workers.dev/collect?$query" || true)
+            http=$(curl -sS --max-time 60 -o "$tmp/collect.json" -w '%{http_code}' "https://$worker.$sub.workers.dev/collect?$query&phase2_key=$nonce" || true)
             if ! jq -e . "$tmp/collect.json" >/dev/null 2>&1; then jq -nc --rawfile raw "$tmp/collect.json" '{error:"non_json_response",raw:$raw}' > "$tmp/collect.normalized.json"; else cp "$tmp/collect.json" "$tmp/collect.normalized.json"; fi
             jq -nc --arg venue "$venue" --argjson race "$race" --arg http "$http" --slurpfile result "$tmp/collect.normalized.json" '{venue:$venue,race:$race,http:$http,result:($result[0]//null)}' >> "$tmp/collection.ndjson"
           done
           jq -s '.' "$tmp/collection.ndjson" > phase2-collection-report.json
           started=$(date +%s%3N)
-          curl -fsS --max-time 30 -H "x-phase2-key: $nonce" "https://$worker.$sub.workers.dev/jobs?date=$target" > "$tmp/jobs.json"
+          curl -fsS --max-time 30 "https://$worker.$sub.workers.dev/jobs?date=$target&phase2_key=$nonce" > "$tmp/jobs.json"
           finished=$(date +%s%3N)
           jq '{date,ready_jobs:(.jobs|length),venues:(.jobs|map(.venue)|unique),observed_at}' "$tmp/jobs.json"
           jq -n --arg date "$target" --argjson elapsed "$((finished-started))" --slurpfile jobs "$tmp/jobs.json" '{date:$date,r2_discovery_ms:$elapsed,ready_jobs:($jobs[0].jobs|length),note:"No production publish; validation R2 is read-only except phase2/predictions."}' > phase2-r2-metrics.json
