@@ -1,0 +1,170 @@
+name: Cloudflare Fukuoka corrected LIVE and weather pilot
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-fukuoka-weather-pilot.yml']
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  test:
+    concurrency:
+      group: cloudflare-multi-venue-${{ matrix.venue }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        venue: [fukuoka]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VENUE: ${{ matrix.venue }}
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deploy independent venue LIVE collector
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          [[ "$VENUE" == fukuoka || "$VENUE" == omura ]]
+          planner="kyotei-$VENUE-weather-plan"
+          collector="kyotei-$VENUE-weather-collect"
+          tmp=$(mktemp -d)
+          retained=0
+          p_created=0
+          c_created=0
+          cleanup(){
+            if [[ "$retained" == 0 ]]; then
+              if [[ "$p_created" == 1 ]]; then
+                curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[]' "$root/$planner/schedules" >/dev/null || true
+                curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$planner" >/dev/null || true
+              fi
+              if [[ "$c_created" == 1 ]]; then
+                curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$collector" >/dev/null || true
+              fi
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          for name in "$planner" "$collector"; do
+            code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -H "$auth" "$root/$name")
+            [[ "$code" == 404 ]]
+          done
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          expiry=$(date -u -d "2026-12-15 12:00:00 UTC" +%s)
+          [[ $(date +%s) -lt "$expiry" ]]
+          cp cloudflare-collector/{multi-venue-live,kyushu,boaters,shadow-storage,weather-storage,national-deadlines}.mjs "$tmp/"
+          node --input-type=module - "$tmp" <<'JS'
+          import assert from "node:assert/strict";
+          import {pathToFileURL} from "node:url";
+          const {normalizeLive}=await import(pathToFileURL(process.argv[2]+"/multi-venue-live.mjs"));
+          for(const venue of ["fukuoka","omura"]){
+            const job={venue,date:"2026-12-15",race_no:2,deadline:"15:30"};
+            const b=Array.from({length:6},(_,i)=>({lane:i+1,player_id:4000+i,exhibition_course:i+1,start_time:.1,exhibition_time:6.8,tilt:0}));
+            const o=b.map(x=>({lane:x.lane,player_id:x.player_id,lap_time:37,turn_time:5.5,straight_time:7.2}));
+            const t="2026-12-15T06:15:00Z";
+            assert.equal(normalizeLive(job,b,o,t).status,"complete");
+            assert.equal(normalizeLive(job,b.slice(1),o,t).status,"pending_or_incomplete");
+            assert.equal(normalizeLive(job,b,o.map((x,i)=>i?x:{...x,player_id:9999}),t).status,"identity_unverified");
+            assert.equal(normalizeLive(job,b,o.map(({player_id,...x})=>x),t).status,"identity_unverified");
+            assert.equal(normalizeLive(job,b.map(x=>({...x,start_time:null})),o,t).status,"invalid_or_incomplete");
+          }
+          console.log("Multi-venue normalization: 10 assertions passed");
+          JS
+          cat > "$tmp/collector.js" <<'JS'
+          import {collectMultiVenue} from "./multi-venue-live.mjs";
+          import {saveShadow,validateSnapshot} from "./shadow-storage.mjs";
+          import {saveWeather} from "./weather-storage.mjs";
+          const venue="__VENUE__";
+          const within=j=>{const ms=Date.parse(j.date+"T"+j.deadline+":00+09:00")-Date.now();return ms>0&&ms<=25*60000;};
+          export default {async fetch(req,env){
+            if(req.method!=="POST"||req.headers.get("x-key")!=="__NONCE__"||Date.now()/1000>__EXPIRY__)return new Response("Not found",{status:404});
+            try{
+              const j=await req.json();
+              if(j.venue!==venue||j.date!=="2026-12-15"||!Number.isInteger(j.race_no)||j.race_no<1||j.race_no>12||!within(j))return Response.json({state:"outside_window"});
+              const prefix="shadow/live/"+j.date+"/"+venue+"/"+String(j.race_no).padStart(2,"0")+"/";
+              const kinds=["exhibition","original_exhibition"];
+              const existing=await Promise.all(kinds.map(async k=>{
+                const obj=await env.SHADOW.get(prefix+k+".json");
+                if(!obj)return null;
+                const d=await obj.json();
+                return validateSnapshot(d,k)&&d.venue===venue&&d.date===j.date&&d.race_no===j.race_no&&d.deadline===j.deadline&&d.source==="cloudflare"&&d.trigger==="scheduled"?d:null;
+              }));
+              const complete=existing.every(Boolean)&&existing[1].data.entries.every(o=>Number.isInteger(o.player_id)&&existing[0].data.entries.find(b=>b.lane===o.lane)?.player_id===o.player_id);
+              const d=await collectMultiVenue(j);
+              if(d.status!=="complete"||!within(j))return Response.json({state:d.status==="complete"?"closed_before_save":d.status,race:j.race_no,before_count:d.before_count,original_count:d.original_count,details:d.details,weather:d.weather});
+              let weatherWrite;
+              try{weatherWrite=await saveWeather(env.SHADOW,j,d.weather,d.fetched_at);}catch(e){weatherWrite={accepted:false,error:String(e)};}
+              if(complete)return Response.json({state:"already_complete_weather_checked",race:j.race_no,weatherWrite,weather:d.weather});
+              const writes={};
+              for(const k of kinds){
+                if(!within(j))break;
+                writes[k]=await saveShadow(env.SHADOW,d[k],k);
+              }
+              const ok=kinds.every(k=>writes[k]?.accepted||writes[k]?.reason==="older_or_duplicate");
+              return Response.json({state:ok?"complete":"storage_rejected",race:j.race_no,writes,weatherWrite,weather:d.weather,fetched_at:d.fetched_at});
+            }catch(e){return Response.json({state:"source_or_storage_error",error:String(e)},{status:502});}
+          }};
+          JS
+          cat > "$tmp/planner.js" <<'JS'
+          import {collectNationalDeadlines} from "./national-deadlines.mjs";
+          const venue="__VENUE__";
+          export default {async fetch(){return new Response("Not found",{status:404});},async scheduled(event,env){
+            if(Date.now()/1000>__EXPIRY__||event.cron!=="* * * * *")return;
+            const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+            const hour=Number(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Tokyo",hour:"2-digit",hourCycle:"h23"}).format(new Date()));
+            if(date!=="2026-12-15"||hour<(venue==="omura"?14:10)||hour>=(venue==="omura"?21:17))return;
+            try{
+              const s=await collectNationalDeadlines(venue,date);
+              const now=Date.now();
+              const r=s.deadlines.find(x=>Date.parse(date+"T"+x.deadline+":00+09:00")>now);
+              if(!s.verified||!r)return;
+              const ms=Date.parse(date+"T"+r.deadline+":00+09:00")-now;
+              if(ms>25*60000||(ms>10*60000&&Math.floor(event.scheduledTime/60000)%3!==0))return;
+              const job={venue,date,race_no:r.race,deadline:r.deadline};
+              const res=await env.COLLECTOR.fetch("https://internal.invalid/collect",{method:"POST",headers:{"x-key":"__NONCE__","content-type":"application/json"},body:JSON.stringify(job)});
+              console.log("venue-shadow",JSON.stringify({job,scheduled_at:new Date(event.scheduledTime).toISOString(),result:await res.json()}));
+            }catch(e){console.log("venue-shadow-error",JSON.stringify({venue,error:String(e)}));}
+          }};
+          JS
+          sed -i "s/__VENUE__/$VENUE/g;s/__NONCE__/$nonce/g;s/__EXPIRY__/$expiry/g" "$tmp/"{planner,collector}.js
+          jq -n '{main_module:"collector.js",compatibility_date:"2026-12-14",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"}]}' > "$tmp/c.json"
+          jq -n --arg svc "$collector" '{main_module:"planner.js",compatibility_date:"2026-12-14",bindings:[{type:"service",name:"COLLECTOR",service:$svc}]}' > "$tmp/p.json"
+          upload(){
+            local name="$1" module="$2" meta="$3"
+            local -a parts=()
+            for file in "$tmp/"*.mjs; do parts+=(-F "$(basename "$file")=@$file;type=application/javascript+module"); done
+            echo "Uploading $name ($module)"
+            code=$(curl -sS --max-time 30 -o "$tmp/upload-result.json" -w '%{http_code}' -X PUT -H "$auth" -F "metadata=@$tmp/$meta;type=application/json" -F "$module=@$tmp/$module;type=application/javascript+module" "${parts[@]}" "$root/$name")
+            if [[ "$code" != 200 && "$code" != 201 ]]; then
+              jq '{success,errors:[.errors[]?|{code,message}]}' "$tmp/upload-result.json"
+              echo "Upload failed: HTTP $code"
+              return 1
+            fi
+            jq -e '.success==true' "$tmp/upload-result.json" >/dev/null
+          }
+          upload "$collector" collector.js c.json
+          c_created=1
+          upload "$planner" planner.js p.json
+          p_created=1
+          for name in "$planner" "$collector"; do
+            curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$name/subdomain" | jq -e '.success==true' >/dev/null
+          done
+          curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[{"cron":"* * * * *"}]' "$root/$planner/schedules" | jq -e '.success==true' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$root/$planner/schedules" | jq -e '.success and ([.result|..|objects|.cron?|select(type=="string")]|index("* * * * *")!=null)' >/dev/null
+          retained=1
+          curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[]' "$root/kyotei-fukuoka-shadow-plan/schedules" | jq -e '.success==true' >/dev/null
+          echo "$VENUE isolated LIVE schedule registered; expiry 21:00 JST today. Official national schedule only; no VPS manifest dependency. Existing Karatsu and production untouched."
