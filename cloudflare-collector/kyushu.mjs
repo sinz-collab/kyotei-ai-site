@@ -29,7 +29,11 @@ export function parseOriginalRows(html,venue){
     }
     if(hits.length!==1)continue;
     const [tilt,exhibition_time,lap_time,turn_time,straight_time]=hits[0];
-    out.push({lane:Number(row[0]),tilt,exhibition_time,lap_time,turn_time,straight_time});
+    // Preserve only an explicitly stated registration number in the same original row.
+    // Do not infer identity from lane number alone.
+    const idMatches=[...row.slice(1).join(" ").matchAll(/(?:^|\s)(\d{4})\s*\//g)].map(m=>Number(m[1]));
+    const player_id=idMatches.length===1?idMatches[0]:undefined;
+    out.push({lane:Number(row[0]),...(player_id?{player_id}:{}),tilt,exhibition_time,lap_time,turn_time,straight_time});
   }
   return out;
 }
