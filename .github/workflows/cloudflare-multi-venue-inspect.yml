@@ -51,9 +51,10 @@ jobs:
           cat > "$tmp/watch.mjs" <<'JS'
           const name=process.argv[2],url=process.env.TAIL_URL;
           const ws=new WebSocket(url,"trace-v1");
-          ws.onmessage=e=>{
+          ws.binaryType="arraybuffer";
+          ws.onmessage=async e=>{
             try{
-              const j=JSON.parse(typeof e.data==="string"?e.data:Buffer.from(e.data).toString());
+              const j=JSON.parse(typeof e.data==="string"?e.data:e.data instanceof Blob?await e.data.text():Buffer.from(e.data).toString());
               console.log(JSON.stringify({worker:name,outcome:j.outcome,cpuTime:j.cpuTime,wallTime:j.wallTime,logs:(j.logs??[]).map(x=>x.message),exceptions:j.exceptions??[]}));
             }catch(e){console.log("trace_decode_error",name,String(e))}
           };
