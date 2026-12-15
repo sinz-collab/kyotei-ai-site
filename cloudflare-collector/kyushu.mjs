@@ -51,14 +51,34 @@ export async function collectKyushu(venue,date,race){
     const vars=["prmD","targetD","prmR"].map(k=>page.match(new RegExp("\\b"+k+"\\s*=\\s*[\"']([^\"']*)[\"']"))?.[1]??null);
     if(vars.some(x=>x===null)||vars[2]!=="&race="+race||/[<>\s]/.test(vars.join("")))throw Error("query identity mismatch");
     // An empty date query is an unverified current-event page, not the requested race.
-    if(!vars[0]&&!vars[1])throw Error("Fukuoka date parameters unavailable (event closed or unpublished)");
-    if(!vars.join("").includes(date))throw Error("Fukuoka query date not verified");
-    url=root+"ajax/ajax_cyokuzen.php?"+vars.join("");
+    if(!vars[0]&&!vars[1]){
+      // The official current-meeting page intentionally omits historical date parameters.
+      // Require explicit displayed date/race, today's JST date, and separately checked lineup.
+      const day=Number(date.slice(4,6))+"月"+Number(date.slice(6,8))+"日";
+      if(!clean(page).includes(day+" "+race+"R "))throw Error("Fukuoka displayed date/race not verified");
+      url=root+"ajax/ajax_cyokuzen.php?"+new URLSearchParams({race:String(race)});
+    }else{
+      if(!vars.join("").includes(date))throw Error("Fukuoka query date not verified");
+      url=root+"ajax/ajax_cyokuzen.php?"+vars.join("");
+    }
   }
   const r=await fetch(url,{headers:headers(venue==="fukuoka"?root+"index.php?page=yosou-cyokuzen&race="+race:root),signal:AbortSignal.timeout(12000)});
   const html=await r.text();if(!r.ok||!html.trim())throw Error("empty official response");
-  const original=parseOriginalRows(html,venue);
+  let original=parseOriginalRows(html,venue);
   const before=parseBeforeRows(html,venue);
+  if(venue==="fukuoka"){
+    // Original table has no registration numbers; establish identity from the same
+    // official response, its separate exhibition table, and exact tilt/time match.
+    const t=tables(html).find(x=>/登録番号/.test(x.text)&&/展示\s*タイム/.test(x.text)&&/チルト/.test(x.text));
+    const rows=(t?.rows??[]).filter(r=>/^[1-6]$/.test(r[0]??""));
+    const ids=rows.map(r=>({lane:Number(r[0]),player_id:Number(r[1]?.match(/(\d{4})\s*\//)?.[1]),exhibition_time:num(r[3]),tilt:num(r[4])}));
+    if(ids.length===6&&ids.map(x=>x.lane).sort().join(",")==="1,2,3,4,5,6"&&ids.every(x=>Number.isInteger(x.player_id))&&new Set(ids.map(x=>x.player_id)).size===6){
+      original=original.map(o=>{
+        const x=ids.find(a=>a.lane===o.lane);
+        return x&&x.exhibition_time===o.exhibition_time&&x.tilt===o.tilt&&(!o.player_id||o.player_id===x.player_id)?{...o,player_id:x.player_id}:o;
+      });
+    }
+  }
   const weatherSamples=[html,page].filter(Boolean).map(h=>clean(h).match(/水面気象状況.{0,240}/)?.[0]).filter(Boolean);
   const weatherSample=weatherSamples.find(s=>parseWeatherSample(s,venue))??weatherSamples[0]??null;
   return {venue,date,race_no:race,source:url,complete:original.length===6&&original.map(x=>x.lane).sort().join(",")==="1,2,3,4,5,6",original,before,before_complete:before.length===6&&before.every(x=>Number.isInteger(x.player_id)&&Number.isFinite(x.start_time)&&Number.isInteger(x.exhibition_course))&&before.map(x=>x.exhibition_course).sort().join(',')==='1,2,3,4,5,6',weather:parseWeatherSample(weatherSample,venue),weather_sample:weatherSample};
