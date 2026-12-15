@@ -1,0 +1,54 @@
+name: Inspect Karatsu runtime and missed race
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-karatsu-runtime-inspect.yml']
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect existing schedule and runtime without changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          for name in kyotei-karatsu-day-plan kyotei-karatsu-25-plan; do
+            echo "Schedule: $name"
+            curl -fsS --max-time 20 -H "$auth" "$root/$name/schedules" | jq -e '{success,result}'
+          done
+          cfg=$(jq -er '.reader' cloudflare-reader-config.json)
+          [[ "$cfg" =~ ^https://kyotei-shadow-reader\.[a-z0-9-]+\.workers\.dev/$ ]]
+          for race in 03 04 05; do
+            for kind in exhibition original_exhibition; do
+              path="live/2026-12-15/karatsu/$race/$kind.json"
+              for url in "$cfg$path" "https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/$path"; do
+                code=$(curl -sS --max-time 15 -o /tmp/karatsu-inspect.json -w '%{http_code}' "$url")
+                echo "$url HTTP $code"
+                if [[ "$code" == 200 ]]; then
+                  jq '{date,venue,race_no,fetched_at,updated_at,deadline,status,complete,entries:(.data.entries|length)}' /tmp/karatsu-inspect.json
+                fi
+              done
+            done
+          done
+          echo "Read-only runtime inspection; no changes to schedules or R2."
