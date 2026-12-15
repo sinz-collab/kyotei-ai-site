@@ -1,0 +1,139 @@
+name: Update shared reader with Fukuoka weather
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-multi-reader-weather-update.yml']
+permissions:
+  contents: write
+concurrency:
+  group: cloudflare-r2-storage-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Deploy dedicated preview reader and verify live data
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          bucket=kyotei-cloudflare-shadow
+          name="kyotei-shadow-multi-reader"
+          base="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          created=0
+          retained=0
+          cleanup(){
+            local rc=0
+            if [[ "$created" == 1 && "$retained" == 0 ]]; then
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$base" | jq -e '.success==true' >/dev/null || rc=1
+            fi
+            rm -rf "$tmp"
+            echo "Deployment cleanup status: $rc"
+            return "$rc"
+          }
+          trap cleanup EXIT
+          curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/r2/buckets/$bucket" | jq -e --arg b "$bucket" '.success and .result.name==$b' >/dev/null
+          code=$(curl -sS --max-time 20 -o "$tmp/existing" -w '%{http_code}' -H "$auth" "$base")
+          [[ "$code" == 200 ]] || exit 1
+          cp cloudflare-collector/{shadow-multi-reader,shadow-storage,weather-storage}.mjs "$tmp/"
+          jq -n --arg b "$bucket" '{main_module:"shadow-multi-reader.mjs",compatibility_date:"2026-12-14",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:$b}]}' > "$tmp/meta.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/meta.json;type=application/json" -F "shadow-multi-reader.mjs=@$tmp/shadow-multi-reader.mjs;type=application/javascript+module" -F "shadow-storage.mjs=@$tmp/shadow-storage.mjs;type=application/javascript+module" -F "weather-storage.mjs=@$tmp/weather-storage.mjs;type=application/javascript+module" "$base" | jq -e '.success==true' >/dev/null
+          # Existing reader: never delete on failed verification.
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]] || exit 1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success==true' >/dev/null
+          url="https://$name.$sub.workers.dev"
+          for attempt in $(seq 1 8); do
+            code=$(curl -sS --max-time 15 -o "$tmp/exhibition.json" -w '%{http_code}' "$url/live/2026-12-15/karatsu/02/exhibition.json") || code=000
+            [[ "$code" == 200 ]] && break
+            [[ "$code" == 404 || "$code" == 000 ]] || break
+            sleep 5
+          done
+          [[ "$code" == 200 ]]
+          for kind in exhibition original_exhibition; do
+            curl -fsS --max-time 20 -D "$tmp/$kind.headers" "$url/live/2026-12-15/karatsu/02/$kind.json" > "$tmp/$kind.json"
+            jq -e '.source=="cloudflare" and .trigger=="scheduled" and .date=="2026-12-15" and .venue=="karatsu" and .race_no==2 and .status=="complete" and (.data.entries|length)==6' "$tmp/$kind.json"
+            grep -iFq 'access-control-allow-origin: https://cloudflare-auth-test.kyotei-ai-site.pages.dev' "$tmp/$kind.headers"
+            curl -fsS --max-time 20 "https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/live/2026-12-15/karatsu/02/$kind.json" > "$tmp/$kind.reference.json"
+          done
+          python - "$tmp" <<'PY'
+          import json,sys,pathlib
+          p=pathlib.Path(sys.argv[1])
+          total=0
+          for kind,keys in [("exhibition",["player_id","exhibition_course","start_time","exhibition_time","tilt"]),("original_exhibition",["lap_time","turn_time","straight_time"])]:
+              d=json.loads((p/(kind+".json")).read_text())
+              a=d["data"]["entries"]
+              b=json.loads((p/(kind+".reference.json")).read_text())["data"]["entries"]
+              assert sorted(r["lane"] for r in a)==sorted(r["lane"] for r in b)==list(range(1,7))
+              b={r["lane"]:r for r in b}
+              n=sum(r[k]==b[r["lane"]][k] for r in a for k in keys)
+              print(kind,"match",n,"/",6*len(keys),"fetched_at",d["fetched_at"])
+              assert n==6*len(keys)
+              total+=n
+          print("Total match:",total,"/ 48")
+          PY
+          for path in / /live/2026-12-15/toda/02/exhibition.json /live/2026-12-14/karatsu/02/exhibition.json /live/2026-12-15/karatsu/02/direct.json; do
+            code=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url$path")
+            [[ "$code" == 404 ]]
+          done
+          code=$(curl -sS --max-time 15 -X POST -o /dev/null -w '%{http_code}' "$url/live/2026-12-15/karatsu/02/exhibition.json")
+          [[ "$code" == 405 ]]
+          echo "Read-only live endpoint, CORS, identity and access boundaries verified."
+          weather_count=0
+          for venue in karatsu fukuoka; do
+          for race in $(seq -w 1 12); do
+            code=$(curl -sS --max-time 15 -o "$tmp/weather.json" -w '%{http_code}' "$url/live/2026-12-15/$venue/$race/weather.json")
+            if [[ "$code" == 404 ]]; then
+              echo "Weather $venue $race not saved"
+              continue
+            fi
+            [[ "$code" == 200 ]]
+            jq -e --arg venue "$venue" --argjson race "$((10#$race))" '.source=="cloudflare" and .trigger=="scheduled" and .date=="2026-12-15" and .venue==$venue and .race_no==$race and .status=="observation_unverified" and .eligible_for_prediction==false and .data.observation_date_verified==false' "$tmp/weather.json" >/dev/null
+            jq '{venue,race_no,fetched_at,data}' "$tmp/weather.json"
+            weather_count=$((weather_count+1))
+          done
+          done
+          echo "Verified stored weather records: $weather_count"
+          READER="$url/" python - <<'PY'
+          import os,json,urllib.request,urllib.error,concurrent.futures
+          base=os.environ["READER"]
+          ref="https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/"
+          def get(url):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"curl/8.0"}),timeout=15) as r:return r.status,json.load(r)
+              except urllib.error.HTTPError as e:return e.code,None
+          def inspect(item):
+              v,i,k,fields=item
+              path=f"live/2026-12-15/{v}/{i:02d}/{k}.json"
+              code,a=get(base+path)
+              if code==404:return v,i,k,"not_saved",0,0
+              assert code==200,(path,code)
+              code,b=get(ref+path)
+              if code==404 or code==200 and len(b.get("data",{}).get("entries",[]))!=6:return v,i,k,"reference_pending",0,0
+              assert code==200
+              rows=a["data"]["entries"]; other={x["lane"]:x for x in b["data"]["entries"]}
+              n=sum(x.get(f)==other[x["lane"]].get(f) and x.get(f) is not None for x in rows for f in fields)
+              total=6*len(fields)
+              return v,i,k,"match" if n==total else "mismatch",n,total
+          items=[(v,i,k,fields) for v in ["karatsu","fukuoka","omura"] for i in range(1,13) for k,fields in [("exhibition",["player_id","exhibition_course","start_time","exhibition_time","tilt"]),("original_exhibition",["lap_time","turn_time","straight_time"])]]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as p:rows=list(p.map(inspect,items))
+          for row in rows:print(json.dumps(row))
+          assert not any(r[3]=="mismatch" for r in rows),"Data mismatch"
+          PY
+
+          echo "Shared reader updated; configuration and existing readers unchanged."
