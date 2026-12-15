@@ -23,6 +23,11 @@ export function weatherSnapshot(job,weather,fetched_at){
  if(observation_minute!==null&&observation_minute>Number(p.hour)*60+Number(p.minute))return null;
  return {venue:job.venue,date:job.date,race_no:job.race_no,deadline:job.deadline,fetched_at,source:"cloudflare",trigger:"scheduled",status:"observation_unverified",data:{weather:w.weather,wind_direction_text:w.wind_direction_text,wind_relative:typeof w.wind_relative==="string"?w.wind_relative:null,wind_speed:w.wind_speed,wave_height:w.wave_height,air_temperature:w.air_temperature,water_temperature:w.water_temperature,observation_label:label,observation_phase:w.observation_phase,observation_date_verified:false,stable_board:null,shortened_laps:null},eligible_for_prediction:false};
 }
+// Stop polling only after the immediately preceding race observation is present.
+export function weatherFinalForRace(job,record){
+ if(!record||record.deadline!==job.deadline||!weatherSnapshot(job,record.data,record.fetched_at))return false;
+ return job.race_no===1?record.data.observation_phase==="current":record.data.observation_phase==="post_race"&&record.data.observation_label===String(job.race_no-1)+"R終了時点";
+}
 export async function saveWeather(bucket,job,weather,fetched_at){
  const candidate=weatherSnapshot(job,weather,fetched_at);
  if(!candidate)return {accepted:false,reason:"missing_or_unverified_fields"};
@@ -34,6 +39,7 @@ export async function saveWeather(bucket,job,weather,fetched_at){
    if(old?.venue!==job.venue||old.date!==job.date||old.race_no!==job.race_no||!Number.isFinite(Date.parse(old.fetched_at)))throw Error("weather snapshot identity mismatch");
    if(old.data?.observation_date_verified===true)return {accepted:false,reason:"preserve_verified_observation",key};
    if(Date.parse(old.fetched_at)>=Date.parse(fetched_at))return {accepted:false,reason:"older_or_duplicate",key};
+   if(old.data?.observation_phase==="post_race"&&old.data.observation_label===String(job.race_no-1)+"R終了時点"&&candidate.data.observation_phase==="current")return {accepted:false,reason:"preserve_previous_race_observation",key};
    if(old.data?.observation_phase===candidate.data.observation_phase){
     const rank=s=>s.match(/^(\d{1,2}):(\d{2})現在$/)?Number(s.split(":")[0])*60+Number(s.match(/:(\d{2})/)[1]):Number(s.match(/^(\d+)R/)?.[1]);
     if(rank(old.data.observation_label??"")>rank(candidate.data.observation_label))return {accepted:false,reason:"older_observation",key};
