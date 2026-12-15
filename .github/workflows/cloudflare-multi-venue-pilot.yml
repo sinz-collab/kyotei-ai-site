@@ -6,11 +6,11 @@ on:
   workflow_dispatch: {}
 permissions:
   contents: read
-concurrency:
-  group: cloudflare-multi-venue-${{ matrix.venue }}
-  cancel-in-progress: false
 jobs:
   test:
+    concurrency:
+      group: cloudflare-multi-venue-${{ matrix.venue }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
