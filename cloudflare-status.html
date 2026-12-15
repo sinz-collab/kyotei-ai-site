@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Cloudflare 自動取得状況</title>
 <style>body{font:16px system-ui,sans-serif;background:#f4f6f8;color:#18212e;margin:0}main{max-width:800px;margin:auto;padding:20px}section{background:white;border:1px solid #dce1e7;border-radius:10px;padding:16px;margin:16px 0}h1{font-size:24px}p{line-height:1.6}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:9px;border-bottom:1px solid #ddd}button{padding:9px 16px}#rows{overflow:auto}</style></head>
-<body><main><a href="./">← サイトへ戻る</a><h1>Cloudflare 自動取得状況</h1><p>検証環境専用。VPSの取得情報はここでは成功として扱いません。</p><section><p id="state" role="status">確認中</p><p id="stamp">最終取得：未確認</p><button id="refresh">更新</button></section><section id="rows" hidden><table><thead><tr><th>会場</th><th>レース</th><th>起動方法</th><th>展示</th><th>オリ展示</th><th>取得時刻</th></tr></thead><tbody id="body"></tbody></table></section><p>3分ごとに取得記録を再確認します。画面の更新は取得処理そのものを起動しません。</p></main>
+<body><main><a href="./">← サイトへ戻る</a><h1>Cloudflare 自動取得状況</h1><p><a href="./cloudflare-live.html">唐津LIVE（R2保存データの表示）</a></p><p>検証環境専用。VPSの取得情報はここでは成功として扱いません。</p><section><p id="state" role="status">確認中</p><p id="stamp">最終取得：未確認</p><button id="refresh">更新</button></section><section id="rows" hidden><table><thead><tr><th>会場</th><th>レース</th><th>起動方法</th><th>展示</th><th>オリ展示</th><th>取得時刻</th></tr></thead><tbody id="body"></tbody></table></section><p>3分ごとに取得記録を再確認します。画面の更新は取得処理そのものを起動しません。</p></main>
 <script>
 "use strict";
 const el=id=>document.getElementById(id);
