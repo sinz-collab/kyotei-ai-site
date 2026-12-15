@@ -24,16 +24,21 @@ jobs:
           preview="https://cloudflare-auth-test.kyotei-ai-site.pages.dev/"
           def get(url):
               try:
-                  with urllib.request.urlopen(url,timeout=15) as r:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"curl/8.0","Accept":"*/*"}),timeout=15) as r:
                       return r.status,r.read()
               except urllib.error.HTTPError as e:
                   return e.code,b""
+          preview_errors=[]
           for p in ["cloudflare-live.html","cloudflare-reader-config.json"]:
-              code,b=get(preview+p)
-              assert code==200,(p,code)
-              if p.endswith(".json"): assert json.loads(b)==cfg
-              else: assert b"cloudflare-reader-config.json" in b
-              print("Preview",p,code)
+              try:
+                  code,b=get(preview+p)
+                  assert code==200,(p,code)
+                  if p.endswith(".json"): assert json.loads(b)==cfg
+                  else: assert b"cloudflare-reader-config.json" in b
+                  print("Preview",p,code)
+              except Exception as e:
+                  preview_errors.append(str(e))
+                  print("Preview diagnostic",p,str(e))
           date="2026-12-15"
           kinds={"exhibition":["player_id","exhibition_course","start_time","exhibition_time","tilt"],"original_exhibition":["lap_time","turn_time","straight_time"]}
           def inspect(item):
@@ -58,4 +63,6 @@ jobs:
           for row in rows: print(json.dumps(row))
           print("TOTAL",sum(r[3] for r in rows),sum(r[4] for r in rows))
           assert not any(r[2]=="mismatch" for r in rows),"Data mismatch"
+          print("Preview errors:",preview_errors)
+          assert not preview_errors,"Preview verification incomplete"
           PY
