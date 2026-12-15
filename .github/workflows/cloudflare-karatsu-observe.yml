@@ -66,3 +66,5 @@ jobs:
           print("Preview errors:",preview_errors)
           assert not preview_errors,"Preview verification incomplete"
           PY
+
+# Recheck saved live coverage after adaptive cadence deployment.
