@@ -56,7 +56,14 @@ export default {
     if (request.method === "GET" && url.pathname === "/jobs") {
       const date = url.searchParams.get("date");
       if (!dateOk(date)) return json({ error: "invalid_date" }, 400);
-      return json({ date, jobs: await discoverJobs(env.SHADOW, date), observed_at: new Date().toISOString() });
+      const discovered = await discoverJobs(env.SHADOW, date);
+      const jobs = [];
+      for (const job of discovered) {
+        const prior = await load(env.SHADOW, `phase2/predictions/${date}/${job.venue}/${racePart(job.race)}.json`);
+        const priorInput = prior?.value?.timing?.r2_ready_at || null;
+        if (!priorInput || !job.newest_uploaded || priorInput < job.newest_uploaded) jobs.push(job);
+      }
+      return json({ date, jobs, discovered_jobs: discovered.length, observed_at: new Date().toISOString() });
     }
     if (request.method === "POST" && url.pathname === "/collect") {
       const job = await request.json();
@@ -65,8 +72,14 @@ export default {
         const collected = await collectMultiVenue(job);
         if (collected.status !== "complete") return json({ state: collected.status, details: collected.details || null }, 409);
         const writes = {};
-        for (const kind of kinds) writes[kind] = await saveShadow(env.SHADOW, collected[kind], kind);
-        return json({ state: kinds.every(kind => writes[kind].accepted || writes[kind].reason === "older_or_duplicate") ? "complete" : "storage_rejected", writes, fetched_at: collected.fetched_at });
+        for (const kind of kinds) {
+          const key = rawPrefix(job.date, job.venue, job.race_no) + `${kind}.json`;
+          const prior = await load(env.SHADOW, key);
+          writes[kind] = prior && JSON.stringify(prior.value.data) === JSON.stringify(collected[kind].data)
+            ? { accepted: false, reason: "unchanged", key }
+            : await saveShadow(env.SHADOW, collected[kind], kind);
+        }
+        return json({ state: kinds.every(kind => writes[kind].accepted || ["older_or_duplicate", "unchanged"].includes(writes[kind].reason)) ? "complete" : "storage_rejected", writes, fetched_at: collected.fetched_at });
       } catch (error) {
         return json({ state: "source_error", error: String(error) }, 502);
       }
