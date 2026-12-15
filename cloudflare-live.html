@@ -5,18 +5,18 @@ for(let i=1;i<=12;i++){const o=document.createElement("option");o.value=i;o.text
 el("race").value="2";
 let seq=0;
 const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-async function refreshWeather(cfg,date,race,current){
+async function refreshWeather(cfg,date,race,current,venue){
  try{
-  if(!cfg.weatherReader)throw Error("weather config");
-  const base=new URL(cfg.weatherReader);
-  if(base.protocol!=="https:"||!/^kyotei-shadow-weather-reader\.[a-z0-9-]+\.workers\.dev$/.test(base.hostname)||base.pathname!=="/"||base.search||base.hash||base.username||base.password)throw Error("weather config");
-  const res=await fetch(new URL("live/"+date+"/karatsu/"+String(race).padStart(2,"0")+"/weather.json",base),{cache:"no-store",signal:AbortSignal.timeout(10000)});
+  if(!cfg.multiReader)throw Error("weather config");
+  const base=new URL(cfg.multiReader);
+  if(base.protocol!=="https:"||!/^kyotei-shadow-multi-reader\.[a-z0-9-]+\.workers\.dev$/.test(base.hostname)||base.pathname!=="/"||base.search||base.hash||base.username||base.password)throw Error("weather config");
+  const res=await fetch(new URL("live/"+date+"/"+venue+"/"+String(race).padStart(2,"0")+"/weather.json",base),{cache:"no-store",signal:AbortSignal.timeout(10000)});
   if(current!==seq)return;
   if(res.status===404){el("weatherState").textContent="気象情報未保存";return;}
   if(!res.ok)throw Error("weather read");
   const d=await res.json(),w=d.data;
   if(current!==seq)return;
-  if(d.source!=="cloudflare"||d.trigger!=="scheduled"||d.date!==date||d.venue!=="karatsu"||d.race_no!==race||d.status!=="observation_unverified"||d.eligible_for_prediction!==false||w?.observation_date_verified!==false||!Number.isFinite(Date.parse(d.fetched_at))||Date.parse(d.fetched_at)>Date.now()||!["wind_speed","wave_height","air_temperature","water_temperature"].every(k=>Number.isFinite(w[k])))throw Error("weather identity");
+  if(d.source!=="cloudflare"||d.trigger!=="scheduled"||d.date!==date||d.venue!==venue||d.race_no!==race||d.status!=="observation_unverified"||d.eligible_for_prediction!==false||w?.observation_date_verified!==false||!Number.isFinite(Date.parse(d.fetched_at))||Date.parse(d.fetched_at)>Date.now()||!["wind_speed","wave_height","air_temperature","water_temperature"].every(k=>Number.isFinite(w[k])))throw Error("weather identity");
   el("weatherState").textContent="参考情報（観測日未照合・予想には未使用）";
   el("weatherValues").textContent=w.weather+" ／ "+w.wind_direction_text+" "+(w.wind_relative??"")+" "+w.wind_speed+"m/s ／ 波高 "+w.wave_height+"cm ／ 気温 "+w.air_temperature+"℃ ／ 水温 "+w.water_temperature+"℃";
   el("weatherStamp").textContent="観測表示："+w.observation_label+" ／ 取得："+new Date(d.fetched_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"});
@@ -28,7 +28,7 @@ async function refresh(){
  el("state").textContent="確認中";el("stamp").textContent="";el("tablewrap").hidden=true;el("rows").replaceChildren();
  try{
  const cfg=await fetch("./cloudflare-reader-config.json",{cache:"no-store",signal:AbortSignal.timeout(10000)}).then(r=>{if(!r.ok)throw Error("config");return r.json()});
- if(venue==="karatsu")void refreshWeather(cfg,date,race,current);else el("weatherState").textContent="この会場の気象情報は未接続";
+ if(["karatsu","fukuoka"].includes(venue))void refreshWeather(cfg,date,race,current,venue);else el("weatherState").textContent="この会場の気象情報は未接続";
  const base=new URL(cfg.multiReader);
  if(base.protocol!=="https:"||!/^kyotei-shadow-multi-reader\.[a-z0-9-]+\.workers\.dev$/.test(base.hostname)||base.pathname!=="/"||base.search||base.hash||base.username||base.password)throw Error("config");
  async function load(kind){
