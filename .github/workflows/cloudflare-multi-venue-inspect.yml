@@ -1,0 +1,74 @@
+name: Inspect three venue live runtime
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-multi-venue-inspect.yml']
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect existing schedule and runtime without changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          tmp=$(mktemp -d)
+          cleanup(){
+            for file in "$tmp/"*.tail; do
+              [[ -f "$file" ]] || continue
+              name=$(basename "$file" .tail)
+              id=$(jq -r '.result.id // empty' "$file")
+              [[ -n "$id" ]] && curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/$name/tails/$id" >/dev/null || true
+            done
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          for name in kyotei-karatsu-wfinal-plan kyotei-fukuoka-shadow-plan kyotei-omura-shadow-plan; do
+            echo "Schedule: $name"
+            curl -fsS --max-time 15 -H "$auth" "$root/$name/schedules" | jq -e '{success,result}'
+          done
+          cat > "$tmp/watch.mjs" <<'JS'
+          const name=process.argv[2],url=process.env.TAIL_URL;
+          const ws=new WebSocket(url,"trace-v1");
+          ws.onmessage=e=>{
+            try{
+              const j=JSON.parse(typeof e.data==="string"?e.data:Buffer.from(e.data).toString());
+              console.log(JSON.stringify({worker:name,outcome:j.outcome,cpuTime:j.cpuTime,wallTime:j.wallTime,logs:(j.logs??[]).map(x=>x.message),exceptions:j.exceptions??[]}));
+            }catch(e){console.log("trace_decode_error",name,String(e))}
+          };
+          ws.onerror=()=>console.log("tail connection error",name);
+          setTimeout(()=>{ws.close();process.exit(0)},145000);
+          JS
+          for name in kyotei-karatsu-wfinal-plan kyotei-karatsu-wfinal-collect kyotei-fukuoka-shadow-plan kyotei-fukuoka-shadow-collect; do
+            curl -fsS --max-time 15 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/$name/tails" > "$tmp/$name.tail"
+            url=$(jq -er '.result.url' "$tmp/$name.tail")
+            echo "::add-mask::$url"
+            TAIL_URL="$url" node "$tmp/watch.mjs" "$name" > "$tmp/$name.log" 2>&1 &
+          done
+          wait
+          for file in "$tmp/"*.log; do
+            echo "Runtime: $(basename "$file")"
+            cat "$file"
+          done
+          echo "Read-only runtime inspection; no changes to schedules or R2."
