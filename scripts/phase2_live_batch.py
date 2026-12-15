@@ -80,6 +80,7 @@ def main() -> int:
     parser.add_argument("--engine-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    args.engine_root = args.engine_root.resolve()
     jobs = request_json(f"{args.api}/jobs?date={args.date}", args.key)["jobs"]
     results = []
     batch_started = time.perf_counter()
