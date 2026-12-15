@@ -68,3 +68,5 @@ jobs:
           PY
 
 # Recheck saved live coverage after adaptive cadence deployment.
+
+# Check coverage after race 5 adaptive cadence window.
