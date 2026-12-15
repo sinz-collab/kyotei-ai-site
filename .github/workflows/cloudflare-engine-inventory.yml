@@ -1,0 +1,26 @@
+name: Inventory production prediction implementation
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-engine-inventory.yml']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Inspect tracked prediction code and deployment references
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Production repository commit:"
+          git rev-parse HEAD
+          echo "Candidate source paths:"
+          git ls-files | grep -Ei '(engine|predict|forecast|morning|fly|ticket|master|collect|publisher|systemd|service|requirements|pyproject|package\.json|AGENTS\.md|README\.md)' | grep -E '\.(py|js|mjs|ts|yaml|yml|toml|txt|md|service|sh|json)$' | grep -vE '(^data/|^vendor/|^node_modules/|(^|/)[0-9]{8}([/.]|$))' | head -500 || true
+          echo "Prediction entrypoints and version references:"
+          git grep -n -I -E 'toda_prediction_engine_v6|karatsu.*engine|fukuoka.*engine|omura.*engine|engine_version|model_version|generate_morning|generate_live|prediction_engine|ExecStart=' -- '*.py' '*.js' '*.mjs' '*.yml' '*.yaml' '*.service' '*.md' | cut -c1-240 | head -180 || true
+          echo "Inventory only; VPS runtime version requires independent confirmation."
