@@ -9,7 +9,11 @@ export function normalizeLive(job,before,original,fetched_at){
  if(!lanes(before)||!lanes(original))return {status:"pending_or_incomplete"};
  const b=new Map(before.map(x=>[x.lane,x]));
  if(original.some(o=>!Number.isInteger(o.player_id)||o.player_id!==b.get(o.lane)?.player_id))return {status:"identity_unverified"};
- const e={...common,data:{entries:before.map(x=>{const o=original.find(y=>y.lane===x.lane);return {...x,exhibition_time:x.exhibition_time??o.exhibition_time,tilt:x.tilt??o.tilt}})}};
+ const exhibitionTimes=before.map((x)=>x.exhibition_time??original.find(y=>y.lane===x.lane)?.exhibition_time);
+ const startTimes=before.map((x)=>x.start_time);
+ const competitionRank=(values,value)=>1+values.filter((candidate)=>candidate<value).length;
+ const bestExhibition=Math.min(...exhibitionTimes);
+ const e={...common,data:{entries:before.map((x,index)=>{const o=original.find(y=>y.lane===x.lane);const exhibition_time=exhibitionTimes[index];const start_time=startTimes[index];return {...x,exhibition_time,exhibition_rank:competitionRank(exhibitionTimes,exhibition_time),exhibition_gap:Number((exhibition_time-bestExhibition).toFixed(2)),start_raw:start_time,start_rank:competitionRank(startTimes,start_time),tilt:x.tilt??o.tilt}})}};
  const o={...common,data:{entries:original}};
  if(!validateSnapshot(e,"exhibition")||!validateSnapshot(o,"original_exhibition"))return {status:"invalid_or_incomplete"};
  return {status:"complete",exhibition:e,original_exhibition:o};
