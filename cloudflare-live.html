@@ -1,4 +1,4 @@
-<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Cloudflare 唐津LIVE</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f8;color:#18212e;margin:0}main{max-width:900px;margin:auto;padding:16px}section{background:white;border:1px solid #dce1e7;border-radius:10px;padding:14px;margin:16px 0}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px}th,td{padding:9px;text-align:center;border-bottom:1px solid #ddd}#tablewrap{overflow:auto}button,select{font:inherit;padding:8px}small{display:block;margin:8px 0}</style></head><body><main><a href="./cloudflare-status.html">← 自動取得状況</a><h1>唐津 LIVE（R2独立検証）</h1><p>Cloudflare自動取得・保存データのみ。VPSへの代替取得は行いません。期間限定取得試験の保存記録であり、終日稼働ではありません。</p><section><label>レース <select id="race"></select></label> <button id="refresh">更新</button><p id="state" role="status">確認中</p><small id="stamp"></small><div id="tablewrap" hidden><table><thead><tr><th>艇</th><th>登録番号</th><th>進入</th><th>ST</th><th>展示</th><th>チルト</th><th>一周</th><th>回り足</th><th>直線</th></tr></thead><tbody id="rows"></tbody></table></div></section><section><h2>水面気象情報</h2><p id="weatherState" role="status">未確認</p><p id="weatherValues"></p><small id="weatherStamp"></small><p>安定板：未確認 ／ 周回短縮：未確認</p></section></main><script>
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Cloudflare 3会場LIVE</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f8;color:#18212e;margin:0}main{max-width:900px;margin:auto;padding:16px}section{background:white;border:1px solid #dce1e7;border-radius:10px;padding:14px;margin:16px 0}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px}th,td{padding:9px;text-align:center;border-bottom:1px solid #ddd}#tablewrap{overflow:auto}button,select{font:inherit;padding:8px}small{display:block;margin:8px 0}</style></head><body><main><a href="./cloudflare-status.html">← 自動取得状況</a><h1>3会場 LIVE（R2独立検証）</h1><p>Cloudflare自動取得・保存データのみ。VPSへの代替取得は行いません。期間限定取得試験の保存記録であり、終日稼働ではありません。</p><section><label>会場 <select id="venue"><option value="karatsu">唐津</option><option value="fukuoka">福岡</option><option value="omura">大村</option></select></label> <label>レース <select id="race"></select></label> <button id="refresh">更新</button><p id="state" role="status">確認中</p><small id="stamp"></small><div id="tablewrap" hidden><table><thead><tr><th>艇</th><th>登録番号</th><th>進入</th><th>ST</th><th>展示</th><th>チルト</th><th>一周</th><th>回り足</th><th>直線</th></tr></thead><tbody id="rows"></tbody></table></div></section><section><h2>水面気象情報</h2><p id="weatherState" role="status">未確認</p><p id="weatherValues"></p><small id="weatherStamp"></small><p>安定板：未確認 ／ 周回短縮：未確認</p></section></main><script>
 "use strict";
 const el=id=>document.getElementById(id);
 for(let i=1;i<=12;i++){const o=document.createElement("option");o.value=i;o.textContent=i+"R";el("race").append(o)}
@@ -23,19 +23,19 @@ async function refreshWeather(cfg,date,race,current){
  }catch{if(current===seq)el("weatherState").textContent="気象情報未確認（接続または通信）";}
 }
 async function refresh(){
- const current=++seq,race=Number(el("race").value),date=today();
+ const current=++seq,race=Number(el("race").value),date=today(),venue=el("venue").value;
  el("weatherState").textContent="確認中";el("weatherValues").textContent="";el("weatherStamp").textContent="";
  el("state").textContent="確認中";el("stamp").textContent="";el("tablewrap").hidden=true;el("rows").replaceChildren();
  try{
  const cfg=await fetch("./cloudflare-reader-config.json",{cache:"no-store",signal:AbortSignal.timeout(10000)}).then(r=>{if(!r.ok)throw Error("config");return r.json()});
- void refreshWeather(cfg,date,race,current);
- const base=new URL(cfg.reader);
- if(base.protocol!=="https:"||!/^kyotei-shadow-reader\.[a-z0-9-]+\.workers\.dev$/.test(base.hostname)||base.pathname!=="/"||base.search||base.hash||base.username||base.password)throw Error("config");
+ if(venue==="karatsu")void refreshWeather(cfg,date,race,current);else el("weatherState").textContent="この会場の気象情報は未接続";
+ const base=new URL(cfg.multiReader);
+ if(base.protocol!=="https:"||!/^kyotei-shadow-multi-reader\.[a-z0-9-]+\.workers\.dev$/.test(base.hostname)||base.pathname!=="/"||base.search||base.hash||base.username||base.password)throw Error("config");
  async function load(kind){
- const r=await fetch(new URL("live/"+date+"/karatsu/"+String(race).padStart(2,"0")+"/"+kind+".json",base),{cache:"no-store",signal:AbortSignal.timeout(10000)});
+ const r=await fetch(new URL("live/"+date+"/"+venue+"/"+String(race).padStart(2,"0")+"/"+kind+".json",base),{cache:"no-store",signal:AbortSignal.timeout(10000)});
  if(r.status===404)return null;if(!r.ok)throw Error("read");
  const d=await r.json(),rows=d.data?.entries;
- if(d.source!=="cloudflare"||d.trigger!=="scheduled"||d.date!==date||d.venue!=="karatsu"||d.race_no!==race||d.status!=="complete"||!Array.isArray(rows)||rows.map(x=>x.lane).sort().join(",")!=="1,2,3,4,5,6"||!Number.isFinite(Date.parse(d.fetched_at))||Date.parse(d.fetched_at)>Date.now())throw Error("identity");
+ if(d.source!=="cloudflare"||d.trigger!=="scheduled"||d.date!==date||d.venue!==venue||d.race_no!==race||d.status!=="complete"||!Array.isArray(rows)||rows.map(x=>x.lane).sort().join(",")!=="1,2,3,4,5,6"||!Number.isFinite(Date.parse(d.fetched_at))||Date.parse(d.fetched_at)>Date.now())throw Error("identity");
  return d;
  }
  const [e,o]=await Promise.all([load("exhibition"),load("original_exhibition")]);
@@ -46,5 +46,5 @@ async function refresh(){
  el("stamp").textContent=[["展示",e],["オリ展示",o]].map(([k,d])=>k+"： "+(d?new Date(d.fetched_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}):"未取得")).join(" ／ ");
  }catch{if(current!==seq)return;el("state").textContent="読み込み未確認（接続設定・通信・データ検証を確認）";el("tablewrap").hidden=true;el("rows").replaceChildren()}
 }
-el("race").onchange=refresh;el("refresh").onclick=refresh;refresh();setInterval(()=>{if(!document.hidden)refresh()},180000);
+el("venue").onchange=refresh;el("race").onchange=refresh;el("refresh").onclick=refresh;refresh();setInterval(()=>{if(!document.hidden)refresh()},180000);
 </script></body></html>
