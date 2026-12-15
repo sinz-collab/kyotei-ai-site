@@ -1,0 +1,114 @@
+name: Cloudflare Phase 2 LIVE prediction batch
+
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - cloudflare-collector/phase2-batch-api.mjs
+      - cloudflare-collector/phase2-batch-api.test.mjs
+      - scripts/phase2_live_batch.py
+      - .github/workflows/cloudflare-phase2-live-batch.yml
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: YYYY-MM-DD (blank uses JST today)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-phase2-live-batch
+  cancel-in-progress: false
+
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: main
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines
+          sparse-checkout-cone-mode: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: current-engine/automation/requirements.txt
+      - name: Install adopted engine dependencies
+        run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Unit test R2 batch contract
+        run: node cloudflare-collector/phase2-batch-api.test.mjs
+      - name: Deploy temporary validation gateway and measure R2 discovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          worker=kyotei-phase2-live-batch
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$worker"
+          tmp=$(mktemp -d)
+          nonce=$(openssl rand -hex 32)
+          echo "::add-mask::$nonce"
+          cp cloudflare-collector/phase2-batch-api.mjs "$tmp/worker.mjs"
+          jq -n --arg key "$nonce" '{main_module:"worker.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PHASE2_KEY",text:$key}]}' > "$tmp/metadata.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.mjs=@$tmp/worker.mjs;type=application/javascript+module" "$root" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success == true' >/dev/null
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          target='${{ inputs.target_date }}'
+          [[ -n "$target" ]] || target=$(TZ=Asia/Tokyo date +%F)
+          started=$(date +%s%3N)
+          curl -fsS --max-time 30 -H "x-phase2-key: $nonce" "https://$worker.$sub.workers.dev/jobs?date=$target" > "$tmp/jobs.json"
+          finished=$(date +%s%3N)
+          jq '{date,ready_jobs:(.jobs|length),venues:(.jobs|map(.venue)|unique),observed_at}' "$tmp/jobs.json"
+          jq -n --arg date "$target" --argjson elapsed "$((finished-started))" --slurpfile jobs "$tmp/jobs.json" '{date:$date,r2_discovery_ms:$elapsed,ready_jobs:($jobs[0].jobs|length),note:"No production publish; validation R2 is read-only except phase2/predictions."}' > phase2-r2-metrics.json
+          printf 'PHASE2_API=%s\nPHASE2_KEY=%s\nTARGET_DATE=%s\n' "https://$worker.$sub.workers.dev" "$nonce" "$target" > "$RUNNER_TEMP/phase2-gateway.env"
+          chmod 600 "$RUNNER_TEMP/phase2-gateway.env"
+          rm -rf "$tmp"
+      - name: Run current Python engines and publish validation results
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          source "$RUNNER_TEMP/phase2-gateway.env"
+          python scripts/phase2_live_batch.py --api "$PHASE2_API" --key "$PHASE2_KEY" --date "$TARGET_DATE" --engine-root current-engine --output phase2-live-batch-report.json
+      - name: Remove temporary validation gateway
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id')
+          fi
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/kyotei-phase2-live-batch"
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/subdomain" >/dev/null || true
+          curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" >/dev/null || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase2-r2-metrics
+          path: |
+            phase2-r2-metrics.json
+            phase2-live-batch-report.json
+          retention-days: 7
