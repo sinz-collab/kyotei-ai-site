@@ -1,0 +1,243 @@
+name: Cloudflare Karatsu adaptive LIVE and weather pilot
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-karatsu-weather-pilot.yml']
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-isolated-worker-test
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deploy date-limited independent Karatsu collector
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          planner="kyotei-karatsu-weather-plan"
+          collector="kyotei-karatsu-weather-collect"
+          tmp=$(mktemp -d)
+          retained=0
+          p_created=0
+          c_created=0
+          cleanup(){
+            local rc=0
+            if [ "$p_created" = 1 ] && [ "$retained" = 0 ]; then
+              curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[]' "$root/$planner/schedules" | jq -e '.success == true' >/dev/null || rc=1
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$planner" | jq -e '.success == true' >/dev/null || rc=1
+            fi
+            if [ "$c_created" = 1 ] && [ "$retained" = 0 ]; then
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$collector" | jq -e '.success == true' >/dev/null || rc=1
+            fi
+            rm -rf "$tmp"
+            echo "Temporary Worker cleanup status: $rc"
+            return "$rc"
+          }
+          trap cleanup EXIT
+          for name in "$planner" "$collector"; do
+            code=$(curl -sS --max-time 20 -o "$tmp/existing.json" -w '%{http_code}' -H "$auth" "$root/$name")
+            [[ "$code" == 404 ]] || exit 1
+          done
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          expiry=$(date -u -d "2026-12-15 05:45:00 UTC" +%s)
+          [[ $(date +%s) -lt "$expiry" ]] || { echo "Pilot window expired"; exit 1; }
+          cp cloudflare-collector/{live-refresh,national-deadlines,dynamic-deadlines,ashiya-karatsu,shadow-storage,weather-storage}.mjs "$tmp/"
+          # Keep early schedule refresh unchanged; narrow LIVE selection and collector guard only.
+          python - "$tmp" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1])
+          for filename,old,new in [
+            ("dynamic-deadlines.mjs","minute(next.deadline)-m>45","minute(next.deadline)-m>25"),
+            ("live-refresh.mjs","until<=45*60*1000","until<=25*60*1000")
+          ]:
+              f=p/filename
+              s=f.read_text()
+              assert s.count(old)==1,filename
+              f.write_text(s.replace(old,new))
+          PY
+          node --input-type=module - "$tmp" <<'JS'
+          import assert from "node:assert/strict";
+          import {pathToFileURL} from "node:url";
+          const dir=process.argv[2];
+          const {selectAfterRefresh}=await import(pathToFileURL(dir+"/dynamic-deadlines.mjs"));
+          const {canCollect}=await import(pathToFileURL(dir+"/live-refresh.mjs"));
+          const date="2026-12-15";
+          const schedule={venue:"karatsu",date,verified:true,deadlines:Array.from({length:12},(_,i)=>({race:i+1,deadline:String(10+Math.floor(i/2)).padStart(2,"0")+":"+(i%2?"30":"00")}))};
+          const t=s=>new Date(date+"T"+s+"+09:00");
+          const select=s=>selectAfterRefresh(schedule,t(s),{refreshSucceeded:true});
+          assert.equal(select("09:34:59").action,"refresh_only");
+          assert.equal(select("09:35:00").action,"collect");
+          const job=select("09:35:00");
+          assert.equal(canCollect(job,t("09:34:59")),false);
+          assert.equal(canCollect(job,t("09:35:00")),true);
+          assert.equal(canCollect(job,t("09:59:59")),true);
+          assert.equal(canCollect(job,t("10:00:00")),false);
+          assert.equal(select("10:00:00").action,"refresh_only");
+          assert.equal(select("10:05:00").race_no,2);
+          const revised={...schedule,deadlines:schedule.deadlines.map((r,i)=>i===0?{...r,deadline:"10:10"}:r)};
+          assert.equal(selectAfterRefresh(revised,t("09:35:00"),{refreshSucceeded:true}).action,"refresh_only");
+          assert.equal(selectAfterRefresh(revised,t("09:45:00"),{refreshSucceeded:true}).action,"collect");
+          console.log("25-minute boundary, collector guard and revised deadlines: 10 assertions passed");
+          JS
+          cat > "$tmp/cadence.mjs" <<'JS'
+          export function shouldCollect(job,now,scheduledTime){
+            const remaining=Date.parse(job.date+"T"+job.deadline+":00+09:00")-now.getTime();
+            return remaining>0&&remaining<=25*60000&&(remaining<=10*60000||Math.floor(scheduledTime/60000)%3===0);
+          }
+          JS
+          node --input-type=module - "$tmp" <<'JS'
+          import assert from "node:assert/strict";
+          import {pathToFileURL} from "node:url";
+          const {shouldCollect}=await import(pathToFileURL(process.argv[2]+"/cadence.mjs"));
+          const job={date:"2026-12-15",deadline:"11:00"};
+          const test=(s)=>{const t=new Date(job.date+"T"+s+"+09:00");return shouldCollect(job,t,t.getTime())};
+          assert.equal(test("10:34:00"),false);
+          assert.equal(test("10:36:00"),true);
+          assert.equal(test("10:37:00"),false);
+          assert.equal(test("10:48:00"),true);
+          assert.equal(test("10:49:00"),false);
+          assert.equal(test("10:50:00"),true);
+          assert.equal(test("10:51:00"),true);
+          assert.equal(test("10:59:00"),true);
+          assert.equal(test("11:00:00"),false);
+          console.log("Adaptive cadence: 9 assertions passed");
+          JS
+          node --input-type=module - "$tmp" <<'JS'
+          import assert from "node:assert/strict";
+          import {pathToFileURL} from "node:url";
+          const {weatherSnapshot}=await import(pathToFileURL(process.argv[2]+"/weather-storage.mjs"));
+          const job={venue:"karatsu",date:"2026-12-15",race_no:5,deadline:"10:29"};
+          const w={weather:"晴れ",wind_direction_text:"北東",wind_relative:"追い風",wind_speed:6,wave_height:6,air_temperature:12,water_temperature:14,observation_label:"4R終了時点",observation_phase:"post_race"};
+          const ts="2026-12-15T10:22:06+09:00";
+          const d=weatherSnapshot(job,w,ts);
+          assert.equal(d.data.wind_speed,6);
+          assert.equal(d.data.stable_board,null);
+          assert.equal(d.data.shortened_laps,null);
+          assert.equal(d.eligible_for_prediction,false);
+          assert.equal(weatherSnapshot(job,{...w,observation_label:"5R終了時点"},ts),null);
+          console.log("Observed official weather format: 5 assertions passed");
+          JS
+          cat > "$tmp/collector.js" <<'JS'
+          import {canCollect} from "./live-refresh.mjs";
+          import {collectAshiyaKaratsu} from "./ashiya-karatsu.mjs";
+          import {saveShadow,validateSnapshot} from "./shadow-storage.mjs";
+          import {saveWeather,weatherSnapshot} from "./weather-storage.mjs";
+          export default {async fetch(req,env){
+            if(Date.now()/1000>__EXPIRY__||req.method!=="POST"||req.headers.get("x-key")!=="__NONCE__")return new Response("Not found",{status:404});
+            const {job}=await req.json();
+            if(job.venue!=="karatsu")return Response.json({accepted:false,reason:"identity_mismatch"},{status:400});
+            if(!canCollect(job,new Date()))return Response.json({accepted:false,reason:"outside_window"});
+            const prefix="shadow/live/"+job.date+"/karatsu/"+String(job.race_no).padStart(2,"0")+"/";
+            const prior=await Promise.all(["exhibition","original_exhibition"].map(async kind=>{
+              const obj=await env.SHADOW.get(prefix+kind+".json");
+              if(!obj)return null;
+              const d=await obj.json();
+              return validateSnapshot(d,kind)&&d.venue===job.venue&&d.date===job.date&&d.race_no===job.race_no&&d.source==="cloudflare"&&d.trigger==="scheduled"?d:null;
+            }));
+            // A complete verified pair is reused unless the official deadline changed.
+            const now=new Date();
+            const minutesToDeadline=(Date.parse(job.date+"T"+job.deadline+":00+09:00")-now.getTime())/60000;
+            let weatherReady=false;
+            try{
+              const obj=await env.SHADOW.get(prefix+"weather.json");
+              if(obj){
+                const w=await obj.json();
+                weatherReady=w.source==="cloudflare"&&w.trigger==="scheduled"&&w.venue===job.venue&&w.date===job.date&&w.race_no===job.race_no&&w.deadline===job.deadline&&Boolean(weatherSnapshot(job,w.data,w.fetched_at));
+              }
+            }catch(e){console.log("weather-read-error",String(e));}
+            if(prior.every(Boolean)&&prior[0].deadline===job.deadline&&prior[1].deadline===job.deadline&&weatherReady&&minutesToDeadline>0){
+              return Response.json({accepted:true,reason:"already_complete",source:"cloudflare",trigger:"scheduled",fetched_at:prior[0].fetched_at});
+            }
+            const data=await collectAshiyaKaratsu(job.venue,job.date.replace(/-/g,""),job.race_no);
+            const fetched_at=new Date().toISOString();
+            const common={venue:job.venue,date:job.date,race_no:job.race_no,deadline:job.deadline,source:"cloudflare",trigger:"scheduled",fetched_at,complete:true};
+            if(data.venue!==job.venue||data.date!==job.date.replace(/-/g,"")||data.race_no!==job.race_no)throw Error("identity mismatch");
+            const writes={};
+            if(canCollect(job,new Date())){
+              if(data.complete&&data.original.every(x=>Number.isInteger(x.player_id))){
+                writes.original=await saveShadow(env.SHADOW,{...common,data:{entries:data.original}},"original_exhibition");
+              }
+              if(data.before_complete&&data.complete){
+                const entries=data.before.map(x=>{const o=data.original.find(y=>y.lane===x.lane);if(!o||o.player_id!==x.player_id)throw Error("identity mismatch");return {...x,exhibition_time:o.exhibition_time,tilt:o.tilt}});
+                writes.exhibition=await saveShadow(env.SHADOW,{...common,data:{entries}},"exhibition");
+              }
+            }
+            const saved=w=>w?.accepted===true||w?.reason==="older_or_duplicate";
+            const accepted=saved(writes.original)&&saved(writes.exhibition);
+            if(Object.values(writes).some(w=>!saved(w)))throw Error("storage rejected: "+JSON.stringify(writes));
+            let weatherWrite={accepted:false,reason:"not_available"};
+            if(canCollect(job,new Date())&&data.weather){
+              try{weatherWrite=await saveWeather(env.SHADOW,job,data.weather,fetched_at);}
+              catch(e){weatherWrite={accepted:false,reason:"weather_storage_error",error:String(e)};}
+            }
+            console.log("weather-storage",JSON.stringify({race:job.race_no,result:weatherWrite}));
+            console.log("split-collector",JSON.stringify({race:job.race_no,deadline:job.deadline,before:data.before.length,original:data.original.length,accepted}));
+            return Response.json({accepted,source:"cloudflare",trigger:"scheduled",fetched_at,writes,weatherWrite,data});
+          }};
+          JS
+          cat > "$tmp/planner.js" <<'JS'
+          import {refreshLiveJob} from "./live-refresh.mjs";
+          import {shouldCollect} from "./cadence.mjs";
+          export default {async fetch(){return new Response("Not found",{status:404});},async scheduled(event,env){
+            if(Date.now()/1000>__EXPIRY__||event.cron!=="* * * * *")return;
+            const hour=Number(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Tokyo",hour:"2-digit",hourCycle:"h23"}).format(new Date()));
+            if(hour<8||hour>=15)return;
+            try{
+              const res=await fetch("https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/manifest.json",{cache:"no-store",signal:AbortSignal.timeout(10000)});
+              if(!res.ok)throw Error("manifest unavailable");
+              const m=await res.json(),v=m.venues.find(x=>x.venue==="karatsu"&&x.open===true);
+              const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+              if(m.date!==date||v?.date!==date)throw Error("no_current_manifest");
+              const result=await refreshLiveJob({venue:"karatsu",date,deadlines:v.deadlines,fetched_at:m.updatedAt});
+              if(!result.accepted||result.job.action!=="collect"){console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",date,scheduled_at:new Date(event.scheduledTime).toISOString(),state:result.accepted?"waiting":"schedule_error",job:result.job}));return;}
+              if(!shouldCollect(result.job,new Date(),event.scheduledTime)){console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",date,scheduled_at:new Date(event.scheduledTime).toISOString(),state:"cadence_wait",job:result.job}));return;}
+              const downstream=await env.COLLECTOR.fetch("https://internal.invalid/collect",{method:"POST",headers:{"x-key":"__NONCE__","content-type":"application/json"},body:JSON.stringify({job:result.job})});
+              const d=await downstream.json();
+              console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",date,scheduled_at:new Date(event.scheduledTime).toISOString(),job:result.job,state:d.reason==="already_complete"?"already_complete":d.accepted?"complete":!downstream.ok?"error":d.reason==="outside_window"?"waiting":d.data?.before?.length||d.data?.original?.length?"partial_or_unverified":"unpublished_or_unverified",downstream:d}));
+            }catch(e){console.log("karatsu-cron",JSON.stringify({source:"cloudflare",trigger:"scheduled",scheduled_at:new Date(event.scheduledTime).toISOString(),state:"error",error:String(e)}));}
+
+          }};
+          JS
+          sed -i "s/__NONCE__/$nonce/g;s/__EXPIRY__/$expiry/g" "$tmp/"{planner,collector}.js
+          jq -n '{main_module:"collector.js",compatibility_date:"2026-12-14",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"}]}' > "$tmp/c.json"
+          jq -n --arg svc "$collector" '{main_module:"planner.js",compatibility_date:"2026-12-14",bindings:[{type:"service",name:"COLLECTOR",service:$svc}]}' > "$tmp/p.json"
+          upload(){
+            local name="$1" module="$2" meta="$3"
+            curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/$meta;type=application/json" -F "$module=@$tmp/$module;type=application/javascript+module" -F "live-refresh.mjs=@$tmp/live-refresh.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@$tmp/national-deadlines.mjs;type=application/javascript+module" -F "dynamic-deadlines.mjs=@$tmp/dynamic-deadlines.mjs;type=application/javascript+module" -F "ashiya-karatsu.mjs=@$tmp/ashiya-karatsu.mjs;type=application/javascript+module" -F "shadow-storage.mjs=@$tmp/shadow-storage.mjs;type=application/javascript+module" -F "cadence.mjs=@$tmp/cadence.mjs;type=application/javascript+module" -F "weather-storage.mjs=@$tmp/weather-storage.mjs;type=application/javascript+module" "$root/$name" | jq -e '.success == true' >/dev/null
+          }
+          upload "$collector" collector.js c.json
+          c_created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$collector/subdomain" | jq -e '.success == true' >/dev/null
+          upload "$planner" planner.js p.json
+          p_created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$planner/subdomain" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[{"cron":"* * * * *"}]' "$root/$planner/schedules" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$root/$planner/schedules" | jq -e '.success and ([.result|..|objects|.cron?|select(type=="string")]|index("* * * * *")!=null)' >/dev/null
+          echo "One-minute schedule registered; adaptive LIVE selection. No public endpoints."
+          # Keep old collector active until new schedule is registered; conditional R2 writes protect overlap.
+          retained=1
+          for old in kyotei-karatsu-adaptive-plan kyotei-karatsu-25-plan kyotei-karatsu-day-plan; do
+            curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[]' "$root/$old/schedules" | jq -e '.success == true' >/dev/null
+          done
+          echo "Previous isolated pilot schedules disabled"
+          echo "Adaptive LIVE pilot registered until 2026-12-15 14:45 JST. After expiry the scheduled handler performs no fetch or R2 writes. Existing production services untouched."
