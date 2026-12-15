@@ -19,10 +19,13 @@ import psutil
 def request_json(url: str, key: str, method: str = "GET", body: dict | None = None) -> dict:
     separator = "&" if "?" in url else "?"
     url = f"{url}{separator}phase2_key={urllib.parse.quote(key)}"
-    data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
-    request = urllib.request.Request(url, data=data, method=method, headers={"x-phase2-key": key, "content-type": "application/json", "user-agent": "curl/8.5 phase2-validation"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.load(response)
+    command = ["curl", "-fsS", "--max-time", "60", "-X", method, "-H", "content-type: application/json", url]
+    if body is not None:
+        command.extend(["--data-binary", "@-"])
+    completed = subprocess.run(command, input=None if body is None else json.dumps(body, ensure_ascii=False), capture_output=True, text=True, timeout=70)
+    if completed.returncode:
+        raise RuntimeError(f"gateway_http_failed:{completed.returncode}:{completed.stderr[-500:]}")
+    return json.loads(completed.stdout)
 
 
 def run_measured(command: list[str], cwd: Path) -> dict:
