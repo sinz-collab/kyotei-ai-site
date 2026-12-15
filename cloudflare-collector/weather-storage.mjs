@@ -1,7 +1,7 @@
 // Isolated weather storage; observation date is not assumed from retrieval date.
 const finite=(x,min,max)=>typeof x==="number"&&Number.isFinite(x)&&x>=min&&x<=max;
 export function weatherSnapshot(job,weather,fetched_at){
- if(job?.venue!=="karatsu"||!/^\d{4}-\d{2}-\d{2}$/.test(job.date)||!Number.isInteger(job.race_no)||job.race_no<1||job.race_no>12||!/^([01]\d|2[0-3]):[0-5]\d$/.test(job.deadline)||!Number.isFinite(Date.parse(fetched_at)))return null;
+ if(!["karatsu","fukuoka"].includes(job?.venue)||!/^\d{4}-\d{2}-\d{2}$/.test(job.date)||!Number.isInteger(job.race_no)||job.race_no<1||job.race_no>12||!/^([01]\d|2[0-3]):[0-5]\d$/.test(job.deadline)||!Number.isFinite(Date.parse(fetched_at)))return null;
  const w=weather;
  if(!w||typeof w.weather!=="string"||!w.weather.trim()||typeof w.wind_direction_text!=="string"||!w.wind_direction_text.trim()||!finite(w.wind_speed,0,100)||!finite(w.wave_height,0,500)||!finite(w.air_temperature,-40,60)||!finite(w.water_temperature,-10,50))return null;
  const label=w.observation_label;
@@ -11,7 +11,7 @@ export function weatherSnapshot(job,weather,fetched_at){
    const m=label.match(/^([01]?\d|2[0-3]):([0-5]\d)現在$/);
    if(!m)return null;
    observation_minute=Number(m[1])*60+Number(m[2]);
- }else if(w.observation_phase==="post_race"){
+ }else if(w.observation_phase==="post_race"&&job.venue==="karatsu"){
    const m=label.match(/^(\d{1,2})R終了時点$/);
    if(!m||Number(m[1])<1||Number(m[1])>=job.race_no)return null;
  }else return null;
@@ -26,6 +26,7 @@ export function weatherSnapshot(job,weather,fetched_at){
 // Stop polling only after the immediately preceding race observation is present.
 export function weatherFinalForRace(job,record){
  if(!record||record.deadline!==job.deadline||!weatherSnapshot(job,record.data,record.fetched_at))return false;
+ if(job.venue==="fukuoka")return false; // Continue polling timestamped weather until cutoff.
  return job.race_no===1?record.data.observation_phase==="current":record.data.observation_phase==="post_race"&&record.data.observation_label===String(job.race_no-1)+"R終了時点";
 }
 export async function saveWeather(bucket,job,weather,fetched_at){
