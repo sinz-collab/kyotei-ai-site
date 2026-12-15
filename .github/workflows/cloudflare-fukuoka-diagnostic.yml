@@ -1,0 +1,110 @@
+name: Diagnose Fukuoka live data source independently
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-fukuoka-diagnostic.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-fukuoka-diagnostic
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect official Fukuoka source without writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [ -z "$CF_ACCOUNT" ]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1 and ((.result_info.total_count // 1) == 1)) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]] || exit 1
+          echo "::add-mask::$CF_ACCOUNT"
+          bucket=kyotei-cloudflare-shadow
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          name="kyotei-fukuoka-test-$GITHUB_RUN_ID"
+          base="$root/$name"
+          tmp=$(mktemp -d)
+          created=0
+          cleanup(){
+            local rc=0
+            if [[ "$created" == 1 ]]; then
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$base" | jq -e '.success==true' >/dev/null || rc=1
+            fi
+            rm -rf "$tmp"
+            echo "Temporary Worker cleanup: $rc"
+            return "$rc"
+          }
+          trap cleanup EXIT
+          code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -H "$auth" "$base")
+          [[ "$code" == 404 ]]
+          curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/r2/buckets/$bucket" | jq -e --arg b "$bucket" '.success and .result.name==$b' >/dev/null
+          cp cloudflare-collector/{kyushu,boaters,shadow-storage,national-deadlines,multi-venue-live}.mjs "$tmp/"
+          nonce=$(openssl rand -hex 24)
+          echo "::add-mask::$nonce"
+          expiry=$(($(date +%s)+300))
+          cat > "$tmp/worker.js" <<'JS'
+          import {collectNationalDeadlines} from "./national-deadlines.mjs";
+          import {collectKyushu,inspectOfficial} from "./kyushu.mjs";
+          import {normalizeLive} from "./multi-venue-live.mjs";
+          export default {async fetch(req){
+            if(req.method!=="POST"||req.headers.get("x-key")!=="__NONCE__"||Date.now()/1000>__EXPIRY__)return new Response("Not found",{status:404});
+            const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+            const s=await collectNationalDeadlines("fukuoka",date);
+            const next=s.deadlines.find(r=>Date.parse(date+"T"+r.deadline+":00+09:00")>Date.now());
+            if(!next)return Response.json({status:"all_deadlines_elapsed",schedule:s.deadlines});
+            const reports=[];
+            for(const race of [...new Set([Math.max(1,next.race-1),next.race])]){
+              const job={venue:"fukuoka",date,race_no:race,deadline:s.deadlines[race-1].deadline};
+              const report={job};
+              try{
+                const d=await collectKyushu("fukuoka",date.replace(/-/g,""),race);
+                report.parsed={before_count:d.before.length,original_count:d.original.length,before_complete:d.before_complete,complete:d.complete,before_ids:d.before.map(x=>({lane:x.lane,id:x.player_id})),original_ids:d.original.map(x=>({lane:x.lane,id:x.player_id})),weather:d.weather,normalized:normalizeLive(job,d.before,d.original,new Date().toISOString()).status};
+              }catch(e){report.error=String(e);}
+              try{
+                const root="https://boatrace-fukuoka.com/sp/",p=root+"index.php?page=yosou-cyokuzen&race="+race;
+                const res=await fetch(p,{signal:AbortSignal.timeout(12000)}),html=await res.text();
+                const vars=["prmD","targetD","prmR"].map(k=>html.match(new RegExp("\\b"+k+"\\s*=\\s*[\"']([^\"']*)[\"']"))?.[1]??null);
+                report.page={http:res.status,vars};
+                if(res.ok&&vars.every(x=>typeof x==="string")&&vars.join("").includes(date.replace(/-/g,""))&&vars[2]==="&race="+race&&!/[<>\s]/.test(vars.join(""))){
+                  const a=await fetch(root+"ajax/ajax_cyokuzen.php?"+vars.join(""),{headers:{"X-Requested-With":"XMLHttpRequest","Referer":p,"Accept":"text/html, */*; q=0.01"},signal:AbortSignal.timeout(12000)});
+                  const h=await a.text();
+                  const tables=inspectOfficial(h,"fukuoka");
+                  report.markup={http:a.status,table_count:tables.table_count,tables:tables.tables.map(t=>({header:t.header,first_rows:t.rows.slice(0,2)}))};
+                }
+              }catch(e){report.markup_error=String(e)}
+              reports.push(report);
+            }
+            return Response.json({status:"diagnostic",schedule:s.deadlines,reports});
+          }};
+          JS
+          sed -i "s/__NONCE__/$nonce/g;s/__EXPIRY__/$expiry/g" "$tmp/worker.js"
+          node --check "$tmp/worker.js"
+          jq -n '{main_module:"worker.js",compatibility_date:"2026-12-14",bindings:[]}' > "$tmp/meta.json"
+          parts=()
+          for file in "$tmp/"*.mjs; do parts+=(-F "$(basename "$file")=@$file;type=application/javascript+module"); done
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/meta.json;type=application/json" -F "worker.js=@$tmp/worker.js;type=application/javascript+module" "${parts[@]}" "$base" | jq -e '.success==true' >/dev/null
+          created=1
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          [[ "$sub" =~ ^[a-z0-9-]+$ ]]
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$base/subdomain" | jq -e '.success==true' >/dev/null
+          for attempt in $(seq 1 8); do
+            code=$(curl -sS --max-time 65 -o "$tmp/result" -w '%{http_code}' -X POST -H "x-key: $nonce" "https://$name.$sub.workers.dev/") || code=000
+            [[ "$code" == 200 ]] && break
+            [[ "$code" == 404 || "$code" == 000 ]] || break
+            sleep 5
+          done
+          [[ "$code" == 200 ]]
+          jq . "$tmp/result"
+          echo "Read-only source diagnostic; no LIVE data or schedules changed."
