@@ -82,7 +82,8 @@ jobs:
                 const direct=await fetch(root+"ajax/ajax_cyokuzen.php?"+new URLSearchParams({race:String(race)}),{headers:{"X-Requested-With":"XMLHttpRequest","Referer":p,"Accept":"text/html, */*; q=0.01"},cache:"no-store",signal:AbortSignal.timeout(12000)});
                 const dh=await direct.text();
                 const dt=inspectOfficial(dh,"fukuoka");
-                report.current_endpoint={http:direct.status,tables:dt.tables.map(t=>({header:t.header,rows:t.rows.slice(0,6)})),weather:dh.replace(/<[^>]*>/g," ").replace(/\s+/g," ").normalize("NFKC").match(/水面気象状況.{0,220}/)?.[0]??null};
+                const cleanWeather=h=>h.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ").replace(/\s+/g," ").normalize("NFKC");
+                report.current_endpoint={http:direct.status,tables:dt.tables.map(t=>({header:t.header,rows:t.rows.slice(0,6)})),weather:[html,dh].map(h=>{const s=cleanWeather(h);return [...s.matchAll(/水面気象|気象情報|風向|風速|水温|波高/g)].slice(0,8).map(m=>s.slice(Math.max(0,m.index-35),m.index+180));})};
                 if(res.ok&&vars.every(x=>typeof x==="string")&&vars.join("").includes(date.replace(/-/g,""))&&vars[2]==="&race="+race&&!/[<>\s]/.test(vars.join(""))){
                   const a=await fetch(root+"ajax/ajax_cyokuzen.php?"+vars.join(""),{headers:{"X-Requested-With":"XMLHttpRequest","Referer":p,"Accept":"text/html, */*; q=0.01"},signal:AbortSignal.timeout(12000)});
                   const h=await a.text();
@@ -114,3 +115,4 @@ jobs:
           [[ "$code" == 200 ]]
           jq . "$tmp/result"
           echo "Read-only source diagnostic; no LIVE data or schedules changed."
+          jq -e '[.reports[]?.parsed.normalized]|index("complete")!=null' "$tmp/result"
