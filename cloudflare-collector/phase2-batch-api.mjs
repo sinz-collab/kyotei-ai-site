@@ -65,8 +65,11 @@ export default {
       }
       return json({ date, jobs, discovered_jobs: discovered.length, observed_at: new Date().toISOString() });
     }
-    if (request.method === "POST" && url.pathname === "/collect") {
-      const job = await request.json();
+    if ((request.method === "GET" || request.method === "POST") && url.pathname === "/collect") {
+      const job = request.method === "POST" ? await request.json() : {
+        venue: url.searchParams.get("venue"), date: url.searchParams.get("date"),
+        race_no: Number(url.searchParams.get("race")), deadline: url.searchParams.get("deadline"),
+      };
       if (!dateOk(job.date) || !venues.has(job.venue) || !raceOk(job.race_no) || !/^\d{1,2}:\d{2}$/.test(job.deadline || "")) return json({ error: "invalid_job" }, 400);
       try {
         const collected = await collectMultiVenue(job);

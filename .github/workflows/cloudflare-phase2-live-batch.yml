@@ -92,10 +92,11 @@ jobs:
               jq -nc --arg venue "$venue" '{venue:$venue,state:"deadline_missing"}' >> "$tmp/collection.ndjson"
               continue
             fi
-            payload=$(jq -nc --arg venue "$venue" --arg date "$target" --argjson race "$race" --arg deadline "$deadline" '{venue:$venue,date:$date,race_no:$race,deadline:$deadline}')
             echo '{}' > "$tmp/collect.json"
-            http=$(curl -sS --max-time 60 -o "$tmp/collect.json" -w '%{http_code}' -X POST -H "x-phase2-key: $nonce" -H 'content-type: application/json' -d "$payload" "https://$worker.$sub.workers.dev/collect" || true)
-            jq -nc --arg venue "$venue" --argjson race "$race" --arg http "$http" --slurpfile result "$tmp/collect.json" '{venue:$venue,race:$race,http:$http,result:($result[0]//null)}' >> "$tmp/collection.ndjson"
+            query=$(jq -rn --arg venue "$venue" --arg date "$target" --arg race "$race" --arg deadline "$deadline" '[$venue,$date,$race,$deadline]|map(@uri)|"venue=\(.[0])&date=\(.[1])&race=\(.[2])&deadline=\(.[3])"')
+            http=$(curl -sS --max-time 60 -o "$tmp/collect.json" -w '%{http_code}' -H "x-phase2-key: $nonce" "https://$worker.$sub.workers.dev/collect?$query" || true)
+            if ! jq -e . "$tmp/collect.json" >/dev/null 2>&1; then jq -nc --rawfile raw "$tmp/collect.json" '{error:"non_json_response",raw:$raw}' > "$tmp/collect.normalized.json"; else cp "$tmp/collect.json" "$tmp/collect.normalized.json"; fi
+            jq -nc --arg venue "$venue" --argjson race "$race" --arg http "$http" --slurpfile result "$tmp/collect.normalized.json" '{venue:$venue,race:$race,http:$http,result:($result[0]//null)}' >> "$tmp/collection.ndjson"
           done
           jq -s '.' "$tmp/collection.ndjson" > phase2-collection-report.json
           started=$(date +%s%3N)
