@@ -1,5 +1,7 @@
 // Validation-only R2 gateway for the existing Python engines.
 // Authentication is an ephemeral value injected by GitHub Actions.
+import { collectMultiVenue } from "./multi-venue-live.mjs";
+import { saveShadow } from "./shadow-storage.mjs";
 const venues = new Set([
   "ashiya", "biwako", "fukuoka", "heiwajima", "karatsu", "kiryu",
   "naruto", "omura", "shimonoseki", "toda", "tokoname", "wakamatsu",
@@ -55,6 +57,19 @@ export default {
       const date = url.searchParams.get("date");
       if (!dateOk(date)) return json({ error: "invalid_date" }, 400);
       return json({ date, jobs: await discoverJobs(env.SHADOW, date), observed_at: new Date().toISOString() });
+    }
+    if (request.method === "POST" && url.pathname === "/collect") {
+      const job = await request.json();
+      if (!dateOk(job.date) || !venues.has(job.venue) || !raceOk(job.race_no) || !/^\d{1,2}:\d{2}$/.test(job.deadline || "")) return json({ error: "invalid_job" }, 400);
+      try {
+        const collected = await collectMultiVenue(job);
+        if (collected.status !== "complete") return json({ state: collected.status, details: collected.details || null }, 409);
+        const writes = {};
+        for (const kind of kinds) writes[kind] = await saveShadow(env.SHADOW, collected[kind], kind);
+        return json({ state: kinds.every(kind => writes[kind].accepted || writes[kind].reason === "older_or_duplicate") ? "complete" : "storage_rejected", writes, fetched_at: collected.fetched_at });
+      } catch (error) {
+        return json({ state: "source_error", error: String(error) }, 502);
+      }
     }
     if (request.method === "GET" && url.pathname === "/input") {
       const date = url.searchParams.get("date");

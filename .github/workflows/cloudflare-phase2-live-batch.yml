@@ -6,6 +6,8 @@ on:
     paths:
       - cloudflare-collector/phase2-batch-api.mjs
       - cloudflare-collector/phase2-batch-api.test.mjs
+      - cloudflare-collector/multi-venue-live.mjs
+      - cloudflare-collector/shadow-storage.mjs
       - scripts/phase2_live_batch.py
       - .github/workflows/cloudflare-phase2-live-batch.yml
   workflow_dispatch:
@@ -70,12 +72,32 @@ jobs:
           nonce=$(openssl rand -hex 32)
           echo "::add-mask::$nonce"
           cp cloudflare-collector/phase2-batch-api.mjs "$tmp/worker.mjs"
+          cp cloudflare-collector/{multi-venue-live,shadow-storage,kyushu,boaters}.mjs "$tmp/"
           jq -n --arg key "$nonce" '{main_module:"worker.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PHASE2_KEY",text:$key}]}' > "$tmp/metadata.json"
-          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.mjs=@$tmp/worker.mjs;type=application/javascript+module" "$root" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.mjs=@$tmp/worker.mjs;type=application/javascript+module" -F "multi-venue-live.mjs=@$tmp/multi-venue-live.mjs;type=application/javascript+module" -F "shadow-storage.mjs=@$tmp/shadow-storage.mjs;type=application/javascript+module" -F "kyushu.mjs=@$tmp/kyushu.mjs;type=application/javascript+module" -F "boaters.mjs=@$tmp/boaters.mjs;type=application/javascript+module" "$root" | jq -e '.success == true' >/dev/null
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success == true' >/dev/null
           sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
           target='${{ inputs.target_date }}'
           [[ -n "$target" ]] || target=$(TZ=Asia/Tokyo date +%F)
+          : > "$tmp/collection.ndjson"
+          for venue in ashiya biwako fukuoka heiwajima karatsu kiryu naruto omura shimonoseki toda tokoname wakamatsu; do
+            source="https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/venues/$venue/${target//-/}.json"
+            if ! card=$(curl -fsS --max-time 30 "$source"); then
+              jq -nc --arg venue "$venue" '{venue:$venue,state:"morning_input_missing"}' >> "$tmp/collection.ndjson"
+              continue
+            fi
+            race=$(jq -r '[.races[]|select(.deadline!=null)][0].race // empty' <<<"$card")
+            deadline=$(jq -r --argjson race "${race:-0}" '.races[]|select(.race==$race)|.deadline' <<<"$card")
+            if [[ -z "$race" || -z "$deadline" ]]; then
+              jq -nc --arg venue "$venue" '{venue:$venue,state:"deadline_missing"}' >> "$tmp/collection.ndjson"
+              continue
+            fi
+            payload=$(jq -nc --arg venue "$venue" --arg date "$target" --argjson race "$race" --arg deadline "$deadline" '{venue:$venue,date:$date,race_no:$race,deadline:$deadline}')
+            echo '{}' > "$tmp/collect.json"
+            http=$(curl -sS --max-time 60 -o "$tmp/collect.json" -w '%{http_code}' -X POST -H "x-phase2-key: $nonce" -H 'content-type: application/json' -d "$payload" "https://$worker.$sub.workers.dev/collect" || true)
+            jq -nc --arg venue "$venue" --argjson race "$race" --arg http "$http" --slurpfile result "$tmp/collect.json" '{venue:$venue,race:$race,http:$http,result:($result[0]//null)}' >> "$tmp/collection.ndjson"
+          done
+          jq -s '.' "$tmp/collection.ndjson" > phase2-collection-report.json
           started=$(date +%s%3N)
           curl -fsS --max-time 30 -H "x-phase2-key: $nonce" "https://$worker.$sub.workers.dev/jobs?date=$target" > "$tmp/jobs.json"
           finished=$(date +%s%3N)
@@ -106,9 +128,11 @@ jobs:
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/subdomain" >/dev/null || true
           curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" >/dev/null || true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: phase2-r2-metrics
           path: |
             phase2-r2-metrics.json
+            phase2-collection-report.json
             phase2-live-batch-report.json
           retention-days: 7

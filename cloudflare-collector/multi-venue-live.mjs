@@ -15,7 +15,8 @@ export function normalizeLive(job,before,original,fetched_at){
  return {status:"complete",exhibition:e,original_exhibition:o};
 }
 export async function collectMultiVenue(job){
- if(!["fukuoka","omura"].includes(job.venue)||!/^\d{4}-\d{2}-\d{2}$/.test(job.date)||!Number.isInteger(job.race_no)||job.race_no<1||job.race_no>12)throw Error("invalid job");
+ const supported=new Set(["ashiya","biwako","fukuoka","heiwajima","karatsu","kiryu","naruto","omura","shimonoseki","toda","tokoname","wakamatsu"]);
+ if(!supported.has(job.venue)||!/^\d{4}-\d{2}-\d{2}$/.test(job.date)||!Number.isInteger(job.race_no)||job.race_no<1||job.race_no>12)throw Error("invalid job");
  let before,original,weather;
  if(job.venue==="fukuoka"){
   const d=await collectKyushu(job.venue,job.date.replace(/-/g,""),job.race_no);
@@ -29,5 +30,9 @@ export async function collectMultiVenue(job){
   before=b.rows;original=o.rows;weather=b.weather;
  }
  const fetched_at=new Date().toISOString();
- return {...normalizeLive(job,before,original,fetched_at),before_count:before?.length??0,original_count:original?.length??0,weather:weather??null,fetched_at};
+ const normalized=normalizeLive(job,before,original,fetched_at);
+ if(normalized.status!=="complete")return {...normalized,before_count:before?.length??0,original_count:original?.length??0,weather:weather??null,fetched_at};
+ const ordered=[...before].sort((a,b)=>a.exhibition_course-b.exhibition_course).map(x=>x.lane);
+ const direct={venue:job.venue,date:job.date,race_no:job.race_no,deadline:job.deadline,source:"cloudflare",trigger:"scheduled",fetched_at,complete:true,data:{actual_entry:ordered,entry_changed:ordered.some((lane,i)=>lane!==i+1),racers:before.map(x=>({lane:x.lane,player_id:x.player_id,name:x.name??"",tilt:x.tilt,withdrawn:false})),weather:weather?.weather??null,wind_speed:weather?.wind_speed??0,wind_direction:weather?.wind_direction??weather?.wind_direction_text??null,wave_height:weather?.wave_height??null,air_temperature:weather?.air_temperature??null,water_temperature:weather?.water_temperature??null}};
+ return {...normalized,direct,before_count:before?.length??0,original_count:original?.length??0,weather:weather??null,fetched_at};
 }
