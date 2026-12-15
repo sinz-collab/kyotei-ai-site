@@ -74,9 +74,15 @@ jobs:
               }catch(e){report.error=String(e);}
               try{
                 const root="https://boatrace-fukuoka.com/sp/",p=root+"index.php?page=yosou-cyokuzen&race="+race;
-                const res=await fetch(p,{signal:AbortSignal.timeout(12000)}),html=await res.text();
+                const res=await fetch(p,{cache:"no-store",signal:AbortSignal.timeout(12000)}),html=await res.text();
                 const vars=["prmD","targetD","prmR"].map(k=>html.match(new RegExp("\\b"+k+"\\s*=\\s*[\"']([^\"']*)[\"']"))?.[1]??null);
-                report.page={http:res.status,vars};
+                report.page={http:res.status,vars,final_url:res.url,links:[...html.matchAll(/(?:href|src)=["']([^"']+)["']/gi)].map(m=>m[1]).filter(x=>/cyokuzen|yosou|ajax|weather|kisho|tenji/.test(x)).slice(0,35)};
+                const plain=html.replace(/<script\b[\s\S]*?<\/script>/gi," ").replace(/<[^>]*>/g," ").replace(/\s+/g," ").normalize("NFKC");
+                report.page.date_text=plain.match(/\d{1,2}月\s*\d{1,2}日.{0,80}/g)?.slice(0,5)??[];
+                const direct=await fetch(root+"ajax/ajax_cyokuzen.php?"+new URLSearchParams({race:String(race)}),{headers:{"X-Requested-With":"XMLHttpRequest","Referer":p,"Accept":"text/html, */*; q=0.01"},cache:"no-store",signal:AbortSignal.timeout(12000)});
+                const dh=await direct.text();
+                const dt=inspectOfficial(dh,"fukuoka");
+                report.current_endpoint={http:direct.status,tables:dt.tables.map(t=>({header:t.header,rows:t.rows.slice(0,6)})),weather:dh.replace(/<[^>]*>/g," ").replace(/\s+/g," ").normalize("NFKC").match(/水面気象状況.{0,220}/)?.[0]??null};
                 if(res.ok&&vars.every(x=>typeof x==="string")&&vars.join("").includes(date.replace(/-/g,""))&&vars[2]==="&race="+race&&!/[<>\s]/.test(vars.join(""))){
                   const a=await fetch(root+"ajax/ajax_cyokuzen.php?"+vars.join(""),{headers:{"X-Requested-With":"XMLHttpRequest","Referer":p,"Accept":"text/html, */*; q=0.01"},signal:AbortSignal.timeout(12000)});
                   const h=await a.text();
