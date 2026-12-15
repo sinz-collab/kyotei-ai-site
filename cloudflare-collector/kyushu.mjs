@@ -59,7 +59,8 @@ export async function collectKyushu(venue,date,race){
   const html=await r.text();if(!r.ok||!html.trim())throw Error("empty official response");
   const original=parseOriginalRows(html,venue);
   const before=parseBeforeRows(html,venue);
-  const weatherSample=clean(page??html).match(/水面気象状況.{0,200}/)?.[0]??null;
+  const weatherSamples=[html,page].filter(Boolean).map(h=>clean(h).match(/水面気象状況.{0,240}/)?.[0]).filter(Boolean);
+  const weatherSample=weatherSamples.find(s=>parseWeatherSample(s,venue))??weatherSamples[0]??null;
   return {venue,date,race_no:race,source:url,complete:original.length===6&&original.map(x=>x.lane).sort().join(",")==="1,2,3,4,5,6",original,before,before_complete:before.length===6&&before.every(x=>Number.isInteger(x.player_id)&&Number.isFinite(x.start_time)&&Number.isInteger(x.exhibition_course))&&before.map(x=>x.exhibition_course).sort().join(',')==='1,2,3,4,5,6',weather:parseWeatherSample(weatherSample,venue),weather_sample:weatherSample};
 }
 
@@ -103,7 +104,7 @@ export function parseBeforeRows(html,venue){
 }
 export function parseWeatherSample(s,venue){
   if(!s)return null;
-  const m=venue==="wakamatsu"?s.match(/水面気象状況[: ]+(\d{1,2}:\d{2}現在|\d{1,2}R終了時点)\s+天候 風向 風速\s+(\S+)\s+([^()]+)\(([^)]+)\)\s+([\d.]+)m\s+波高 気温 水温\s+([\d.]+)cm\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/):s.match(/水面気象状況\s+(\d{1,2}:\d{2})現在\s+天候 風向 波高\s+(\S+)\s+(\S+)\s+(\S+)\s+([\d.]+)cm\s+風速 気温 水温\s+([\d.]+)m\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/);
+  const m=venue==="wakamatsu"?s.match(/水面気象状況[: ]+(\d{1,2}:\d{2}現在|\d{1,2}R終了時点)\s+天候 風向 風速\s+(\S+)\s+([^()]+)\(([^)]+)\)\s+([\d.]+)m\s+波高 気温 水温\s+([\d.]+)cm\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/):s.match(/水面気象状況\s+(\d{1,2}\s*:\s*\d{2})\s*現在\s+天候 風向 波高\s+(\S+)\s+(\S+)\s+(\S+)\s+([\d.]+)cm\s+風速 気温 水温\s+([\d.]+)m\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/);
   if(!m)return null;
-  return {observation_time:m[1].includes(":")?m[1].replace("現在",""):null,observation_race:m[1].includes("R終了時点")?Number(m[1].split("R")[0]):null,observation_phase:m[1].includes("R終了時点")?"post_race":"current",weather:m[2]==="くもり"?"曇り":m[2],wind_direction_text:m[3].trim(),wind_relative:m[4],wind_speed:Number(m[venue==="wakamatsu"?5:6]),wave_height:Number(m[venue==="wakamatsu"?6:5]),air_temperature:Number(m[7]),water_temperature:Number(m[8]),observation_date_verified:false};
+  return {observation_label:m[1].includes(":")?m[1].replace(/\s/g,"").replace("現在","")+"現在":m[1],observation_time:m[1].includes(":")?m[1].replace(/\s/g,"").replace("現在",""):null,observation_race:m[1].includes("R終了時点")?Number(m[1].split("R")[0]):null,observation_phase:m[1].includes("R終了時点")?"post_race":"current",weather:m[2]==="くもり"?"曇り":m[2],wind_direction_text:m[3].trim(),wind_relative:m[4],wind_speed:Number(m[venue==="wakamatsu"?5:6]),wave_height:Number(m[venue==="wakamatsu"?6:5]),air_temperature:Number(m[7]),water_temperature:Number(m[8]),observation_date_verified:false};
 }
