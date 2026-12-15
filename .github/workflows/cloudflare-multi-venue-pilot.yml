@@ -143,7 +143,14 @@ jobs:
             local name="$1" module="$2" meta="$3"
             local -a parts=()
             for file in "$tmp/"*.mjs; do parts+=(-F "$(basename "$file")=@$file;type=application/javascript+module"); done
-            curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/$meta;type=application/json" -F "$module=@$tmp/$module;type=application/javascript+module" "$root/$name" | jq -e '.success==true' >/dev/null
+            echo "Uploading $name ($module)"
+            code=$(curl -sS --max-time 30 -o "$tmp/upload-result.json" -w '%{http_code}' -X PUT -H "$auth" -F "metadata=@$tmp/$meta;type=application/json" -F "$module=@$tmp/$module;type=application/javascript+module" "${parts[@]}" "$root/$name")
+            if [[ "$code" != 200 && "$code" != 201 ]]; then
+              jq '{success,errors:[.errors[]?|{code,message}]}' "$tmp/upload-result.json"
+              echo "Upload failed: HTTP $code"
+              return 1
+            fi
+            jq -e '.success==true' "$tmp/upload-result.json" >/dev/null
           }
           upload "$collector" collector.js c.json
           c_created=1
