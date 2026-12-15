@@ -54,7 +54,10 @@ jobs:
               code,ref=get("https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/main/data/"+path)
               if code==404:return race,kind,"reference_pending",0,0,d["fetched_at"]
               assert code==200
-              b={x["lane"]:x for x in json.loads(ref)["data"]["entries"]}
+              refdoc=json.loads(ref)
+              entries=refdoc.get("data",{}).get("entries",[])
+              if len(entries)!=6 or sorted(x["lane"] for x in entries)!=list(range(1,7)):return race,kind,"reference_pending",0,0,d["fetched_at"]
+              b={x["lane"]:x for x in entries}
               n=sum(x[k]==b[x["lane"]][k] for x in a for k in kinds[kind])
               total=6*len(kinds[kind])
               return race,kind,"match" if n==total else "mismatch",n,total,d["fetched_at"]
@@ -62,6 +65,7 @@ jobs:
               rows=list(pool.map(inspect,[(i,k) for i in range(1,13) for k in kinds]))
           for row in rows: print(json.dumps(row))
           print("TOTAL",sum(r[3] for r in rows),sum(r[4] for r in rows))
+          print("R2 complete pairs",[i for i in range(1,13) if all(r[2]!="not_saved" for r in rows if r[0]==i)])
           assert not any(r[2]=="mismatch" for r in rows),"Data mismatch"
           print("Preview errors:",preview_errors)
           assert not preview_errors,"Preview verification incomplete"
@@ -76,7 +80,9 @@ jobs:
               assert code==200,(race,code)
               d=json.loads(b)
               assert d["date"]==date and d["venue"]=="karatsu" and d["race_no"]==race and d["source"]=="cloudflare" and d["trigger"]=="scheduled" and d["eligible_for_prediction"] is False
-              print("Weather",race,d["fetched_at"],d["data"])
+              w=d["data"]
+              final=(w["observation_phase"]=="current" if race==1 else w["observation_phase"]=="post_race" and w["observation_label"]==f"{race-1}R終了時点")
+              print("Weather",race,"preceding_race_ready" if final else "provisional",d["fetched_at"],w)
           print("Preview weather display source and endpoint configuration verified")
           PY
 
