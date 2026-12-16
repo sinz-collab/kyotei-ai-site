@@ -1,0 +1,93 @@
+name: Phase 3 Omura bounded scheduled capture
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'cloudflare-collector/phase3-omura-scheduled.mjs'
+      - '.github/workflows/cloudflare-phase3-omura-scheduled-pilot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3-omura-scheduled-pilot
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          node cloudflare-collector/phase3-omura-scheduled.test.mjs
+          node cloudflare-collector/omura-official-live-probe.test.mjs
+          node cloudflare-collector/dynamic-deadlines.test.mjs
+      - name: Deploy bounded isolated capture worker and observe real cron
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-phase3-omura-cron-$GITHUB_RUN_ID"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          created=0
+          cleanup(){
+            if [[ "$created" == 1 ]]; then
+              curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[]' "$root/schedules" | jq -e '.success == true' >/dev/null || echo 'WARNING: schedule removal failed'
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" | jq -e '.success == true' >/dev/null || { echo 'ERROR: temporary worker deletion failed'; return 1; }
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          code=$(curl -sS --max-time 20 -o "$tmp/existing.json" -w '%{http_code}' -H "$auth" "$root")
+          [[ "$code" == 404 ]]
+          date=$(TZ=Asia/Tokyo date +%F)
+          expires=$((($(date +%s)+1100)*1000))
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          cp cloudflare-collector/{phase3-omura-scheduled,omura-official-live-probe,national-deadlines}.mjs "$tmp/"
+          jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" '{main_module:"phase3-omura-scheduled.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires},{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$tmp/metadata.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "phase3-omura-scheduled.mjs=@$tmp/phase3-omura-scheduled.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@$tmp/national-deadlines.mjs;type=application/javascript+module" "$root" | jq -e '.success == true' >/dev/null
+          created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/subdomain" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[{"cron":"*/3 * * * *"}]' "$root/schedules" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$root/schedules" | jq -e '.success == true and ([.result | .. | objects | .cron? | select(type=="string")] | index("*/3 * * * *") != null)' >/dev/null
+          for attempt in 1 2 3 4; do
+            curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/tails" > "$tmp/tail.json"
+            tail_id=$(jq -er '.result.id' "$tmp/tail.json")
+            tail_url=$(jq -er '.result.url' "$tmp/tail.json")
+            echo "::add-mask::$tail_id"
+            echo "::add-mask::$tail_url"
+            TAIL_URL="$tail_url" timeout 230s node --input-type=module -e '
+              const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
+              ws.onmessage=async e=>{
+                try{
+                  const raw=typeof e.data==="string"?e.data:await e.data.text();
+                  const j=JSON.parse(raw),logs=JSON.stringify(j.logs??[]);
+                  if(!logs.includes("omura-phase3-scheduled"))return;
+                  console.log(JSON.stringify({outcome:j.outcome,cpuTime:j.cpuTime??null,wallTime:j.wallTime??null,logs:j.logs}));
+                  const captured=(j.logs??[]).some(x=>{const m=x.message??[];if(!Array.isArray(m)||m[0]!=="omura-phase3-scheduled")return false;try{return JSON.parse(m[1]).runs?.some(r=>r.readback===true);}catch{return false;}});
+                  if(captured&&j.outcome==="ok"&&typeof j.cpuTime==="number"&&j.cpuTime<=10){ws.close();process.exit(0);}
+                }catch{}
+              };
+              ws.onerror=()=>process.exit(2);
+              ws.onclose=()=>process.exit(2);
+            ' > "$tmp/metrics.txt" 2>&1 && ok=1 || ok=0
+            cat "$tmp/metrics.txt"
+            curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/tails/$tail_id" | jq -e '.success == true' >/dev/null || true
+            if [[ "$ok" == 1 ]]; then echo 'Scheduled official source capture and R2 readback confirmed within CPU budget'; exit 0; fi
+          done
+          echo 'No verified pre-cutoff capture within pilot window; inspect recorded status and CPU'
+          exit 1
