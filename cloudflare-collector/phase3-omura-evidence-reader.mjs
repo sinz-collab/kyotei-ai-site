@@ -19,10 +19,11 @@ export async function project(record,date,race,key){
 }
 export async function readEvidence(req,env,{clock=()=>new Date()}={}){
  if(req.method!=="GET")return json({error:"method_not_allowed"},405);
- const url=new URL(req.url),m=url.pathname.match(/^\/source\/(\d{4}-\d{2}-\d{2})\/omura\/(0[1-9]|1[0-2])\.json$/);
+ const url=new URL(req.url),m=url.pathname.match(/^\/(source|diagnostic)\/(\d{4}-\d{2}-\d{2})\/omura\/(0[1-9]|1[0-2])\.json$/);
  if(!m)return json({error:"not_found"},404);
- const [,date,race]=m,today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(clock());
+ const [,kind,date,race]=m,today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(clock());
  if(date!==today)return json({error:"not_found"},404);
+ if(kind==="diagnostic")return readDiagnostic(url,env,date,race,clock);
  try{
    const prefix="phase3/source-captures/"+date+"/omura/"+race+"/";
    const hashes=url.searchParams.getAll("sha256");
@@ -42,3 +43,19 @@ export async function readEvidence(req,env,{clock=()=>new Date()}={}){
  }catch{return json({error:"evidence_unverified"},503);}
 }
 export default {fetch:readEvidence};
+
+async function readDiagnostic(url,env,date,race,clock){
+ const hashes=url.searchParams.getAll("sha256"),sha=hashes[0];
+ if(hashes.length!==1||! /^[a-f0-9]{64}$/.test(sha??""))return json({error:"invalid_hash"},400);
+ const key="phase3/preview-diagnostics/"+date+"/omura/"+race+"/"+sha+".json";
+ try{
+   const obj=await env.SHADOW.get(key);
+   if(!obj)return json({error:"not_found"},404);
+   if(!Number.isFinite(obj.size)||obj.size>24000)return json({error:"diagnostic_unverified"},503);
+   const d=await obj.json();
+   const cutoff=Date.parse(date+"T"+d.deadline+":00+09:00"),fetched=Date.parse(d.source_fetched_at),prepared=Date.parse(d.prepared_at),stored=obj.uploaded instanceof Date?obj.uploaded.getTime():Date.parse(obj.uploaded);
+   if(d.schema!==1||d.venue!=="omura"||d.date!==date||d.race!==Number(race)||d.evidence_sha256!==sha||d.diagnostic_only!==true||d.publishable!==false||d.status!=="verified_engine_diagnostic"||
+      ![cutoff,fetched,prepared,stored].every(Number.isFinite)||fetched<cutoff-25*60000||fetched>prepared||prepared>stored||stored>=cutoff||stored>clock().getTime())return json({error:"diagnostic_unverified"},503);
+   return json(d);
+ }catch{return json({error:"diagnostic_unverified"},503);}
+}

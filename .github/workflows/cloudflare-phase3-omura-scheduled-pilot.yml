@@ -213,3 +213,34 @@ jobs:
           path: ${{ runner.temp }}/omura-diagnostic.json
           if-no-files-found: error
           retention-days: 3
+      - name: Verify and expose pre-cutoff diagnostic only in isolated R2
+        env:
+          CAPTURE: ${{ needs.capture.outputs.evidence }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python scripts/phase3_omura_preview.py "$RUNNER_TEMP/omura-diagnostic.json" "$RUNNER_TEMP/omura-preview.json"
+          date=$(jq -er '.date' <<< "$CAPTURE")
+          race=$(jq -er '.race' <<< "$CAPTURE")
+          hash=$(jq -er '.sha256' <<< "$CAPTURE")
+          printf -v rr '%02d' "$race"
+          key="phase3/preview-diagnostics/$date/omura/$rr/$hash.json"
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          # Recheck deadline immediately before any R2 diagnostic upload.
+          python scripts/phase3_omura_preview.py "$RUNNER_TEMP/omura-diagnostic.json" "$RUNNER_TEMP/omura-preview.json"
+          curl -fsS --max-time 15 -X PUT -H "$auth" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/omura-preview.json" "$api/accounts/$CF_ACCOUNT/r2/buckets/kyotei-cloudflare-shadow/objects/$key" | jq -e '.success==true' >/dev/null
+          url="https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/diagnostic/$date/omura/$rr.json?sha256=$hash"
+          curl -fsS --max-time 10 "$url" -o "$RUNNER_TEMP/omura-preview-readback.json"
+          jq -S . "$RUNNER_TEMP/omura-preview.json" > "$RUNNER_TEMP/expected-preview.json"
+          jq -S . "$RUNNER_TEMP/omura-preview-readback.json" > "$RUNNER_TEMP/actual-preview.json"
+          cmp "$RUNNER_TEMP/expected-preview.json" "$RUNNER_TEMP/actual-preview.json"
+          echo "Preview diagnostic written and read back before cutoff; active morning forecast unchanged"

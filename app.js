@@ -8,7 +8,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261216-phase3-omura-live-display";
+const SITE_BUILD = "20261216-phase3-omura-engine-preview";
 
 let manifest = null;
 let currentPayload = null;
@@ -797,6 +797,18 @@ async function loadPhase3OmuraEvidence() {
     target._phase3OfficialEvidence=d;
     target._phase3EvidenceState="available";
     target.live={last,original,originalExhibitionAvailable:true,exhibitionStatus:"complete",weather:{weather:weather.condition,air:weather.air_c,water:weather.water_c,windDirection:weather.wind_direction,wind:weather.wind_mps,wave:weather.wave_cm,stabilizer:d.stabilizer===true?true:d.stabilizer===false?false:null,lapShortened:d.shortened_laps===true?true:d.shortened_laps===false?false:null},phase3OfficialEvidence:true};
+    target._phase3Preview=null;
+    if(/^[a-f0-9]{64}$/.test(d.content_sha256||"")){
+      const url=new URL("diagnostic/"+date+"/omura/"+String(raceNo).padStart(2,"0")+".json",base);
+      url.searchParams.set("sha256",d.content_sha256);
+      try{
+        const result=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(5000)});
+        if(result.ok){
+          const preview=await result.json();
+          if(stillCurrent()&&target._phase3OfficialEvidence===d&&window.OmuraPreview?.valid(preview,d,manifest.phase3MorningCommit))target._phase3Preview=preview;
+        }
+      }catch(_){}
+    }
   }catch(_){if(stillCurrent()&&!previous)target._phase3EvidenceState="error";}
 }
 async function loadLiveRace() {
@@ -1532,7 +1544,9 @@ function paneMarkup(pane = currentPane) {
     result: renderResult,
     odds: renderOdds,
   };
-  return (map[pane] || renderEntry)();
+  const markup=(map[pane] || renderEntry)();
+  if(pane==="prediction"&&window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&currentVenueSlug==="omura")return (window.OmuraPreview?.render(race()._phase3Preview) || "")+markup;
+  return markup;
 }
 
 function renderPane() {
@@ -2454,7 +2468,7 @@ function renderRealtime() {
   );
   return `<div class="card"><h2>直前情報</h2>
       <div class="refresh-row"><button class="refresh-btn" onclick="refreshCurrentVenue()">最新データを再読み込み</button></div>
-      ${officialEvidence ? `<div class="note">Cloudflare公式LIVE取得済み（予想未接続）／取得 ${esc(new Date(officialEvidence.fetched_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}))} ／ 公式締切 ${esc(officialEvidence.deadline)}</div><div class="note">安定板：${officialEvidence.stabilizer===true?"使用あり":officialEvidence.stabilizer===false?"使用なし":"未確認"} ／ 周回：${officialEvidence.shortened_laps===true?"短縮":officialEvidence.shortened_laps===false?"通常":"未確認"}</div>` : officialState ? `<div class="note">${officialState==="error"?"公式LIVE取得情報の照合・読み込み未確認":"公式LIVE原票は未保存"}</div>` : ""}
+      ${officialEvidence ? `<div class="note">Cloudflare公式LIVE取得済み（検証用）／取得 ${esc(new Date(officialEvidence.fetched_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}))} ／ 公式締切 ${esc(officialEvidence.deadline)}</div><div class="note">安定板：${officialEvidence.stabilizer===true?"使用あり":officialEvidence.stabilizer===false?"使用なし":"未確認"} ／ 周回：${officialEvidence.shortened_laps===true?"短縮":officialEvidence.shortened_laps===false?"通常":"未確認"}</div>` : officialState ? `<div class="note">${officialState==="error"?"公式LIVE取得情報の照合・読み込み未確認":"公式LIVE原票は未保存"}</div>` : ""}
       ${weather.stabilizer === true ? '<div class="note stabilizer-notice">🟠 安定板使用</div>' : ''}
       <div class="note">天候 ${safe(weather.weather)} / 風向 ${windDirectionDisplay} / 風速 ${safe(windSpeed)}m / 波 ${safe(waveHeight)}cm / 水温 ${safe(weather.water || weather.waterTemp)}℃</div>
       ${hasLast ? `<table><tr><th>枠</th><th>展示</th><th>ST</th><th>チルト</th><th>部品</th></tr>

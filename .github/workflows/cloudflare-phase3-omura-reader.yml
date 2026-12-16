@@ -22,7 +22,10 @@ jobs:
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
-      - run: node cloudflare-collector/phase3-omura-evidence-reader.test.mjs
+      - run: |
+          node cloudflare-collector/phase3-omura-evidence-reader.test.mjs
+          node omura-preview.test.mjs
+          python3 -m unittest discover -s scripts -p phase3_omura_preview_test.py
       - name: Deploy validation-only R2 reader
         shell: bash
         run: |
@@ -61,3 +64,36 @@ jobs:
           [[ "$code" == 405 ]]
           code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$url/")
           [[ "$code" == 404 ]]
+          # Distinguish the new diagnostic route from a stale reader version.
+          for attempt in $(seq 1 8); do
+            code=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/diagnostic/$today/omura/01.json?sha256=bad" || true)
+            [[ "$code" == 400 ]] && break
+            sleep 3
+          done
+          [[ "$code" == 400 ]]
+      - name: Verify isolated R2 REST write and delete permissions (no race data)
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          key="phase3/preview-probes/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          url="$api/accounts/$CF_ACCOUNT/r2/buckets/kyotei-cloudflare-shadow/objects/$key"
+          tmp=$(mktemp -d)
+          stored=0
+          cleanup(){ if [[ "$stored" == 1 ]]; then curl -fsS --max-time 15 -X DELETE -H "$auth" "$url" >/dev/null || echo 'Probe cleanup failed'; fi; rm -rf "$tmp"; }
+          trap cleanup EXIT
+          printf '{"probe":true,"run":"%s"}' "$GITHUB_RUN_ID" > "$tmp/probe.json"
+          curl -fsS --max-time 15 -X PUT -H "$auth" -H 'Content-Type: application/json' --data-binary @"$tmp/probe.json" "$url" | jq -e '.success==true' >/dev/null
+          stored=1
+          curl -fsS --max-time 15 -H "$auth" "$url" -o "$tmp/readback.json"
+          cmp "$tmp/probe.json" "$tmp/readback.json"
+          curl -fsS --max-time 15 -X DELETE -H "$auth" "$url" >/dev/null
+          stored=0
+          echo "Isolated R2 REST write/read/delete verified"

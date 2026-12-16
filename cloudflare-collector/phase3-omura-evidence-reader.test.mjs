@@ -30,3 +30,13 @@ assert.equal((await readEvidence(new Request(url+"?sha256="+digest+"&sha256="+di
 assert.equal((await readEvidence(new Request(url),env,{clock})).status,200);assert.equal(lists,1);
 assert.equal((await readEvidence(new Request(url+"?sha256="+digest),env,{clock:()=>new Date("2026-12-16T11:39:00Z")})).status,404);
 console.log("Exact immutable capture read and legacy latest endpoint tests passed");
+
+const previewKey="phase3/preview-diagnostics/2026-12-15/omura/12/"+digest+".json";
+const preview={schema:1,venue:"omura",date:"2026-12-15",race:12,evidence_sha256:digest,diagnostic_only:true,publishable:false,status:"verified_engine_diagnostic",deadline:"20:40",source_fetched_at:"2026-12-15T11:23:00Z",prepared_at:"2026-12-15T11:25:00Z"};
+const request=new Request("https://example.invalid/diagnostic/2026-12-15/omura/12.json?sha256="+digest);
+const bucket=(payload,uploaded)=>({SHADOW:{get:async k=>k===previewKey?{size:500,uploaded:new Date(uploaded),json:async()=>payload}:null}});
+assert.equal((await readEvidence(request,bucket(preview,"2026-12-15T11:26:00Z"),{clock})).status,200);
+assert.equal((await readEvidence(request,bucket(preview,"2026-12-15T11:40:00Z"),{clock})).status,503);
+assert.equal((await readEvidence(request,bucket({...preview,publishable:true},"2026-12-15T11:26:00Z"),{clock})).status,503);
+assert.equal((await readEvidence(request,bucket({...preview,evidence_sha256:"b".repeat(64)},"2026-12-15T11:26:00Z"),{clock})).status,503);
+console.log("Diagnostic read-only route, exact source and late upload guards passed");
