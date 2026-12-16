@@ -1,0 +1,64 @@
+name: Phase 3 Omura official LIVE source probe
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'cloudflare-collector/omura-official-live-probe.mjs'
+      - 'cloudflare-collector/omura-official-live-probe.test.mjs'
+      - '.github/workflows/cloudflare-phase3-omura-official-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3-omura-official-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: node cloudflare-collector/omura-official-live-probe.test.mjs
+      - name: Deploy isolated read-only Worker and test official source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          worker=kyotei-phase3-omura-source-probe
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$worker"
+          tmp=$(mktemp -d)
+          nonce=$(openssl rand -hex 32)
+          echo "::add-mask::$nonce"
+          cleanup() { curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" >/dev/null || true; rm -rf "$tmp"; }
+          trap cleanup EXIT
+          cp cloudflare-collector/omura-official-live-probe.mjs "$tmp/worker.mjs"
+          jq -n --arg key "$nonce" '{main_module:"worker.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$tmp/metadata.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.mjs=@$tmp/worker.mjs;type=application/javascript+module" "$root" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success == true' >/dev/null
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          for case in '20261215 12' "$(TZ=Asia/Tokyo date +%Y%m%d) 1"; do
+            read -r date race <<< "$case"
+            code=$(curl -sS --max-time 30 -H "x-phase3-key: $nonce" -o "$tmp/source.json" -w '%{http_code}' "https://$worker.$sub.workers.dev/?date=$date&race=$race" || true)
+            if jq -e . "$tmp/source.json" >/dev/null 2>&1; then
+              jq -c --arg http "$code" '. + {worker_http:$http}' "$tmp/source.json" | tee -a omura-source-probe.ndjson
+            else
+              jq -nc --arg http "$code" --arg date "$date" --arg race "$race" '{worker_http:$http,date:$date,race:$race,error:"non_json_worker_response"}' | tee -a omura-source-probe.ndjson
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase3-omura-official-source-probe
+          path: omura-source-probe.ndjson
+          retention-days: 7
