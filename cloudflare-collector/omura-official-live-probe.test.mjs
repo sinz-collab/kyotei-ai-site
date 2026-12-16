@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {inspectOmura,inspectWeather,admitSourceCapture,storeSourceCapture,inspectStart} from "./omura-official-live-probe.mjs";
+import {inspectOmura,inspectWeather,admitSourceCapture,storeSourceCapture,inspectStart,captureOfficial} from "./omura-official-live-probe.mjs";
 const misleading='<table><tr><td>枠</td><td>コース別 平均ST</td></tr><tr><td>1</td><td>0.14</td></tr></table>';
 const header='<tr><th>枠</th><!--<th>選手名</th>--><th>ST</th><th>展示<br>タイム</th><th><a>一周</a></th><th>まわり足</th><th>直線</th><th>チルト</th></tr>';
 const rows=Array.from({length:6},(_,i)=>'<tr><td>'+(i+1)+'</td><td>F.12</td><td>6.83</td><td>36.70</td><td>6.13</td><td>7.20</td><td>-0.5</td></tr>').join("");
@@ -62,3 +62,44 @@ assert.equal(inspectOmura(racePage.replace("締切時刻","安定板使用なし
  assert.equal(inspectOmura(noise+racePage).date_label,null);
  assert.equal(inspectOmura('<h1>2026年12月16日の出走表</h1>'+noise+racePage).date_label,"2026年12月16日の出走表");
  assert.equal(inspectOmura(noise+'安定板使用'+racePage).race_conditions.stabilizer,null);
+
+ // Both official requests must begin before either response becomes available.
+ const captureCard='<h1>2026年12月16日の出走表</h1><select><option selected>1R</option></select>'+racePage+startRows;
+ const startPage='<table>'+startHeader+startRows+'</table>'+nav;
+ const pending=new Map(), memory=new Map();
+ let puts=0,gets=0,instant=now;
+ const shadow={get:async k=>{gets++;return memory.has(k)?{json:async()=>JSON.parse(memory.get(k))}:null},put:async(k,v)=>{puts++;if(memory.has(k))return null;memory.set(k,v);return {}}};
+ const req=()=>new Request("https://internal.invalid/capture?date=20261216&race=1&summary=1",{method:"POST",headers:{"x-phase3-key":"key"}});
+ const env={PROBE_KEY:"key",SHADOW:shadow};
+ const opts={clock:()=>instant,fetcher:url=>new Promise(resolve=>pending.set(url,resolve))};
+ const task=captureOfficial(req(),env,opts);
+ assert.equal(pending.size,2,"card and start must be requested concurrently");
+ const [cardUrl,startUrl]=[...pending.keys()];
+ assert(cardUrl.includes("sp/syussou"));assert(startUrl.includes("start.php"));
+ pending.get(startUrl)(new Response(startPage));
+ pending.get(cardUrl)(new Response(captureCard));
+ const response=await task;
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.capture.state,"stored_evidence");
+ assert.equal(body.capture.readback_verified,true);
+ assert.equal(body.race_conditions.stabilizer,false);
+ assert.equal(puts,1);assert.equal(gets,2);
+ const fetcher=async url=>new Response(url.includes("start.php")?startPage:captureCard);
+ const repeat=await (await captureOfficial(req(),env,{clock:()=>instant,fetcher})).json();
+ assert.equal(repeat.capture.state,"existing_evidence");assert.equal(puts,1);assert.equal(gets,3);
+ // Explicit date is not sufficient when start IDs or ST are inconsistent.
+ const wrong=await (await captureOfficial(req(),env,{clock:()=>instant,fetcher:async url=>new Response(url.includes("start.php")?startPage.replace("4000","4999"):captureCard)})).json();
+ assert.equal(wrong.capture.state,"pending_identity");assert.equal(puts,1);
+ const lost=await (await captureOfficial(req(),env,{clock:()=>instant,fetcher:async url=>url.includes("start.php")?new Response("",{status:503}):new Response(captureCard)})).json();
+ assert.equal(lost.capture.state,"pending_identity");assert.equal(puts,1);
+ // A late second response cannot be admitted, even when the first was pre-cutoff.
+ pending.clear();
+ const lateTask=captureOfficial(req(),env,opts);
+ pending.get(cardUrl)(new Response(captureCard));
+ await new Promise(resolve=>setTimeout(resolve,0));
+ instant=new Date("2026-12-16T05:58:00Z");
+ pending.get(startUrl)(new Response(startPage));
+ const late=await (await lateTask).json();
+ assert.equal(late.capture.state,"cutoff_passed");assert.equal(puts,1);
+ console.log("Parallel acquisition, duplicate read-only path and cutoff tests passed");

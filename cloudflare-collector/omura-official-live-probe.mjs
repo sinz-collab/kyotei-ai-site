@@ -69,7 +69,7 @@ export function inspectOmura(html){
 }
 
 // Source evidence only; never writes job or prediction namespaces.
-export function admitSourceCapture(probe,now=new Date()){
+export function admitSourceCapture(probe,now=new Date(),{requireJoined=false}={}){
  const day=v=>new Date(v.getTime()+9*3600000).toISOString().slice(0,10);
  const jst=day(now),date=jst.replace(/-/g,"");
  if(probe.date!==date)return {state:"ignored_not_today"};
@@ -85,7 +85,7 @@ export function admitSourceCapture(probe,now=new Date()){
  };
  const joined=!!start?.entries_complete&&start.day_navigation_verified&&start.requested_race===probe.race&&
    start.entries.every(e=>probe.card_player_ids?.includes(e.player_id)&&probe.exhibition_rows?.slice(1).some(r=>Number(r[0])===e.lane&&stValue(r[1])!==null&&stValue(r[1])===stValue(e.st_raw)));
- if((explicitDate&&explicitDate!==date)||(!explicitDate&&!joined)||!chosen.length||chosen.some(n=>n!==probe.race))return {state:"pending_identity"};
+ if((explicitDate&&explicitDate!==date)||((requireJoined||!explicitDate)&&!joined)||!chosen.length||chosen.some(n=>n!==probe.race))return {state:"pending_identity"};
  if(!probe.exhibition_values_present||!probe.weather)return {state:"pending_data"};
  const d=probe.deadline_label?.match(/(\d{1,2}):(\d{2})/),u=probe.update_label?.match(/(\d{1,2}):(\d{2})/);
  if(!d||!u)return {state:"pending_time_labels"};
@@ -97,19 +97,24 @@ export function admitSourceCapture(probe,now=new Date()){
  return {state:"ready_evidence_only",payload:{schema:1,venue:"omura",date:jst,race:probe.race,source:probe.source,deadline:d[1].padStart(2,"0")+":"+d[2],source_updated_at:new Date(updated).toISOString(),exhibition_rows:probe.exhibition_rows,weather:probe.weather,race_conditions:joined?probe.race_conditions??null:null,origin:"official_venue_source",start_evidence:joined?start.entries:null,identity_basis:explicitDate?"explicit_date_label":"official_start_day_navigation_plus_six_ids_and_st",engine_ready:false,blockers:["registration_and_course_not_verified",...(joined&&typeof probe.race_conditions?.stabilizer==="boolean"&&typeof probe.race_conditions?.shortened_laps==="boolean"?[]:["race_conditions_not_verified"])]}};
 }
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");
-export async function storeSourceCapture(bucket,probe,html,now=new Date()){
- const checked=admitSourceCapture(probe,now);
+export async function storeSourceCapture(bucket,probe,html,now=new Date(),options={}){
+ const checked=admitSourceCapture(probe,now,options);
  if(checked.state!=="ready_evidence_only")return checked;
  const serialized=JSON.stringify(checked.payload);
  const hash=await digest(serialized);
  const key="phase3/source-captures/"+checked.payload.date+"/omura/"+String(probe.race).padStart(2,"0")+"/"+hash+".json";
- const body=JSON.stringify({...checked.payload,content_sha256:hash,fetched_at:probe.fetched_at,source_html_sha256:await digest(html)});
- const saved=await bucket.put(key,body,{onlyIf:{etagDoesNotMatch:"*"},httpMetadata:{contentType:"application/json"}});
- const stored=await bucket.get(key);
+ // Identical evidence is immutable. Read and verify it instead of hashing
+ // a second full HTML page or attempting a duplicate conditional write.
+ let stored=await bucket.get(key),saved=null;
+ if(!stored){
+   const body=JSON.stringify({...checked.payload,content_sha256:hash,fetched_at:probe.fetched_at,source_html_sha256:await digest(html)});
+   saved=await bucket.put(key,body,{onlyIf:{etagDoesNotMatch:"*"},httpMetadata:{contentType:"application/json"}});
+   stored=await bucket.get(key);
+ }
  if(!stored)return {state:"r2_readback_failed"};
  const record=await stored.json();
  const {content_sha256,fetched_at,source_html_sha256,...payload}=record;
- if(content_sha256!==hash||await digest(JSON.stringify(payload))!==hash||record.engine_ready!==false)return {state:"r2_integrity_failed"};
+ if(content_sha256!==hash||await digest(JSON.stringify(payload))!==hash||record.engine_ready!==false||! /^[a-f0-9]{64}$/.test(source_html_sha256??""))return {state:"r2_integrity_failed"};
  return {state:saved?"stored_evidence":"existing_evidence",key,readback_verified:true,engine_ready:false};
 }
 
@@ -152,42 +157,58 @@ export function inspectStart(html,day,race){
  return {matching_tables:matches.length,entries,entries_complete:valid,day_navigation_verified:nav.size===12,requested_race:race};
 }
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
-export default {async fetch(request,env){
- if(request.headers.get("x-phase3-key")!==env.PROBE_KEY)return json({error:"unauthorized"},401);
+// Timing is elapsed I/O time, not per-stage CPU time. Worker clocks do not
+// advance reliably during pure JS computation; aggregate CPU comes from Tail.
+async function officialPage(source,allowRedirect,fetcher=fetch,clock=()=>new Date()){
+ const began=clock().getTime();
+ let response=await fetcher(source,{redirect:"manual",signal:AbortSignal.timeout(12000)});
+ if(allowRedirect&&response.status>=300&&response.status<400){
+   const location=response.headers.get("location");
+   if(!location)throw Error("redirect_without_location");
+   const target=new URL(location,source);
+   if(target.protocol!=="https:"||!["omurakyotei.jp","www.omurakyotei.jp"].includes(target.hostname))throw Error("unexpected_redirect");
+   response=await fetcher(target.href,{redirect:"manual",signal:AbortSignal.timeout(12000)});
+ }
+ const html=response.ok?await response.text():null;
+ const ended=clock();
+ return {http:response.status,ok:response.ok,html,fetched_at:ended.toISOString(),wall_ms:ended.getTime()-began};
+}
+export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new Date()}={}){
+ if(!env.PROBE_KEY||request.headers.get("x-phase3-key")!==env.PROBE_KEY)return json({error:"unauthorized"},401);
  const u=new URL(request.url),date=u.searchParams.get("date"),race=Number(u.searchParams.get("race"));
  if(!/^\d{8}$/.test(date??"")||!Number.isInteger(race)||race<1||race>12)return json({error:"invalid_request"},400);
  if(!["/","/capture","/start-probe"].includes(u.pathname)||(u.pathname==="/capture"&&request.method!=="POST"))return json({error:"invalid_route"},405);
- const source="https://omurakyotei.jp/yosou/"+(u.pathname==="/start-probe"?"start.php":"sp/syussou/")+"?day="+date+"&race="+String(race).padStart(2,"0");
- const start=Date.now();
+ const isCapture=u.pathname==="/capture",isStart=u.pathname==="/start-probe";
+ if(isCapture&&!env.SHADOW)return json({error:"capture_binding_missing"},503);
+ const query="?day="+date+"&race="+String(race).padStart(2,"0");
+ const startUrl="https://omurakyotei.jp/yosou/start.php"+query;
+ const source=isStart?startUrl:"https://omurakyotei.jp/yosou/sp/syussou/"+query;
+ const began=clock().getTime();
  try{
-   let r=await fetch(source,{redirect:"manual",signal:AbortSignal.timeout(12000)});
-   if(r.status>=300&&r.status<400){
-     const location=r.headers.get("location");
-     if(!location)return json({error:"redirect_without_location"},502);
-     const target=new URL(location,source);
-     if(target.protocol!=="https:"||!["omurakyotei.jp","www.omurakyotei.jp"].includes(target.hostname))return json({error:"unexpected_redirect"},502);
-     r=await fetch(target.href,{redirect:"manual",signal:AbortSignal.timeout(12000)});
-   }
-   if(!r.ok)return json({source_status:r.status},502);
-   const html=await r.text();
+   // Fetch two independent same-race official documents concurrently. Both
+   // must join by six registrations/ST and be admitted before the deadline.
+   const [main,sr]=await Promise.all([
+     officialPage(source,true,fetcher,clock),
+     isCapture?officialPage(startUrl,false,fetcher,clock):Promise.resolve(null)
+   ]);
+   if(!main.ok)return json({source_status:main.http},502);
+   const html=main.html;
    if(html.length>400000)return json({error:"source_too_large"},502);
-   if(u.pathname==="/start-probe")return json({source,date,race,http:r.status,...inspectStart(html,date,race),fetched_at:new Date().toISOString(),diagnostic_only:true});
-   const probe={source,date,race,http:r.status,wall_ms:Date.now()-start,html_chars:html.length,...inspectOmura(html),fetched_at:new Date().toISOString(),diagnostic_only:true};
-   if(u.pathname==="/capture"){
-      if(!env.SHADOW)return json({error:"capture_binding_missing"},503);
-      // On the current-day view the date heading is omitted. Corroborate it
-      // against the official date-specific start page, all six racers and ST.
-      const startUrl="https://omurakyotei.jp/yosou/start.php?day="+date+"&race="+String(race).padStart(2,"0");
-      const sr=await fetch(startUrl,{redirect:"manual",signal:AbortSignal.timeout(12000)});
-      if(sr.ok){
-        const startHtml=await sr.text();
-        if(startHtml.length<=400000){
-          probe.start_evidence=inspectStart(startHtml,date,race);
-          probe.card_player_ids=[...new Set([...html.matchAll(/toban=(\d{4})/g)].map(m=>Number(m[1])))];
-        }
+   if(isStart)return json({source,date,race,http:main.http,...inspectStart(html,date,race),fetched_at:main.fetched_at,diagnostic_only:true});
+   const probe={source,date,race,http:main.http,wall_ms:main.wall_ms,html_chars:html.length,...inspectOmura(html),fetched_at:main.fetched_at,diagnostic_only:true};
+   if(isCapture){
+      if(sr.ok&&sr.html.length<=400000){
+        probe.start_evidence=inspectStart(sr.html,date,race);
+        probe.card_player_ids=[...new Set([...html.matchAll(/toban=(\d{4})/g)].map(m=>Number(m[1])))];
       }
-      return json({...probe,capture:await storeSourceCapture(env.SHADOW,probe,html)});
+      const storeStarted=clock().getTime();
+      const capture=await storeSourceCapture(env.SHADOW,probe,html,clock(),{requireJoined:true});
+      const end=clock().getTime();
+      const timing={card_ms:main.wall_ms,start_ms:sr.wall_ms,parallel_pair_ms:storeStarted-began,r2_ms:end-storeStarted,capture_ms:end-began,card_chars:html.length,start_chars:sr.html?.length??0};
+      if(u.searchParams.get("summary")==="1")return json({capture,race_conditions:probe.race_conditions,timing});
+      return json({...probe,capture,timing});
    }
    return json(probe);
  }catch(e){return json({error:String(e).slice(0,200)},502);}
-}};
+}
+export default {fetch: captureOfficial};

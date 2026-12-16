@@ -16,18 +16,20 @@ export async function runScheduled(env,{clock=()=>new Date(),schedule=collectNat
  const now=clock(),date=jstDate(now);
  if(!env.PILOT_DATE||date!==env.PILOT_DATE||!Number.isFinite(Number(env.PILOT_EXPIRES))||now.getTime()>=Number(env.PILOT_EXPIRES))return {state:"expired",date};
  if(!env.PROBE_KEY||!env.SHADOW)throw Error("missing isolated bindings");
+ const scheduleStarted=clock().getTime();
  const verified=await schedule("omura",date);
+ const schedule_ms=clock().getTime()-scheduleStarted;
  const jobs=eligible(verified,clock()),runs=[];
  for(const r of jobs){
    const current=clock();
    if(jstDate(current)!==date||current.getTime()>=Number(env.PILOT_EXPIRES)||Date.parse(date+"T"+r.deadline+":00+09:00")<=current.getTime())continue;
    try{
-     const request=new Request("https://internal.invalid/capture?date="+date.replace(/-/g,"")+"&race="+r.race,{method:"POST",headers:{"x-phase3-key":env.PROBE_KEY}});
+     const request=new Request("https://internal.invalid/capture?date="+date.replace(/-/g,"")+"&race="+r.race+"&summary=1",{method:"POST",headers:{"x-phase3-key":env.PROBE_KEY}});
      const response=await capture(request),body=await response.json();
-     runs.push({race:r.race,deadline:r.deadline,http:response.status,state:body.capture?.state??"fetch_failed",readback:body.capture?.readback_verified===true,conditions:body.race_conditions??null});
+     runs.push({race:r.race,deadline:r.deadline,http:response.status,state:body.capture?.state??"fetch_failed",readback:body.capture?.readback_verified===true,conditions:body.race_conditions??null,timing:body.timing??null});
    }catch(e){runs.push({race:r.race,deadline:r.deadline,state:"fetch_failed",error:String(e).slice(0,160)});}
  }
- return {state:"checked",date,runs};
+ return {state:"checked",date,schedule_ms,runs};
 }
 export default {async fetch(){return new Response("Not found",{status:404});},async scheduled(event,env){
  if(event.cron!=="*/3 * * * *")throw Error("unexpected cron");
