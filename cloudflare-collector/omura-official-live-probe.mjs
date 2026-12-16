@@ -1,5 +1,21 @@
 // Isolated source probe. No predictions, no captures admitted to R2.
 const compact = s => s.replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/g," ").replace(/\s+/g," ").trim();
+// Weather is from the selected race's reporter section, not a timed weather observation.
+export function inspectWeather(section){
+ const text=compact(section.replace(/<!--[\s\S]*?-->/g,"").replace(/&(?:#([0-9]+)|#x([0-9a-f]+));/gi,(m,d,h)=>{
+   const n=d?Number(d):parseInt(h,16);
+   return n>=0&&n<=0x10ffff?String.fromCodePoint(n):m;
+ })).normalize("NFKC");
+ const start=text.indexOf("記者の直前予想");
+ if(start<0)return {weather_label:null,weather:null};
+ const tail=text.slice(start);
+ const stop=tail.search(/部品交換|全国コース別成績/);
+ const block=stop>=0?tail.slice(0,stop):tail;
+ const candidates=[...block.matchAll(/[〖【〔]天候[〗】〕]\s*([^〖【〔]{1,16}?)\s*[〖【〔]気温[〗】〕]\s*(-?\d+(?:\.\d+)?)\s*(?:度|°C|℃)\s*[〖【〔]水温[〗】〕]\s*(-?\d+(?:\.\d+)?)\s*(?:度|°C|℃)\s*[〖【〔]波高[〗】〕]\s*(\d+(?:\.\d+)?)\s*(?:センチ|cm|CM)\s*[〖【〔]スタートライン[〗】〕]\s*([^〖【〔]{1,24}?)\s*[〖【〔]風向[〗】〕]\s*([^〖【〔]{1,12}?)\s*[〖【〔]風速[〗】〕]\s*(\d+(?:\.\d+)?)\s*(?:M|m|メートル)(?:\/s)?/g)];
+ if(candidates.length!==1)return {weather_label:null,weather:null};
+ const [label,condition,air,water,wave,relative,direction,speed]=candidates[0];
+ return {weather_label:label,weather:{condition:condition.trim(),air_c:Number(air),water_c:Number(water),wave_cm:Number(wave),relative_wind:relative.trim(),wind_direction:direction.trim(),wind_mps:Number(speed),observation_time:null}};
+}
 export function inspectOmura(html){
  const normalized = s => compact(s).normalize("NFKC").replace(/\s/g,"");
  const date = compact(html).match(/20\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*の出走表/)?.[0]??null;
@@ -16,7 +32,7 @@ export function inspectOmura(html){
  }
  const found=matches.length===1?matches[0]:null;
  const before=found?compact(html.slice(Math.max(0,found.index-12000),found.index)):"";
- const after=found?compact(html.slice(found.end,found.end+16000)):"";
+ const after=found?html.slice(found.end,found.end+60000):"";
  const lastMatch=(s,re)=>[...s.matchAll(re)].at(-1)?.[0]??null;
  const deadline=lastMatch(before,/締切時刻\s*[:：]?\s*\d{1,2}:\d{2}/g);
  const update=lastMatch(before,/更新時間\s*[:：]?\s*\d{1,2}:\d{2}/g);
@@ -24,7 +40,7 @@ export function inspectOmura(html){
  return {date_label:date,selected,has_exhibition_section:html.includes("直前予想・展示情報"),
          matching_tables:matches.length,exhibition_rows:found?.rows??[],exhibition_values_present:complete,
          deadline_label:deadline,update_label:update,
-         weather_label:after.match(/〖天候〗.{0,200}?〖風速〗\s*[^〖 ]+/)?.[0]??null};
+         ...inspectWeather(after)};
 }
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 export default {async fetch(request,env){

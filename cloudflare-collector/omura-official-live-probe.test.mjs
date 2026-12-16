@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {inspectOmura} from "./omura-official-live-probe.mjs";
+import {inspectOmura,inspectWeather} from "./omura-official-live-probe.mjs";
 const misleading='<table><tr><td>枠</td><td>コース別 平均ST</td></tr><tr><td>1</td><td>0.14</td></tr></table>';
 const header='<tr><th>枠</th><!--<th>選手名</th>--><th>ST</th><th>展示<br>タイム</th><th><a>一周</a></th><th>まわり足</th><th>直線</th><th>チルト</th></tr>';
 const rows=Array.from({length:6},(_,i)=>'<tr><td>'+(i+1)+'</td><td>F.12</td><td>6.83</td><td>36.70</td><td>6.13</td><td>7.20</td><td>-0.5</td></tr>').join("");
@@ -12,4 +12,11 @@ assert.equal(a.exhibition_values_present,true);
 assert.equal(inspectOmura(misleading).matching_tables,0);
 assert.equal(inspectOmura('<table class="data chokuzen">'+header+'</table>').exhibition_values_present,false);
 assert.equal(inspectOmura('<table class="data chokuzen">'+header+rows+'</table><table class="data chokuzen">'+header+rows+'</table>').exhibition_values_present,false);
+const weather='〖天候〗晴れ〖気温〗１３度〖水温〗１７度〖波高〗１センチ<br>〖スタートライン〗右追い風〖風向〗南〖風速〗１Ｍ';
+const section='<h2>記者の直前予想</h2>'+weather+'<h2>部品交換</h2>';
+assert.deepEqual(inspectWeather(section).weather,{condition:"晴れ",air_c:13,water_c:17,wave_cm:1,relative_wind:"右追い風",wind_direction:"南",wind_mps:1,observation_time:null});
+assert.equal(inspectWeather(section.replace('〖水温〗１７度','')).weather,null);
+assert.equal(inspectWeather('<h2>記者の直前予想</h2><!--'+weather+'--><h2>部品交換</h2>').weather,null);
+assert.equal(inspectWeather('<h2>全国コース別成績</h2>'+weather).weather,null);
+assert.equal(inspectWeather('<h2>記者の直前予想</h2>'+weather+weather).weather,null);
 console.log("Omura official source probe parser passed");
