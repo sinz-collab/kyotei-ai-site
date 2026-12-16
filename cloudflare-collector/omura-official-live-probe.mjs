@@ -69,7 +69,7 @@ export function inspectOmura(html){
 }
 
 // Source evidence only; never writes job or prediction namespaces.
-export function admitSourceCapture(probe,now=new Date(),{requireJoined=false}={}){
+export function admitSourceCapture(probe,now=new Date(),{requireJoined=false,expectedDeadline=null}={}){
  const day=v=>new Date(v.getTime()+9*3600000).toISOString().slice(0,10);
  const jst=day(now),date=jst.replace(/-/g,"");
  if(probe.date!==date)return {state:"ignored_not_today"};
@@ -90,6 +90,8 @@ export function admitSourceCapture(probe,now=new Date(),{requireJoined=false}={}
  const d=probe.deadline_label?.match(/(\d{1,2}):(\d{2})/),u=probe.update_label?.match(/(\d{1,2}):(\d{2})/);
  if(!d||!u)return {state:"pending_time_labels"};
  const time=m=>Date.parse(jst+"T"+m[1].padStart(2,"0")+":"+m[2]+":00+09:00");
+ const actualDeadline=d[1].padStart(2,"0")+":"+d[2];
+ if(expectedDeadline!==null&&actualDeadline!==expectedDeadline)return {state:"schedule_changed",official_deadline:actualDeadline};
  const cutoff=time(d),updated=time(u);
  if(!Number.isFinite(cutoff)||!Number.isFinite(updated)||updated>=cutoff||updated>observed.getTime())return {state:"unverified_source_times"};
  if(observed.getTime()<cutoff-25*60000)return {state:"outside_capture_window"};
@@ -206,7 +208,7 @@ export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new D
         probe.card_player_ids=[...new Set([...html.matchAll(/toban=(\d{4})/g)].map(m=>Number(m[1])))];
       }
       const storeStarted=clock().getTime();
-      const capture=storeStarted>=plannedCutoff?{state:"cutoff_passed"}:await storeSourceCapture(env.SHADOW,probe,html,clock(),{requireJoined:true});
+      const capture=storeStarted>=plannedCutoff?{state:"cutoff_passed"}:await storeSourceCapture(env.SHADOW,probe,html,clock(),{requireJoined:true,expectedDeadline:u.searchParams.get("strict_deadline")==="1"?plannedDeadline:null});
       const end=clock().getTime();
       const timing={card_ms:main.wall_ms,start_ms:sr.wall_ms,parallel_pair_ms:storeStarted-began,r2_ms:end-storeStarted,capture_ms:end-began,card_chars:html.length,start_chars:sr.html?.length??0};
       if(u.searchParams.get("summary")==="1")return json({capture,race_conditions:probe.race_conditions,timing});

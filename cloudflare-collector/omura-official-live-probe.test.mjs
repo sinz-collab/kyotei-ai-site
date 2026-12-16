@@ -89,6 +89,8 @@ assert.equal(inspectOmura(racePage.replace("締切時刻","安定板使用なし
  const repeat=await (await captureOfficial(req(),env,{clock:()=>instant,fetcher})).json();
  assert.equal(repeat.capture.state,"existing_evidence");assert.equal(puts,1);assert.equal(gets,3);
  // Explicit date is not sufficient when start IDs or ST are inconsistent.
+ const strictRequest=new Request(req().url+"&deadline=14%3A57&strict_deadline=1",{method:"POST",headers:{"x-phase3-key":"key"}});
+ const mismatch=await (await captureOfficial(strictRequest,env,{clock:()=>instant,fetcher})).json();assert.equal(mismatch.capture.state,"schedule_changed");assert.equal(puts,1);
  const wrong=await (await captureOfficial(req(),env,{clock:()=>instant,fetcher:async url=>new Response(url.includes("start.php")?startPage.replace("4000","4999"):captureCard)})).json();
  assert.equal(wrong.capture.state,"pending_identity");assert.equal(puts,1);
  const lost=await (await captureOfficial(req(),env,{clock:()=>instant,fetcher:async url=>url.includes("start.php")?new Response("",{status:503}):new Response(captureCard)})).json();
