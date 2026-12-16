@@ -100,6 +100,27 @@ export function admitSourceCapture(probe,now=new Date(),{requireJoined=false,exp
  return {state:"ready_evidence_only",payload:{schema:1,venue:"omura",date:jst,race:probe.race,source:probe.source,deadline:d[1].padStart(2,"0")+":"+d[2],source_updated_at:new Date(updated).toISOString(),exhibition_rows:probe.exhibition_rows,weather:probe.weather,race_conditions:joined?probe.race_conditions??null:null,origin:"official_venue_source",start_evidence:joined?start.entries:null,identity_basis:explicitDate?"explicit_date_label":"official_start_day_navigation_plus_six_ids_and_st",engine_ready:false,blockers:["registration_and_course_not_verified",...(joined&&typeof probe.race_conditions?.stabilizer==="boolean"&&typeof probe.race_conditions?.shortened_laps==="boolean"?[]:["race_conditions_not_verified"])]}};
 }
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");
+// Versioned, private R2 parse checkpoint: only exact source bytes may hit.
+// Captures still run all admission checks with the newly fetched timestamps.
+const cacheKey=(date,race)=>"phase3/parse-checkpoints/v1/"+date+"/omura/"+String(race).padStart(2,"0")+".json";
+const hexHash=s=>/^[a-f0-9]{64}$/.test(s??"");
+async function readCheckpoint(bucket,date,race){
+ try{
+   const obj=await bucket.get(cacheKey(date,race));if(!obj||obj.size>64000)return null;
+   const record=await obj.json();
+   const {checksum,...value}=record;
+   if(value.version!==1||value.date!==date||value.race!==race||!hexHash(value.card?.hash)||!hexHash(value.start?.hash)||!value.card?.parsed||!value.start?.parsed||!Array.isArray(value.card?.ids)||!hexHash(checksum)||await digest(JSON.stringify(value))!==checksum)return null;
+   return value;
+ }catch{return null;}
+}
+async function writeCheckpoint(bucket,date,race,card,start){
+ try{
+   const value={version:1,date,race,card,start},serialized=JSON.stringify(value);
+   if(serialized.length>60000)return false;
+   await bucket.put(cacheKey(date,race),JSON.stringify({...value,checksum:await digest(serialized)}),{httpMetadata:{contentType:"application/json"}});
+   return true;
+ }catch{return false;}
+}
 export async function storeSourceCapture(bucket,probe,html,now=new Date(),options={}){
  const checked=admitSourceCapture(probe,now,options);
  if(checked.state!=="ready_evidence_only")return checked;
@@ -110,7 +131,7 @@ export async function storeSourceCapture(bucket,probe,html,now=new Date(),option
  // a second full HTML page or attempting a duplicate conditional write.
  let stored=await bucket.get(key),saved=null;
  if(!stored){
-   const body=JSON.stringify({...checked.payload,content_sha256:hash,fetched_at:probe.fetched_at,source_html_sha256:await digest(html)});
+   const body=JSON.stringify({...checked.payload,content_sha256:hash,fetched_at:probe.fetched_at,source_html_sha256:hexHash(options.sourceHtmlHash)?options.sourceHtmlHash:await digest(html)});
    saved=await bucket.put(key,body,{onlyIf:{etagDoesNotMatch:"*"},httpMetadata:{contentType:"application/json"}});
    stored=await bucket.get(key);
  }
@@ -160,6 +181,30 @@ export function inspectStart(html,day,race){
  }
  return {matching_tables:matches.length,entries,entries_complete:valid,day_navigation_verified:nav.size===12,requested_race:race};
 }
+// Diagnostic native parser: compare only the exhibition table. It must
+// never replace evidence parsing until every required field is equivalent.
+export async function inspectExhibitionRewriter(html,Rewriter=globalThis.HTMLRewriter){
+ if(typeof Rewriter!=="function")return {available:false};
+ const tables=[];let table=null,row=null,cell=null;
+ const cells={element(e){
+   if(!row)return;
+   const target=row,parts=[];cell=parts;
+   e.onEndTag(()=>{target.push(compact(parts.join("")));if(cell===parts)cell=null;});
+ },text(t){if(cell){cell.push(t.text);if(t.lastInTextNode)cell.push(" ");}}};
+ const rewriter=new Rewriter()
+   .on("table.chokuzen",{element(e){const current=[];table=current;e.onEndTag(()=>{tables.push(current);if(table===current)table=null;});}})
+   .on("table.chokuzen tr",{element(e){if(!table)return;const parent=table,current=[];row=current;e.onEndTag(()=>{parent.push(current);if(row===current)row=null;});}})
+   .on("table.chokuzen tr th",cells).on("table.chokuzen tr td",cells);
+ await rewriter.transform(new Response(html,{headers:{"content-type":"text/html; charset=utf-8"}})).arrayBuffer();
+ const normalized=s=>s.normalize("NFKC").replace(/\s/g,"");
+ const matches=[];
+ for(const rows of tables){
+   const h=rows.findIndex(row=>{const x=row.map(normalized);return x[0]==="枠"&&x[1]==="ST"&&x[2]==="展示タイム"&&x[3]==="一周"&&/^(まわり足|回り足)$/.test(x[4])&&x[5]==="直線"&&x[6]==="チルト";});
+   if(h<0)continue;
+   matches.push([rows[h],...rows.slice(h+1).filter(row=>/^[1-6]$/.test(normalized(row[0]??""))&&row.length>=7).slice(0,6)]);
+ }
+ return {available:true,matching_tables:matches.length,exhibition_rows:matches.length===1?matches[0]:[]};
+}
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 // Timing is elapsed I/O time, not per-stage CPU time. Worker clocks do not
 // advance reliably during pure JS computation; aggregate CPU comes from Tail.
@@ -177,7 +222,7 @@ async function officialPage(source,allowRedirect,fetcher=fetch,clock=()=>new Dat
  const ended=clock();
  return {http:response.status,ok:response.ok,html,fetched_at:ended.toISOString(),wall_ms:ended.getTime()-began};
 }
-export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new Date(),onSummary}={}){
+export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new Date(),onSummary,enableCache=false}={}){
  if(!env.PROBE_KEY||request.headers.get("x-phase3-key")!==env.PROBE_KEY)return json({error:"unauthorized"},401);
  const u=new URL(request.url),date=u.searchParams.get("date"),race=Number(u.searchParams.get("race"));
  if(!/^\d{8}$/.test(date??"")||!Number.isInteger(race)||race<1||race>12)return json({error:"invalid_request"},400);
@@ -195,24 +240,39 @@ export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new D
  try{
    // Fetch two independent same-race official documents concurrently. Both
    // must join by six registrations/ST and be admitted before the deadline.
-   const [main,sr]=await Promise.all([
+   const [main,sr,previous]=await Promise.all([
      officialPage(source,true,fetcher,clock),
-     isCapture?officialPage(startUrl,false,fetcher,clock):Promise.resolve(null)
+     isCapture?officialPage(startUrl,false,fetcher,clock):Promise.resolve(null),
+     isCapture&&enableCache?readCheckpoint(env.SHADOW,date,race):Promise.resolve(null)
    ]);
    if(!main.ok)return json({source_status:main.http},502);
    const html=main.html;
    if(html.length>400000)return json({error:"source_too_large"},502);
    if(isStart)return json({source,date,race,http:main.http,...inspectStart(html,date,race),fetched_at:main.fetched_at,diagnostic_only:true});
-   const probe={source,date,race,http:main.http,wall_ms:main.wall_ms,html_chars:html.length,...inspectOmura(html),fetched_at:main.fetched_at,diagnostic_only:true};
+   if(!isCapture&&u.searchParams.get("compare_rewriter")==="1"){
+     const legacy=inspectOmura(html),native=await inspectExhibitionRewriter(html);
+     const expected={matching_tables:legacy.matching_tables,exhibition_rows:legacy.exhibition_rows};
+     return json({date,race,html_chars:html.length,native_available:native.available,table_equal:native.available&&JSON.stringify(expected)===JSON.stringify({matching_tables:native.matching_tables,exhibition_rows:native.exhibition_rows}),legacy_rows:legacy.exhibition_rows.length,native_rows:native.exhibition_rows?.length??0,diagnostic_only:true});
+   }
+   const completePair=isCapture&&sr.ok&&sr.html.length<=400000;
+   const useCache=completePair&&enableCache;
+   const [cardHash,startHash]=useCache?await Promise.all([digest(html),digest(sr.html)]):[null,null];
+   const cardHit=!!(useCache&&previous?.card.hash===cardHash),startHit=!!(useCache&&previous?.start.hash===startHash);
+   const cardParsed=cardHit?previous.card.parsed:inspectOmura(html);
+   const probe={source,date,race,http:main.http,wall_ms:main.wall_ms,html_chars:html.length,...cardParsed,fetched_at:main.fetched_at,diagnostic_only:true};
    if(isCapture){
-      if(sr.ok&&sr.html.length<=400000){
-        probe.start_evidence=inspectStart(sr.html,date,race);
-        probe.card_player_ids=[...new Set([...html.matchAll(/toban=(\d{4})/g)].map(m=>Number(m[1])))];
+      if(completePair){
+        probe.start_evidence=startHit?previous.start.parsed:inspectStart(sr.html,date,race);
+        probe.card_player_ids=cardHit?previous.card.ids:[...new Set([...html.matchAll(/toban=(\d{4})/g)].map(m=>Number(m[1])))];
       }
       const storeStarted=clock().getTime();
-      const capture=storeStarted>=plannedCutoff?{state:"cutoff_passed"}:await storeSourceCapture(env.SHADOW,probe,html,clock(),{requireJoined:true,expectedDeadline:u.searchParams.get("strict_deadline")==="1"?plannedDeadline:null});
+      const capture=storeStarted>=plannedCutoff?{state:"cutoff_passed"}:await storeSourceCapture(env.SHADOW,probe,html,clock(),{requireJoined:true,expectedDeadline:u.searchParams.get("strict_deadline")==="1"?plannedDeadline:null,sourceHtmlHash:cardHash});
+      let checkpoint_saved=false;
+      if(useCache&&capture.readback_verified&&(!cardHit||!startHit)&&clock().getTime()<plannedCutoff){
+        checkpoint_saved=await writeCheckpoint(env.SHADOW,date,race,{hash:cardHash,parsed:cardParsed,ids:probe.card_player_ids},{hash:startHash,parsed:probe.start_evidence});
+      }
       const end=clock().getTime();
-      const timing={card_ms:main.wall_ms,start_ms:sr.wall_ms,parallel_pair_ms:storeStarted-began,r2_ms:end-storeStarted,capture_ms:end-began,card_chars:html.length,start_chars:sr.html?.length??0};
+      const timing={card_ms:main.wall_ms,start_ms:sr.wall_ms,parallel_pair_ms:storeStarted-began,r2_ms:end-storeStarted,capture_ms:end-began,card_chars:html.length,start_chars:sr.html?.length??0,cache:enableCache?{card_hit:cardHit,start_hit:startHit,checkpoint_saved}:null};
       if(u.searchParams.get("summary")==="1"){
         const summary={capture,race_conditions:probe.race_conditions,timing};
         onSummary?.(summary);

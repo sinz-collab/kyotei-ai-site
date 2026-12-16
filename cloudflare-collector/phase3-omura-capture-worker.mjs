@@ -8,7 +8,7 @@ export async function runCapture(request,env,{clock=()=>new Date(),capture=captu
  const cutoff=Date.parse(date+"T"+deadline+":00+09:00"),left=cutoff-now.getTime();
  if(env.PILOT_DATE!==date||!Number.isFinite(Number(env.PILOT_EXPIRES))||now.getTime()>=Number(env.PILOT_EXPIRES)||left<=0||left>25*60000)return Response.json({capture:{state:"outside_window"}});
  let body;
- const response=await capture(request,env,{clock,onSummary:value=>{body=value;}});
+ const response=await capture(request,env,{clock,onSummary:value=>{body=value;},enableCache:true});
  // The normal capture path reports the existing object: no response clone or parse.
  if(!body){try{body=await response.clone().json();}catch{body={};}}
  log("omura-phase3-collector",JSON.stringify({run_id,race,state:body.capture?.state??"fetch_failed",readback:body.capture?.readback_verified===true,timing:body.timing??null}));

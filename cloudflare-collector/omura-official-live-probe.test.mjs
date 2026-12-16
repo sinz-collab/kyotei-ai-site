@@ -134,3 +134,34 @@ assert.equal(inspectOmura(racePage.replace("締切時刻","安定板使用なし
  const tampered=await (await captureOfficial(req(),{...env,SHADOW:badBucket},{clock:()=>instant,fetcher})).json();
  assert.equal(tampered.capture.state,"r2_integrity_failed");
  console.log("One-pass text, summary and readback equivalence tests passed");
+
+ // Persisted checkpoint: exact source hashes only; response fetch and cutoff
+ // must be rechecked on each call, including when a prior capture was valid.
+ const cachedObjects=new Map();
+ const cacheBucket={
+   get:async k=>cachedObjects.has(k)?{size:cachedObjects.get(k).length,json:async()=>JSON.parse(cachedObjects.get(k))}:null,
+   put:async(k,v,opts)=>{if(opts?.onlyIf&&cachedObjects.has(k))return null;cachedObjects.set(k,v);return {};}
+ };
+ const ce={...env,SHADOW:cacheBucket},co={clock:()=>instant,fetcher,enableCache:true};
+ instant=now;
+ const firstCache=await (await captureOfficial(req(),ce,co)).json();
+ assert.equal(firstCache.capture.state,"stored_evidence");
+ assert.deepEqual(firstCache.timing.cache,{card_hit:false,start_hit:false,checkpoint_saved:true});
+ const sameCache=await (await captureOfficial(req(),ce,co)).json();
+ assert.equal(sameCache.capture.key,firstCache.capture.key);
+ assert.deepEqual(sameCache.timing.cache,{card_hit:true,start_hit:true,checkpoint_saved:false});
+ const changedCard=await (await captureOfficial(req(),ce,{...co,fetcher:async u=>new Response(u.includes("start.php")?startPage:captureCard+" ")})).json();
+ assert.equal(changedCard.capture.key,firstCache.capture.key);
+ assert.deepEqual(changedCard.timing.cache,{card_hit:false,start_hit:true,checkpoint_saved:true});
+ const changedStart=await (await captureOfficial(req(),ce,{...co,fetcher:async u=>new Response(u.includes("start.php")?startPage.replace("4000","4999"):captureCard+" ")})).json();
+ assert.equal(changedStart.capture.state,"pending_identity");
+ assert.equal(changedStart.timing.cache.start_hit,false);
+ const badKey=[...cachedObjects.keys()].find(k=>k.includes("parse-checkpoints"));
+ const bad=JSON.parse(cachedObjects.get(badKey));bad.card.ids=[0];cachedObjects.set(badKey,JSON.stringify(bad));
+ const recovered=await (await captureOfficial(req(),ce,co)).json();
+ assert.equal(recovered.capture.state,"existing_evidence");
+ assert.equal(recovered.timing.cache.card_hit,false);
+ instant=new Date("2026-12-16T05:58:00Z");
+ const expired=await (await captureOfficial(req(),ce,co)).json();
+ assert.equal(expired.capture.state,"cutoff_passed");
+ console.log("Exact input checkpoint, independent invalidation, integrity and cutoff tests passed");

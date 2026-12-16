@@ -77,6 +77,13 @@ jobs:
               jq -c --arg http "$code" '. + {worker_http:$http}' "$tmp/start.json" | tee -a omura-source-probe.ndjson
             fi
           done
+          # Diagnostic comparison on a completed race, never used for predictions.
+          code=$(curl -sS --max-time 30 -H "x-phase3-key: $nonce" -o "$tmp/rewriter.json" -w '%{http_code}' "https://$worker.$sub.workers.dev/?date=20261215&race=12&compare_rewriter=1" || true)
+          if jq -e . "$tmp/rewriter.json" >/dev/null 2>&1; then
+            jq -c --arg http "$code" '. + {worker_http:$http,probe:"htmlrewriter_comparison"}' "$tmp/rewriter.json" | tee -a omura-source-probe.ndjson
+          else
+            jq -nc --arg http "$code" '{worker_http:$http,probe:"htmlrewriter_comparison",error:"non_json_worker_response"}' | tee -a omura-source-probe.ndjson
+          fi
           today=$(TZ=Asia/Tokyo date +%Y%m%d)
           code=$(curl -sS --max-time 30 -X POST -H "x-phase3-key: $nonce" -o "$tmp/capture.json" -w '%{http_code}' "https://$worker.$sub.workers.dev/capture?date=$today&race=1" || true)
           if jq -e . "$tmp/capture.json" >/dev/null 2>&1; then
