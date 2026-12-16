@@ -37,5 +37,8 @@ jobs:
           set -euo pipefail
           evidence=$(mktemp)
           trap 'rm -f "$evidence"' EXIT
-          curl -fsS --retry 2 --max-time 15 'https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/source/2026-12-16/omura/01.json' -o "$evidence"
-          python scripts/phase3_omura_evidence_replay.py --engine-root current-engine --evidence "$evidence"
+          for race in 1 6; do
+            printf -v rr '%02d' "$race"
+            curl -fsS --retry 2 --max-time 15 "https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/source/2026-12-16/omura/$rr.json" -o "$evidence"
+            python scripts/phase3_omura_evidence_replay.py --engine-root current-engine --evidence "$evidence" --race "$race"
+          done

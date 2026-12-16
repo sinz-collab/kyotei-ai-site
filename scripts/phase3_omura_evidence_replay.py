@@ -47,10 +47,11 @@ def st_value(raw):
 def rank(values, value):
     return 1 + sum(x < value for x in values)
 
-def documents(evidence, morning, commit_time):
+def documents(evidence, morning, commit_time, race_no=RACE):
+    require(type(race_no) is int and 1 <= race_no <= 12, "invalid race number")
     require((evidence["date"], evidence["venue"], evidence["race_no"], evidence["source"], evidence["status"], evidence["engine_ready"]) ==
-            (DATE, "omura", RACE, "official_venue_source", "verified_source_evidence", False), "unverified evidence")
-    row = race_row(morning, RACE)
+            (DATE, "omura", race_no, "official_venue_source", "verified_source_evidence", False), "unverified evidence")
+    row = race_row(morning, race_no)
     require(evidence["deadline"] == row["deadline"], "deadline mismatch")
     cutoff = timestamp(DATE + "T" + row["deadline"] + ":00+09:00")
     fetched, updated = timestamp(evidence["fetched_at"]), timestamp(evidence["source_updated_at"])
@@ -89,7 +90,7 @@ def documents(evidence, morning, commit_time):
     for safety in ("stabilizer", "shortened_laps"):
         if type(evidence.get(safety)) is bool:
             direct[safety] = evidence[safety]
-    common = {"date": DATE, "venue": "omura", "race_no": RACE, "deadline": row["deadline"],
+    common = {"date": DATE, "venue": "omura", "race_no": race_no, "deadline": row["deadline"],
               "source": "official_venue_source", "fetched_at": evidence["fetched_at"],
               "trigger": "validation_replay", "diagnostic_only": True, "complete": True}
     return {"direct.json": {**common, "data": direct},
@@ -100,7 +101,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--engine-root", type=Path, required=True)
     p.add_argument("--evidence", type=Path, required=True)
+    p.add_argument("--race", type=int, choices=range(1, 13), default=RACE)
     a = p.parse_args()
+    race_no = a.race
     root = Path(__file__).resolve().parents[1]
     morning_path = root / "cloudflare-data/venues/omura/20261216.json"
     provenance = read(root / "cloudflare-data/phase3-morning-provenance.json")
@@ -112,25 +115,25 @@ def main():
     head = subprocess.check_output(["git", "-C", str(a.engine_root), "rev-parse", "HEAD"], text=True).strip()
     require(head == PIN, "engine commit mismatch")
     evidence = read(a.evidence)
-    raw = documents(evidence, morning, stamp)
+    raw = documents(evidence, morning, stamp, race_no)
     # Verify fail-closed identity and time guards with deliberately invalid copies.
     for mutate in (lambda x: x["entries"][0].update(player_id=9999),
-                   lambda x: x.update(fetched_at=DATE+"T15:00:00+09:00"),
+                   lambda x: x.update(fetched_at=DATE+"T"+race_row(morning, race_no)["deadline"]+":00+09:00"),
                    lambda x: x.update(engine_ready=True)):
         bad = copy.deepcopy(evidence); mutate(bad)
         try:
-            documents(bad, morning, stamp)
+            documents(bad, morning, stamp, race_no)
         except ValueError:
             pass
         else:
             raise RuntimeError("negative guard test failed")
-    actual, metrics = execute_adopted(a.engine_root.resolve(), "omura", DATE, RACE, morning, morning, raw, 120)
-    final = race_row(actual, RACE).get("predictionFinal") or {}
+    actual, metrics = execute_adopted(a.engine_root.resolve(), "omura", DATE, race_no, morning, morning, raw, 120)
+    final = race_row(actual, race_no).get("predictionFinal") or {}
     applied = final.get("phase") == "final" and final.get("finalPredictionStatus") == "complete"
-    changed = prediction(actual, RACE) != prediction(morning, RACE)
+    changed = prediction(actual, race_no) != prediction(morning, race_no)
     passed = bool(metrics) and all(m["exit_code"] == 0 for m in metrics) and applied and changed
     report = {"diagnostic_only": True, "publishable": False, "engine_commit": head,
-              "morning_commit": MORNING_COMMIT, "date": DATE, "race": RACE, "identity_verified": True,
+              "morning_commit": MORNING_COMMIT, "date": DATE, "race": race_no, "identity_verified": True,
               "cutoff_verified": True, "guard_negative_tests_passed": 3,
               "engine_applied": applied, "forecast_changed": changed, "passed": passed,
               "missing": [k for k in ("stabilizer", "shortened_laps") if type(evidence.get(k)) is not bool] + ["numeric_wind_direction_mapping", "odds"],
