@@ -1,11 +1,15 @@
 name: Phase 3 reuse existing morning predictions
 on:
-  push:
-    branches: [cloudflare-auth-test]
-    paths:
-      - 'scripts/phase3_shared_morning.py'
-      - '.github/workflows/cloudflare-phase3-shared-morning.yml'
   workflow_dispatch:
+    inputs:
+      date:
+        description: 'Target JST date (YYYY-MM-DD)'
+        required: true
+        type: string
+      morning_commit:
+        description: 'Immutable existing morning source commit (40 hex characters)'
+        required: true
+        type: string
 permissions:
   contents: write
 concurrency:
@@ -17,22 +21,33 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
-      MORNING_COMMIT: c3ef82036e0d6978467b9b57f0ee2d308931b67b
-      MORNING_DATE: '2026-12-16'
+      MORNING_COMMIT: ${{ inputs.morning_commit }}
+      MORNING_DATE: ${{ inputs.date }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate target date and pinned source
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$MORNING_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+          [[ "$MORNING_DATE" == "$(TZ=Asia/Tokyo date +%F)" ]]
+          [[ "$MORNING_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          echo "compact=${MORNING_DATE//-/}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: sinz-collab/kyotei-ai-data
-          ref: c3ef82036e0d6978467b9b57f0ee2d308931b67b
+          ref: ${{ inputs.morning_commit }}
           path: morning
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /data/manifest.json
-            /data/venues/biwako/20261216.json
-            /data/venues/fukuoka/20261216.json
-            /data/venues/omura/20261216.json
+            /data/venues/biwako/${{ steps.target.outputs.compact }}.json
+            /data/venues/fukuoka/${{ steps.target.outputs.compact }}.json
+            /data/venues/omura/${{ steps.target.outputs.compact }}.json
+            /data/venues/karatsu/${{ steps.target.outputs.compact }}.json
+            /data/venues/shimonoseki/${{ steps.target.outputs.compact }}.json
       - name: Verify and stage immutable shared morning forecasts
         run: |
           python3 scripts/phase3_shared_morning.py --source morning --commit "$MORNING_COMMIT" --date "$MORNING_DATE" --output "$RUNNER_TEMP/shared-morning"
@@ -42,12 +57,12 @@ jobs:
           test "$GITHUB_REF" = refs/heads/cloudflare-auth-test
           test "$(TZ=Asia/Tokyo date +%F)" = "$MORNING_DATE"
           python3 - <<'PY'
-          import json
+          import json, os
           from pathlib import Path
           old=Path("cloudflare-data/manifest.json")
           if old.exists():
               doc=json.loads(old.read_text())
-              if doc.get("date")=="2026-12-16" and (doc.get("phase3Origin")!="independent_official_cards" or any(x.get("predictionAvailable") for x in doc["venues"])):
+              if doc.get("date")==os.environ["MORNING_DATE"] and (doc.get("phase3Origin")!="independent_official_cards" or any(x.get("predictionAvailable") for x in doc["venues"])):
                   raise SystemExit("refuse to replace existing same-day forecasts")
           PY
           cp -a "$RUNNER_TEMP/shared-morning/." cloudflare-data/
