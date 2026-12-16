@@ -64,3 +64,33 @@ Existing Phase 2 workflow, engine code, R2 and production deployment deliberatel
 unchanged, since editing its batch script auto-runs a Cloudflare gateway workflow
 using mutable main data. Next step: full Linux replay, then independently pinned
 R2 morning/pre/LIVE staging and validation batch integration.
+
+## Phase 3 second checkpoint
+
+Partial Linux replay now matches target prediction and daily JSON exactly for
+Biwako, Fukuoka, Karatsu, Omura and Shimonoseki (5/12). Omura required the
+existing `apply_omura_odds.py` after its final prediction engine. Omura and
+Shimonoseki missing masters were fetched and verified by Git blob ID.
+No forecast engine was changed. The larger binary dependency fetches still
+failed, so these are diagnostic results, not formal full-checkout acceptance.
+
+New validation-only components:
+- `scripts/phase3_snapshot.py`: gzip, content-addressed immutable input objects,
+  independent morning/pre/raw metadata, cutoff and racer identity gates.
+- `scripts/phase3_snapshot_batch.py`: isolated execution against staged inputs;
+  historical fixtures can only produce local diagnostics. Candidate publication is disabled.
+- `scripts/phase3_r2_transport.py` and `cloudflare-collector/phase3-r2-input-api.mjs`:
+  authenticated immutable input upload/download, pagination, content hashes,
+  and rejection of historical fixture uploads. Tested with mock storage; not deployed.
+- 14 Python unit tests and 11 Node assertions pass. All five matching venues
+  also reproduce from compressed staged inputs.
+- Seven-day storage estimate from actual fixture gzip sizes: 0.56 GiB for
+  one morning snapshot and twelve pre snapshots per venue per day. Thirty days
+  about 2.41 GiB, excluding raw, predictions, other bucket objects and revisions.
+
+Current collector needs a source-side weather-observation timestamp/race,
+explicit stabilizer/shortened-laps evidence and complete status contract.
+It previously defaulted missing wind to 0; the new independent input gate
+rejects incomplete evidence. Wakamatsu needs a validated tide provider; its
+snapshot runner rejects this venue rather than treating an unavailable v3
+tide model as a complete prediction. No live gateway or workflow deployed.

@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 import signal
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -184,13 +183,41 @@ def commands(venue, date, race, data_root, race_live, temp, REPO):
         "karatsu": [[py, str(automation / "run_karatsu_v1_live.py"), *common, "--live-root", str(race_live)]],
         "kiryu": [[py, str(automation / "run_kiryu_v1.py"), "--date", date, "--stage", "live", "--race", str(race), "--data-root", str(data_root), "--live-root", str(race_live)]],
         "naruto": [[py, str(automation / "run_naruto_v5.py"), "--date", date, "--stage", "live", "--race", str(race), "--data-root", str(data_root), "--live-root", str(race_live)]],
-        "omura": [[py, str(automation / "apply_omura_v1.py"), "--date", date, "--stage", "final", "--race", str(race), "--data-root", str(data_root), "--live-root", str(race_live)]],
+        "omura": [[py, str(automation / "apply_omura_v1.py"), "--date", date, "--stage", "final", "--race", str(race), "--data-root", str(data_root), "--live-root", str(race_live)], [py, str(automation / "apply_omura_odds.py"), *common, "--live-root", str(race_live)]],
         "shimonoseki": [[py, str(automation / "apply_shimonoseki_live_v6_1.py"), *common, "--live-root", str(race_live)]],
         "toda": [[py, str(automation / "apply_toda_live_v5.py"), *common, "--live-root", str(race_live)]],
         "wakamatsu": [[py, str(automation / "run_wakamatsu_v2_3_live.py"), "--date", date, "--data-root", str(data_root)]],
         "tokoname": [[py, str(REPO / "scripts" / "stage_tokoname_predictions.py"), "--date", date, "--morning-root", str(temp / "morning"), "--live-root", str(temp / "live"), "--output-root", str(temp / "predictions"), "--races", str(race)]],
     }
     return mapping[venue]
+
+
+def execute_adopted(repo,venue,date,race,morning,pre,raw,timeout):
+    metrics=[]
+    with tempfile.TemporaryDirectory(prefix=f"phase3-{venue}-") as tmp:
+        temp = Path(tmp); data = temp / "data"; live = temp / "race_live" / f"{race:02d}"
+        dated = data / "venues" / venue / f"{date.replace('-', '')}.json"
+        dump(dated,pre); dump(dated.parent / "latest.json",pre)
+        for dest in (live,temp/"live"/date/venue/f"{race:02d}",data/"live"/date/venue/f"{race:02d}"):
+            dest.mkdir(parents=True)
+            for n,value in raw.items():
+                dump(dest/n,value)
+        output_path = dated
+        if venue == "tokoname":
+            dump(temp/"morning"/"venues"/venue/dated.name,morning)
+            output_path=temp/"predictions"/"venues"/venue/dated.name
+            dump(output_path,pre); dump(output_path.parent/"latest.json",pre)
+        # Block Python outbound network for historical runs, including child engines.
+        # OS-level network isolation is additionally recommended for the full checkout.
+        guard=temp/"offline"; guard.mkdir()
+        (guard/"sitecustomize.py").write_text("import sys\ndef guard(event,args):\n if event in ('socket.connect','socket.getaddrinfo','socket.sendto'):\n  raise RuntimeError('phase3_offline_network_blocked')\nsys.addaudithook(guard)\n")
+        env=os.environ.copy(); env["PYTHONPATH"]=str(guard); env["PYTHONDONTWRITEBYTECODE"]="1"
+        for invocation in commands(venue,date,race,data,live,temp,repo):
+            metric=measured(invocation,repo,timeout,env,temp); metrics.append(metric)
+            if metric["exit_code"] != 0:
+                break
+        actual=load(output_path)
+    return actual,metrics
 
 
 def replay(root, repo, item, timeout):
@@ -201,40 +228,18 @@ def replay(root, repo, item, timeout):
     cutoff, raw, excluded = eligible_raw(base, item, pre)
     report = {"venue":venue,"date":date,"race":race,"cutoff":cutoff,"included":sorted(raw),"excluded":excluded,
               "missing_primary_raw":sorted(REQUIRED-raw.keys()),"metrics":[]}
-    # The engine's own optional-input rules are preserved; incomplete snapshots cannot pass acceptance.
-    with tempfile.TemporaryDirectory(prefix=f"phase3-{venue}-") as tmp:
-        temp = Path(tmp); data = temp / "data"; live = temp / "race_live" / f"{race:02d}"
-        dated = data / "venues" / venue / f"{date.replace('-', '')}.json"
-        dump(dated,pre); dump(dated.parent / "latest.json",pre)
-        for dest in (live,temp/"live"/date/venue/f"{race:02d}",data/"live"/date/venue/f"{race:02d}"):
-            dest.mkdir(parents=True)
-            for n,p in raw.items():
-                shutil.copyfile(p,dest/n)
-        output_path = dated
-        if venue == "tokoname":
-            dump(temp/"morning"/"venues"/venue/dated.name,load(base/"morning_input.json"))
-            output_path=temp/"predictions"/"venues"/venue/dated.name
-            dump(output_path,pre); dump(output_path.parent/"latest.json",pre)
-        # Block Python outbound network for historical runs, including child engines.
-        # OS-level network isolation is additionally recommended for the full checkout.
-        guard=temp/"offline"; guard.mkdir()
-        (guard/"sitecustomize.py").write_text("import sys\ndef guard(event,args):\n if event in ('socket.connect','socket.getaddrinfo','socket.sendto'):\n  raise RuntimeError('phase3_offline_network_blocked')\nsys.addaudithook(guard)\n")
-        env=os.environ.copy(); env["PYTHONPATH"]=str(guard); env["PYTHONDONTWRITEBYTECODE"]="1"
-        for invocation in commands(venue,date,race,data,live,temp,repo):
-            metric=measured(invocation,repo,timeout,env,temp); report["metrics"].append(metric)
-            if metric["exit_code"] != 0:
-                break
-        actual=load(output_path)
-        a,b,c=prediction(actual,race),prediction(expected,race),prediction(pre,race)
-        changes=list(diff(a,b)); buckets={}
-        for path in changes:
-            buckets.setdefault(category(path),[]).append("/".join(path))
-        failed=any(m["exit_code"] != 0 for m in report["metrics"])
-        report.update(status="failed" if failed else "unchanged" if a==c else "updated",
-                      prediction_exact=bool(a) and not changes, daily_exact=actual==expected,
-                      differs_from_pre=a!=c, diff_counts={k:len(v) for k,v in buckets.items()},
-                      diff_paths={k:v[:80] for k,v in buckets.items()})
-        report["acceptance_candidate"]=(not failed and a!=c and bool(a) and not changes and not report["missing_primary_raw"])
+    actual,metrics=execute_adopted(repo,venue,date,race,load(base/"morning_input.json"),pre,{n:load(p) for n,p in raw.items()},timeout)
+    report["metrics"]=metrics
+    a,b,c=prediction(actual,race),prediction(expected,race),prediction(pre,race)
+    changes=list(diff(a,b)); buckets={}
+    for path in changes:
+        buckets.setdefault(category(path),[]).append("/".join(path))
+    failed=any(m["exit_code"] != 0 for m in report["metrics"])
+    report.update(status="failed" if failed else "unchanged" if a==c else "updated",
+                  prediction_exact=bool(a) and not changes, daily_exact=actual==expected,
+                  differs_from_pre=a!=c, diff_counts={k:len(v) for k,v in buckets.items()},
+                  diff_paths={k:v[:80] for k,v in buckets.items()})
+    report["acceptance_candidate"]=(not failed and a!=c and bool(a) and not changes and not report["missing_primary_raw"])
     return report
 
 def main():
