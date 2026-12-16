@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: phase3-omura-native-benchmark
+  group: phase3-omura-official-probe
   cancel-in-progress: false
 jobs:
   compare:
@@ -53,10 +53,13 @@ jobs:
           echo "::add-mask::$key"
           cp cloudflare-collector/{omura-parser-benchmark,omura-official-live-probe}.mjs "$tmp/"
           jq -n --arg key "$key" '{main_module:"omura-parser-benchmark.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$tmp/metadata.json"
-          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "omura-parser-benchmark.mjs=@$tmp/omura-parser-benchmark.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" "$root" | jq -e '.success == true' >/dev/null
+          echo "Deploy benchmark worker"
+          curl -fsS --retry 2 --retry-delay 2 --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "omura-parser-benchmark.mjs=@$tmp/omura-parser-benchmark.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" "$root" | jq -e '.success == true' >/dev/null
           created=1
-          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success == true' >/dev/null
-          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          echo "Enable private-key protected benchmark endpoint"
+          curl -fsS --retry 2 --retry-delay 2 --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success == true' >/dev/null
+          echo "Resolve worker subdomain"
+          sub=$(curl -fsS --retry 2 --retry-delay 2 --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
           base="https://$name.$sub.workers.dev"
           ready=false
           for i in $(seq 1 15); do
@@ -65,7 +68,8 @@ jobs:
             sleep 3
           done
           [[ "$ready" == true ]]
-          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/tails" > "$tmp/tail.json"
+          echo "Connect diagnostic tail"
+          curl -fsS --retry 2 --retry-delay 2 --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/tails" > "$tmp/tail.json"
           tail_id=$(jq -er '.result.id' "$tmp/tail.json")
           tail_url=$(jq -er '.result.url' "$tmp/tail.json")
           echo "::add-mask::$tail_id"
@@ -92,11 +96,15 @@ jobs:
           ok=1
           for case in '20261215 12 a' '20261216 1 b' '20261216 10 c'; do
             read -r date race label <<< "$case"
-            curl -fsS --max-time 30 -H "x-phase3-key: $key" "$base/snapshot?date=$date&race=$race" > "$tmp/$label.html"
+            echo "Fetch archived sample: $label"
+            code=$(curl -sS --retry 2 --retry-delay 2 --max-time 30 -H "x-phase3-key: $key" -o "$tmp/$label.html" -w '%{http_code}' "$base/snapshot?date=$date&race=$race")
+            echo "Snapshot HTTP $code"; [[ "$code" == 200 ]]
             for pass in 1 2; do
               for mode in legacy native; do
                 id="$label-$mode-$pass"
-                curl -fsS --max-time 20 -H "x-phase3-key: $key" -H 'Content-Type: text/html; charset=utf-8' --data-binary "@$tmp/$label.html" "$base/bench?mode=$mode&id=$id" > "$tmp/$id.json"
+                echo "Benchmark $id"
+                code=$(curl -sS --retry 2 --retry-delay 2 --max-time 20 -H "x-phase3-key: $key" -H 'Content-Type: text/html; charset=utf-8' --data-binary "@$tmp/$label.html" -o "$tmp/$id.json" -w '%{http_code}' "$base/bench?mode=$mode&id=$id")
+                echo "Benchmark HTTP $code"; [[ "$code" == 200 ]]
                 jq -S '.parsed' "$tmp/$id.json" > "$tmp/$id.parsed"
               done
               if cmp -s "$tmp/$label-legacy-$pass.parsed" "$tmp/$label-native-$pass.parsed" && jq -e '.native_used==true and .parsed.exhibition_values_present==true' "$tmp/$label-native-$pass.json" >/dev/null; then
