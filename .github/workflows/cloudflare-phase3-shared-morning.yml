@@ -1,0 +1,62 @@
+name: Phase 3 reuse existing morning predictions
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'scripts/phase3_shared_morning.py'
+      - '.github/workflows/cloudflare-phase3-shared-morning.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: phase3-shared-morning-preview
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      MORNING_COMMIT: c3ef82036e0d6978467b9b57f0ee2d308931b67b
+      MORNING_DATE: '2026-12-16'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: c3ef82036e0d6978467b9b57f0ee2d308931b67b
+          path: morning
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/manifest.json
+            /data/venues/biwako/20261216.json
+            /data/venues/fukuoka/20261216.json
+            /data/venues/omura/20261216.json
+      - name: Verify and stage immutable shared morning forecasts
+        run: |
+          python3 scripts/phase3_shared_morning.py --source morning --commit "$MORNING_COMMIT" --date "$MORNING_DATE" --output "$RUNNER_TEMP/shared-morning"
+      - name: Publish only to the validation branch
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/cloudflare-auth-test
+          test "$(TZ=Asia/Tokyo date +%F)" = "$MORNING_DATE"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          old=Path("cloudflare-data/manifest.json")
+          if old.exists():
+              doc=json.loads(old.read_text())
+              if doc.get("date")=="2026-12-16" and (doc.get("phase3Origin")!="independent_official_cards" or any(x.get("predictionAvailable") for x in doc["venues"])):
+                  raise SystemExit("refuse to replace existing same-day forecasts")
+          PY
+          cp -a "$RUNNER_TEMP/shared-morning/." cloudflare-data/
+          git add cloudflare-data/manifest.json cloudflare-data/phase3-morning-provenance.json cloudflare-data/venues
+          git diff --cached --quiet && exit 0
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git commit -m "Phase 3: mirror unchanged shared morning predictions"
+          git fetch origin refs/heads/cloudflare-auth-test
+          git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- cloudflare-data scripts/phase3_shared_morning.py .github/workflows/cloudflare-phase3-shared-morning.yml
+          git rebase FETCH_HEAD
+          git push origin HEAD:refs/heads/cloudflare-auth-test
