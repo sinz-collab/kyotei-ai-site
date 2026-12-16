@@ -1,5 +1,4 @@
 // Bounded shadow collector. Only source evidence; never publishes predictions.
-import probe from "./omura-official-live-probe.mjs";
 import {collectNationalDeadlines} from "./national-deadlines.mjs";
 // Japan has no daylight saving time; avoid Intl allocation on each scheduled check.
 const jstDate=now=>new Date(now.getTime()+9*3600000).toISOString().slice(0,10);
@@ -12,10 +11,10 @@ export function eligible(schedule,now){
    return left>0&&left<=25*60000&&!["closed","finished","cancelled","postponed"].includes(r.status);
  });
 }
-export async function runScheduled(env,{clock=()=>new Date(),schedule=collectNationalDeadlines,capture=(request)=>probe.fetch(request,env)}={}){
+export async function runScheduled(env,{clock=()=>new Date(),schedule=collectNationalDeadlines,capture=(request)=>env.COLLECTOR.fetch(request)}={}){
  const now=clock(),date=jstDate(now);
  if(!env.PILOT_DATE||date!==env.PILOT_DATE||!Number.isFinite(Number(env.PILOT_EXPIRES))||now.getTime()>=Number(env.PILOT_EXPIRES))return {state:"expired",date};
- if(!env.PROBE_KEY||!env.SHADOW)throw Error("missing isolated bindings");
+ if(!env.PROBE_KEY||!env.COLLECTOR)throw Error("missing isolated bindings");
  const scheduleStarted=clock().getTime();
  const verified=await schedule("omura",date);
  const schedule_ms=clock().getTime()-scheduleStarted;
@@ -24,9 +23,10 @@ export async function runScheduled(env,{clock=()=>new Date(),schedule=collectNat
    const current=clock();
    if(jstDate(current)!==date||current.getTime()>=Number(env.PILOT_EXPIRES)||Date.parse(date+"T"+r.deadline+":00+09:00")<=current.getTime())continue;
    try{
-     const request=new Request("https://internal.invalid/capture?date="+date.replace(/-/g,"")+"&race="+r.race+"&summary=1",{method:"POST",headers:{"x-phase3-key":env.PROBE_KEY}});
+     const run_id=date+"/"+r.race+"/"+current.getTime();
+     const request=new Request("https://internal.invalid/capture?date="+date.replace(/-/g,"")+"&race="+r.race+"&summary=1&deadline="+encodeURIComponent(r.deadline)+"&run_id="+encodeURIComponent(run_id),{method:"POST",headers:{"x-phase3-key":env.PROBE_KEY}});
      const response=await capture(request),body=await response.json();
-     runs.push({race:r.race,deadline:r.deadline,http:response.status,state:body.capture?.state??"fetch_failed",readback:body.capture?.readback_verified===true,conditions:body.race_conditions??null,timing:body.timing??null});
+     runs.push({run_id,race:r.race,deadline:r.deadline,http:response.status,state:body.capture?.state??"fetch_failed",readback:body.capture?.readback_verified===true,conditions:body.race_conditions??null,timing:body.timing??null});
    }catch(e){runs.push({race:r.race,deadline:r.deadline,state:"fetch_failed",error:String(e).slice(0,160)});}
  }
  return {state:"checked",date,schedule_ms,runs};

@@ -179,6 +179,10 @@ export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new D
  if(!/^\d{8}$/.test(date??"")||!Number.isInteger(race)||race<1||race>12)return json({error:"invalid_request"},400);
  if(!["/","/capture","/start-probe"].includes(u.pathname)||(u.pathname==="/capture"&&request.method!=="POST"))return json({error:"invalid_route"},405);
  const isCapture=u.pathname==="/capture",isStart=u.pathname==="/start-probe";
+ const plannedDeadline=u.searchParams.get("deadline");
+ if(plannedDeadline!==null&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(plannedDeadline))return json({error:"invalid_deadline"},400);
+ const plannedCutoff=plannedDeadline===null?Infinity:Date.parse(date.slice(0,4)+"-"+date.slice(4,6)+"-"+date.slice(6,8)+"T"+plannedDeadline+":00+09:00");
+ if(isCapture&&clock().getTime()>=plannedCutoff)return json({capture:{state:"cutoff_passed"}});
  if(isCapture&&!env.SHADOW)return json({error:"capture_binding_missing"},503);
  const query="?day="+date+"&race="+String(race).padStart(2,"0");
  const startUrl="https://omurakyotei.jp/yosou/start.php"+query;
@@ -202,7 +206,7 @@ export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new D
         probe.card_player_ids=[...new Set([...html.matchAll(/toban=(\d{4})/g)].map(m=>Number(m[1])))];
       }
       const storeStarted=clock().getTime();
-      const capture=await storeSourceCapture(env.SHADOW,probe,html,clock(),{requireJoined:true});
+      const capture=storeStarted>=plannedCutoff?{state:"cutoff_passed"}:await storeSourceCapture(env.SHADOW,probe,html,clock(),{requireJoined:true});
       const end=clock().getTime();
       const timing={card_ms:main.wall_ms,start_ms:sr.wall_ms,parallel_pair_ms:storeStarted-began,r2_ms:end-storeStarted,capture_ms:end-began,card_chars:html.length,start_chars:sr.html?.length??0};
       if(u.searchParams.get("summary")==="1")return json({capture,race_conditions:probe.race_conditions,timing});

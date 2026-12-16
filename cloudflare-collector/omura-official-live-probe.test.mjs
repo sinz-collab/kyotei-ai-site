@@ -102,4 +102,14 @@ assert.equal(inspectOmura(racePage.replace("締切時刻","安定板使用なし
  pending.get(startUrl)(new Response(startPage));
  const late=await (await lateTask).json();
  assert.equal(late.capture.state,"cutoff_passed");assert.equal(puts,1);
- console.log("Parallel acquisition, duplicate read-only path and cutoff tests passed");
+ // Earlier planner cutoff must hold even if official source still shows 14:58.
+ instant=now;pending.clear();
+ const planned=new Request(req().url+"&deadline=14%3A50",{method:"POST",headers:{"x-phase3-key":"key"}});
+ const plannedTask=captureOfficial(planned,env,opts);
+ pending.get(cardUrl)(new Response(captureCard));
+ await new Promise(resolve=>setTimeout(resolve,0));
+ instant=new Date("2026-12-16T05:50:00Z");
+ pending.get(startUrl)(new Response(startPage));
+ assert.equal((await (await plannedTask).json()).capture.state,"cutoff_passed");
+ assert.equal(puts,1);
+ console.log("Parallel acquisition, duplicate read-only path and both cutoff tests passed");
