@@ -1,7 +1,8 @@
 // Bounded shadow collector. Only source evidence; never publishes predictions.
 import probe from "./omura-official-live-probe.mjs";
 import {collectNationalDeadlines} from "./national-deadlines.mjs";
-const jstDate=now=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+// Japan has no daylight saving time; avoid Intl allocation on each scheduled check.
+const jstDate=now=>new Date(now.getTime()+9*3600000).toISOString().slice(0,10);
 export function eligible(schedule,now){
  const date=jstDate(now);
  if(schedule?.venue!=="omura"||schedule.date!==date||schedule.verified!==true||!Array.isArray(schedule.deadlines)||schedule.deadlines.length!==12)throw Error("unverified schedule");

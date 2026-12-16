@@ -1,5 +1,5 @@
 // Isolated source probe. No predictions, no captures admitted to R2.
-const compact = s => s.replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/g," ").replace(/\s+/g," ").trim();
+const compact = s => s.replace(/<[^>]*>|&nbsp;|&#160;/g," ").replace(/\s+/g," ").trim();
 // Weather is from the selected race's reporter section, not a timed weather observation.
 export function inspectWeather(section){
  const text=compact(section.replace(/<!--[\s\S]*?-->/g,"").replace(/&(?:#([0-9]+)|#x([0-9a-f]+));/gi,(m,d,h)=>{
@@ -28,11 +28,12 @@ export function inspectRaceConditions(html, verifiedSection){
  const visible=s=>compact(s.replace(/<(?:img|span|div)\b[^>]*\b(?:alt|title)=["\']([^"\']*(?:安定板|周回短縮)[^"\']*)["\'][^>]*>/gi," $1 ")).normalize("NFKC");
  const section=visible(tail.slice(0,end));
  if(!/締切時刻/.test(section)||!section.includes("記者の直前予想")||!section.includes("部品交換"))return null;
+ let wholeVisible;
  const flag=(term,negative,positive)=>{
    if(negative.test(section))return positive.test(section.replace(negative,""))?null:false;
    if(positive.test(section))return true;
    // Ambiguous or outside-section references require manual verification, not a false value.
-   if(term.test(visible(clean)))return null;
+   if(term.test(wholeVisible??=visible(clean)))return null;
    return false;
  };
  const stabilizer=flag(/安定板/,/安定板\s*(?:非使用|不使用|使用なし|なし|使用しない)/,/安定板\s*(?:を\s*)?(?:使用|装着)/);
@@ -40,8 +41,8 @@ export function inspectRaceConditions(html, verifiedSection){
  return {stabilizer,shortened_laps,basis:"official_current_race_section"};
 }
 export function inspectOmura(html){
- const normalized = s => compact(s).normalize("NFKC").replace(/\s/g,"");
- const date = compact(html).match(/20\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*の出走表/)?.[0]??null;
+ const normalized = s => s.normalize("NFKC").replace(/\s/g,"");
+ const date = html.includes("の出走表")?(compact(html).match(/20\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*の出走表/)?.[0]??null):null;
  const selected=[...html.matchAll(/<option\b[^>]*selected[^>]*>[\s\S]*?<\/option>/gi)].map(m=>m[0].slice(0,240)).slice(-5);
  const matches=[];
  for(const table of html.matchAll(/<table\b(?=[^>]*\bclass=["'][^"']*\bchokuzen\b)[^>]*>[\s\S]*?<\/table>/gi)){
@@ -99,7 +100,8 @@ const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest("
 export async function storeSourceCapture(bucket,probe,html,now=new Date()){
  const checked=admitSourceCapture(probe,now);
  if(checked.state!=="ready_evidence_only")return checked;
- const hash=await digest(JSON.stringify(checked.payload));
+ const serialized=JSON.stringify(checked.payload);
+ const hash=await digest(serialized);
  const key="phase3/source-captures/"+checked.payload.date+"/omura/"+String(probe.race).padStart(2,"0")+"/"+hash+".json";
  const body=JSON.stringify({...checked.payload,content_sha256:hash,fetched_at:probe.fetched_at,source_html_sha256:await digest(html)});
  const saved=await bucket.put(key,body,{onlyIf:{etagDoesNotMatch:"*"},httpMetadata:{contentType:"application/json"}});
@@ -133,10 +135,21 @@ export function inspectStart(html,day,race){
  }
  const entries=matches.length===1?matches[0]:[];
  const valid=entries.length===6&&["lane","player_id","exhibition_course"].every(k=>new Set(entries.map(x=>x[k])).size===6);
- const nav=[...clean.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map(m=>{
-   try{const u=new URL(m[1].replace(/&amp;/g,"&"),"https://omurakyotei.jp/yosou/start.php");return u.hostname==="omurakyotei.jp"&&u.pathname==="/yosou/start.php"&&u.searchParams.get("day")===day?Number(u.searchParams.get("race")):null;}catch{return null;}
- }).filter(x=>Number.isInteger(x)&&x>=1&&x<=12);
- return {matching_tables:matches.length,entries,entries_complete:valid,day_navigation_verified:new Set(nav).size===12,requested_race:race};
+ const nav=new Set();
+ for(const m of clean.matchAll(/href\s*=\s*["']([^"']+)["']/gi)){
+   // URL parsing is expensive for unrelated racer, asset, and navigation links.
+   // The canonical path is literal; query-only links resolve against start.php.
+   const href=m[1].replace(/[\t\r\n]/g,"").trim();
+   if(!href.includes("start.php")&&!href.startsWith("?"))continue;
+   try{
+     const u=new URL(href.replace(/&amp;/g,"&"),"https://omurakyotei.jp/yosou/start.php");
+     if(u.hostname!=="omurakyotei.jp"||u.pathname!=="/yosou/start.php"||u.searchParams.get("day")!==day)continue;
+     const n=Number(u.searchParams.get("race"));
+     if(Number.isInteger(n)&&n>=1&&n<=12)nav.add(n);
+     if(nav.size===12)break;
+   }catch{}
+ }
+ return {matching_tables:matches.length,entries,entries_complete:valid,day_navigation_verified:nav.size===12,requested_race:race};
 }
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 export default {async fetch(request,env){

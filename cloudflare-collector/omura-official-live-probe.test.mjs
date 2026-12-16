@@ -52,3 +52,13 @@ assert.deepEqual(inspectOmura(racePage.replace("締切時刻","安定板使用 �
 assert.equal(inspectOmura(racePage.replace('id="cyokuzen"','id="unknown"')).race_conditions,null);
 assert.equal(inspectOmura("安定板使用"+racePage).race_conditions.stabilizer,null);
 assert.equal(inspectOmura(racePage.replace("締切時刻","安定板使用なし 周回短縮なし 締切時刻")).race_conditions.stabilizer,false);
+
+ // Query-only and full-path official navigation both retain all 12 race identities.
+ const nav=Array.from({length:12},(_,i)=>'<a href="'+(i%2?'https://omurakyotei.jp/yosou/start.php':'')+'?day=20261216&amp;race='+(i+1)+'">R</a>').join("");
+ const noise=Array.from({length:400},(_,i)=>'<a href="https://example.jp/other?race='+i+'">他リンク</a>').join("");
+ assert.equal(inspectStart(noise+'<table>'+startHeader+startRows+'</table>'+nav,"20261216",1).day_navigation_verified,true);
+ assert.equal(inspectStart(noise+'<table>'+startHeader+startRows+'</table>'+nav.replace("race=12","race=11"),"20261216",1).day_navigation_verified,false);
+ assert.equal(inspectStart(noise+'<table>'+startHeader+startRows+'</table>'+nav.replace("race=12","race=12").replace('https://omurakyotei.jp/yosou/start.php?day=20261216&amp;race=12','https://example.jp/yosou/start.php?day=20261216&amp;race=12'),"20261216",1).day_navigation_verified,false);
+ assert.equal(inspectOmura(noise+racePage).date_label,null);
+ assert.equal(inspectOmura('<h1>2026年12月16日の出走表</h1>'+noise+racePage).date_label,"2026年12月16日の出走表");
+ assert.equal(inspectOmura(noise+'安定板使用'+racePage).race_conditions.stabilizer,null);
