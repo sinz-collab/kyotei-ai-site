@@ -1,26 +1,25 @@
 {
   "origin": "shared_existing_morning",
-  "source_commit": "c3ef82036e0d6978467b9b57f0ee2d308931b67b",
-  "source_commit_time": "2026-12-15T23:01:56+00:00",
-  "date": "2026-12-16",
+  "source_commit": "9185a2cd79666985bac38a5141ab1c30a60d71a5",
+  "source_commit_time": "2026-12-16T22:17:28+00:00",
+  "date": "2026-12-17",
   "venues": {
     "biwako": {
-      "status": "shared_morning_ready",
-      "sha256": "de040bedb687b6c334b16ad87296943d93eee8e9ef7b5ed52ba4ca0c1fec318d"
+      "status": "not_held"
     },
     "shimonoseki": {
       "status": "not_held"
     },
     "fukuoka": {
       "status": "shared_morning_ready",
-      "sha256": "3107d2c349810894ee5862b8a1834b6ae99bf38e863d0e8a68d1cc9b1e1c32bb"
+      "sha256": "96f6868ae8d47017dc3940d2a051012d5c923fac779caa7f6c18c8a8106781d1"
     },
     "karatsu": {
       "status": "not_held"
     },
     "omura": {
       "status": "shared_morning_ready",
-      "sha256": "549a56b412c2094a8ab1821c9f041e2718c2cbd30aecc13bce1d0b74f6f6c279"
+      "sha256": "f05f835cf9598a4297ad6626089d7ddaa43870308794761282cdca83971728eb"
     }
   }
 }
