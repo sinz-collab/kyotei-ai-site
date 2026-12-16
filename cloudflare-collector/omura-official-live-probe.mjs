@@ -14,6 +14,18 @@ export function inspectOmura(html){
    matches.push({index:table.index,end:table.index+table[0].length,rows:[rows[headerIndex],...lanes],lanes});
  }
  const found=matches.length===1?matches[0]:null;
+ const header_diagnostics=[];
+ if(!found){
+   for(const hit of html.matchAll(/まわり足|回り足/g)){
+     const at=hit.index;
+     const fragment=html.slice(Math.max(0,at-1100),at+1300);
+     const label=compact(fragment).slice(0,450);
+     if(label.includes("直線")&&label.includes("展示")){
+       header_diagnostics.push({label,raw:fragment.slice(0,2400)});
+       if(header_diagnostics.length>=2)break;
+     }
+   }
+ }
  const before=found?compact(html.slice(Math.max(0,found.index-12000),found.index)):"";
  const after=found?compact(html.slice(found.end,found.end+16000)):"";
  const lastMatch=(s,re)=>[...s.matchAll(re)].at(-1)?.[0]??null;
@@ -21,7 +33,7 @@ export function inspectOmura(html){
  const update=lastMatch(before,/更新時間\s*[:：]?\s*\d{1,2}:\d{2}/g);
  const complete=!!found&&found.lanes.length===6&&new Set(found.lanes.map(row=>normalized(row[0]))).size===6&&found.lanes.every(row=>/^(?:F|L)?(?:0?\.\d{2}|\d{1,2})$/.test(normalized(row[1]))&&row.slice(2,6).every(cell=>/^\d+\.\d+$/.test(normalized(cell))));
  return {date_label:date,selected,has_exhibition_section:html.includes("直前予想・展示情報"),
-         matching_tables:matches.length,exhibition_rows:found?.rows??[],exhibition_values_present:complete,
+         matching_tables:matches.length,header_diagnostics,exhibition_rows:found?.rows??[],exhibition_values_present:complete,
          deadline_label:deadline,update_label:update,
          weather_label:after.match(/〖天候〗.{0,200}?〖風速〗\s*[^〖 ]+/)?.[0]??null};
 }
