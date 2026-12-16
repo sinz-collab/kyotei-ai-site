@@ -20,7 +20,7 @@ from pathlib import Path
 
 from phase3_replay import PIN, VENUES, REQUIRED, race_row
 
-ALLOWED = REQUIRED | {"odds.json", "status.json"}
+ALLOWED = REQUIRED | {"odds.json", "status.json", "tide.json"}
 SHA = re.compile(r"^[a-f0-9]{64}$")
 HEX_COMMIT = re.compile(r"^[a-f0-9]{40}$")
 MAX_UNCOMPRESSED = 64 * 1024 * 1024
@@ -63,6 +63,18 @@ def validate_payload(payload,venue,date,race):
     row=race_row(payload,race)
     return row,boxer_rows(row.get("racers") or row.get("entries"))
 
+def validate_tide(tide,date,deadline):
+    cutoff=parse_time(f"{date}T{deadline}:00+09:00")
+    if (tide.get("status")!="ok" or tide.get("fresh") is not True
+        or tide.get("sourceDate")!=date or tide.get("targetDate")!=date
+        or not isinstance(tide.get("events"),list) or not tide["events"]
+        or not isinstance(tide.get("sourceUrl"),str) or not tide["sourceUrl"].startswith("https://tide.chowari.jp/40/401005/20852/")):
+        raise ValueError("unverified_tide_payload")
+    captured=parse_time(tide["fetchedAt"])
+    if captured>=cutoff or captured.astimezone(cutoff.tzinfo).date()!=cutoff.date():
+        raise ValueError("tide_at_or_after_cutoff_or_stale")
+    return tide
+
 def validate_docs(manifest, docs):
     venue,date,race,deadline=(manifest[k] for k in ("venue","date","race","deadline"))
     cutoff=validate_identity(venue,date,race,deadline)
@@ -86,8 +98,14 @@ def validate_docs(manifest, docs):
         raise ValueError("morning_after_pre")
     if pre.get("result") or pre.get("raceResult"):
         raise ValueError("target_result_in_pre")
+    if venue=="wakamatsu":
+        if "tide.json" not in docs:
+            raise ValueError("verified_tide_required")
+        validate_tide(docs["tide.json"],date,deadline)
+    elif "tide.json" in docs:
+        raise ValueError("unexpected_tide_document")
     for name,doc in docs.items():
-        if name in ("morning.json","pre.json"):
+        if name in ("morning.json","pre.json","tide.json"):
             continue
         if (doc.get("venue"),doc.get("date"),doc.get("race_no"))!=(venue,date,race):
             raise ValueError("raw_identity_mismatch:"+name)
@@ -196,7 +214,7 @@ def main():
         if path.name not in ALLOWED:
             continue
         body=path.read_bytes()
-        if parse_time(json.loads(body)["fetched_at"])<cutoff:
+        if parse_time(json.loads(body)["fetchedAt" if path.name=="tide.json" else "fetched_at"])<cutoff:
             docs[path.name]=body
     job=stage(a.root,meta,docs)
     print(job)

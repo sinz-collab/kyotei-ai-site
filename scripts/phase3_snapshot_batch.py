@@ -26,11 +26,6 @@ def run_job(root,path,repo,timeout,diagnostic=False):
         raise ValueError("independent_input_required")
     if not diagnostic and datetime.now(timezone.utc)>=cutoff:
         raise ValueError("job_deadline_passed")
-    # For Wakamatsu fixed v3, the historical tide provider requires a valid
-    # fetched-at timestamp. Existing pipeline attempts a network fetch; do not
-    # pretend this offline adapter has a verified R2 tide source.
-    if venue=="wakamatsu":
-        raise ValueError("wakamatsu_tide_provider_not_connected")
     raw={n:v for n,v in docs.items() if n not in ("morning.json","pre.json","status.json")}
     actual,metrics=execute_adopted(repo,venue,date,race,docs["morning.json"],docs["pre.json"],raw,timeout)
     before=prediction(docs["pre.json"],race)

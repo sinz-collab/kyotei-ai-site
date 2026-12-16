@@ -161,8 +161,16 @@ def diff(a, b, path=()):
 # Only explicit timestamp keys are separated; all other differences are retained.
 METADATA = {"generatedAt", "generated_at", "updatedAt", "updated_at", "computedAt", "computed_at"}
 def category(path):
+    # Historical records and post-race evaluations are audited separately,
+    # never used to claim target prediction equality.
+    if any(k in ("result_evaluation", "resultEvaluation") for k in path):
+        return "result_evaluation"
+    if "prediction_history" in path:
+        return "prediction_history"
     if path and path[-1] in METADATA:
         return "timestamp_metadata"
+    if "odds" in path:
+        return "odds"
     if any(k.lower() in ("win","second","third","probabilities","probabilityreview","probabilityflow") for k in path):
         return "probability"
     if any("ticket" in k.lower() or k in ("ai","aiUpset","balance") for k in path):
@@ -212,7 +220,12 @@ def execute_adopted(repo,venue,date,race,morning,pre,raw,timeout):
         guard=temp/"offline"; guard.mkdir()
         (guard/"sitecustomize.py").write_text("import sys\ndef guard(event,args):\n if event in ('socket.connect','socket.getaddrinfo','socket.sendto'):\n  raise RuntimeError('phase3_offline_network_blocked')\nsys.addaudithook(guard)\n")
         env=os.environ.copy(); env["PYTHONPATH"]=str(guard); env["PYTHONDONTWRITEBYTECODE"]="1"
-        for invocation in commands(venue,date,race,data,live,temp,repo):
+        invocations=commands(venue,date,race,data,live,temp,repo)
+        if venue=="wakamatsu" and "tide.json" in raw:
+            invocations=[[sys.executable,str(Path(__file__).with_name("phase3_wakamatsu_adapter.py")),
+                          "--engine-root",str(repo),"--data-root",str(data),"--date",date,
+                          "--race",str(race),"--tide",str(live/"tide.json")]]
+        for invocation in invocations:
             metric=measured(invocation,repo,timeout,env,temp); metrics.append(metric)
             if metric["exit_code"] != 0:
                 break
@@ -235,11 +248,18 @@ def replay(root, repo, item, timeout):
     for path in changes:
         buckets.setdefault(category(path),[]).append("/".join(path))
     failed=any(m["exit_code"] != 0 for m in report["metrics"])
+    forecast_categories=set(buckets)-{"timestamp_metadata","prediction_history","result_evaluation"}
     report.update(status="failed" if failed else "unchanged" if a==c else "updated",
+                  forecast_payload_exact=(not failed and bool(a) and a!=c and not forecast_categories),
                   prediction_exact=bool(a) and not changes, daily_exact=actual==expected,
                   differs_from_pre=a!=c, diff_counts={k:len(v) for k,v in buckets.items()},
                   diff_paths={k:v[:80] for k,v in buckets.items()})
-    report["acceptance_candidate"]=(not failed and a!=c and bool(a) and not changes and not report["missing_primary_raw"])
+    if venue=="wakamatsu":
+        # The official bundle does not contain a validated fresh tide payload.
+        # A matching unavailable display is not proof of complete v3 replay.
+        report["wakamatsu_v3_tide_verified"]="tide.json" in raw
+    report["acceptance_candidate"]=(not failed and a!=c and bool(a) and not changes and not report["missing_primary_raw"]
+                                    and (venue!="wakamatsu" or report["wakamatsu_v3_tide_verified"]))
     return report
 
 def main():

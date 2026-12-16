@@ -21,6 +21,11 @@ class ReplayTest(unittest.TestCase):
         a={"generatedAt":"old","prediction":{"win":{"1":1},"tickets":[1],"diagnostics":{"a":1}}}
         b={"generatedAt":"new","prediction":{"win":{"1":2},"tickets":[2],"diagnostics":{"a":2}}}
         self.assertEqual({category(x) for x in diff(a,b)},{"timestamp_metadata","probability","tickets","other_including_diagnostics"})
+    def test_forecast_audit_distinguishes_post_race_fields(self):
+        self.assertEqual(category(("prediction","prediction_history","live","length")),"prediction_history")
+        self.assertEqual(category(("prediction","resultEvaluation","result")),"result_evaluation")
+        self.assertEqual(category(("prediction","tickets","0","odds")),"odds")
+        self.assertEqual(category(("prediction","flyPrediction","headFlyProbability")),"other_including_diagnostics")
     def test_preds_mapping_is_included(self):
         self.assertEqual(prediction({"races":[{"race":12}],"preds":{"12":{"win":1}}},12),{"preds":{"win":1}})
     def test_all_venues_have_commands(self):

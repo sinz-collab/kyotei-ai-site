@@ -37,6 +37,17 @@ class SnapshotTest(unittest.TestCase):
     def test_independent_unknown_weather_rejected(self):
         m,d=fixtures();m["origin"]="independent_cloudflare"
         with self.assertRaisesRegex(ValueError,"unverified_weather"):self.check(m,d)
+    def test_wakamatsu_requires_captured_tide(self):
+        m,d=fixtures()
+        m["venue"]="wakamatsu"
+        for name,doc in d.items():
+            if name in ("morning.json","pre.json"):doc["venueId"]="wakamatsu"
+            else:doc["venue"]="wakamatsu"
+        with self.assertRaisesRegex(ValueError,"verified_tide_required"):self.check(m,d)
+        d["tide.json"]={"status":"ok","fresh":True,"sourceDate":m["date"],"targetDate":m["date"],
+                       "sourceUrl":"https://tide.chowari.jp/40/401005/20852/","fetchedAt":m["date"]+"T20:39:00+09:00",
+                       "events":[{"date":m["date"],"time":"20:00","type":"満潮","level":100}]}
+        self.check(m,d)
     def test_tampered_object_rejected(self):
         m,d=fixtures()
         with tempfile.TemporaryDirectory() as tmp:

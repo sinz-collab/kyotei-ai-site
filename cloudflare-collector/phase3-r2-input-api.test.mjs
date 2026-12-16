@@ -32,4 +32,7 @@ assert.equal((await call(job,"PUT",body)).status,201);
 assert.equal((await call(job,"PUT",body)).status,409);
 assert.deepEqual((await (await call("jobs?date="+day)).json()).jobs,[job]);
 assert.equal((await call("phase3/predictions/"+day+"/foo","PUT","x")).status,404);
-console.log("phase3 R2 input transport contract: 11 assertions passed");
+const wakamatsu={...m,venue:"wakamatsu"};
+const wb=JSON.stringify(wakamatsu),wid=createHash("sha256").update(wb).digest("hex");
+assert.equal((await call("phase3/jobs/"+day+"/wakamatsu/12/"+wid+".json","PUT",wb)).status,422);
+console.log("phase3 R2 input transport contract: 12 assertions passed");

@@ -45,6 +45,7 @@ export default {
    // Reject manifest publication before every referenced object exists.
    const names=Object.keys(m.objects||{});
    const required=["morning.json","pre.json","direct.json","exhibition.json","original_exhibition.json"];
+   if(m.venue==="wakamatsu") required.push("tide.json");
    const allowed=new Set([...required,"odds.json","status.json"]);
    if(!required.every(n=>names.includes(n))||names.some(n=>!allowed.has(n)))return output({error:"invalid_object_set"},422);
    for(const name of names){

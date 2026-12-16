@@ -94,3 +94,30 @@ It previously defaulted missing wind to 0; the new independent input gate
 rejects incomplete evidence. Wakamatsu needs a validated tide provider; its
 snapshot runner rejects this venue rather than treating an unavailable v3
 tide model as a complete prediction. No live gateway or workflow deployed.
+
+## Third checkpoint: targeted remaining-venue work
+
+- Naruto: strict replay has an exact target forecast payload when only
+  generated timestamps, archived prediction history and result-evaluation
+  fields are classified separately. The complete JSON is NOT exact (3 timestamp,
+  3 history, 14 result-evaluation differences). No result input used.
+- Toda: still nonmatching. Original exhibition captured at its official cutoff;
+  odds captured afterward. Obtain genuine earlier raw if available.
+- Wakamatsu: the new adapter calls the pinned existing run_pipeline and supplies
+  verified tide through the existing publish_v3 provider argument in an isolated
+  process. Missing/late/stale tide rejects staging, and an unavailable target
+  v3 is an error. Existing ZIP lacks a validated tide payload with fetchedAt.
+  Unit tested with fake publisher; not yet run against complete model/DB.
+- The new one-shot Linux wrapper performs a pinned sparse partial clone,
+  installs the existing dependency list plus LightGBM/psutil (same as Phase 2),
+  checks the original archive and invokes strict full replay. No upload, no VPS
+  interaction, no deployment. Run from a Linux/WSL machine that can fetch
+  large GitHub blobs:
+  `bash scripts/phase3_full_linux.sh /path/to/cloudflare_migration_additional_20261216.zip /path/to/new-work-dir`
+  Only phase3-replay-report.json and replay.log are needed for review; preserve
+  the full local work directory for cheap retries. An exit code of one is a
+  valid validation failure report, not an instruction to alter any coefficients.
+- Existing incomplete environment cannot fetch large binary models/DBs for
+  Ashiya, Heiwajima, Toda, Wakamatsu and Tokoname or install CatBoost/LightGBM.
+  Do not fill them with substitutes.
+- 19 Python tests and 12 Node assertions pass; no runtime deployment.
