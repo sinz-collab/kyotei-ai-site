@@ -1,0 +1,34 @@
+// Read-only projection of independently captured official source evidence.
+const origin="https://cloudflare-auth-test.kyotei-ai-site.pages.dev";
+const json=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store","Access-Control-Allow-Origin":origin,"X-Content-Type-Options":"nosniff"}});
+const six=xs=>Array.isArray(xs)&&xs.length===6&&xs.map(Number).sort((a,b)=>a-b).join(",")==="1,2,3,4,5,6";
+const hash=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v))),x=>x.toString(16).padStart(2,"0")).join("");
+export async function project(record,date,race,key){
+ const {content_sha256,fetched_at,source_html_sha256,...payload}=record;
+ if(payload.schema!==1||payload.venue!=="omura"||payload.date!==date||payload.race!==race||payload.origin!=="official_venue_source"||payload.engine_ready!==false||!key.endsWith("/"+content_sha256+".json")||await hash(JSON.stringify(payload))!==content_sha256||! /^[a-f0-9]{64}$/.test(source_html_sha256??""))throw Error("evidence_integrity");
+ const fetched=Date.parse(fetched_at),cutoff=Date.parse(date+"T"+payload.deadline+":00+09:00"),updated=Date.parse(payload.source_updated_at);
+ if(![fetched,cutoff,updated].every(Number.isFinite)||fetched<cutoff-25*60000||fetched>=cutoff||updated>fetched||fetched>Date.now())throw Error("evidence_time");
+ const rows=payload.exhibition_rows?.slice(1),start=payload.start_evidence;
+ if(!six(rows?.map(r=>r[0]))||!six(start?.map(x=>x.lane))||!six(start?.map(x=>x.exhibition_course))||new Set(start.map(x=>x.player_id)).size!==6||!start.every(x=>Number.isInteger(x.player_id)&&x.player_id>=1000&&x.player_id<=9999))throw Error("evidence_identity");
+ const weather=payload.weather;
+ if(!weather||!["air_c","water_c","wave_cm","wind_mps"].every(k=>Number.isFinite(weather[k]))||!["condition","wind_direction","relative_wind"].every(k=>typeof weather[k]==="string")||weather.observation_time!==null)throw Error("weather_unverified_format");
+ const entries=rows.map(r=>{const a=start.find(x=>x.lane===Number(r[0]));if(a.st_raw!==r[1]||!r.slice(2,7).every(x=>Number.isFinite(Number(x))))throw Error("evidence_rows");return {lane:a.lane,player_id:a.player_id,exhibition_course:a.exhibition_course,start_raw:a.st_raw,exhibition_time:Number(r[2]),lap_time:Number(r[3]),turn_time:Number(r[4]),straight_time:Number(r[5]),tilt:Number(r[6])};});
+ return {date,venue:"omura",race_no:race,source:"official_venue_source",engine_ready:false,status:"verified_source_evidence",fetched_at,deadline:payload.deadline,source_updated_at:payload.source_updated_at,entries,weather:{condition:weather.condition,air_c:weather.air_c,water_c:weather.water_c,wave_cm:weather.wave_cm,wind_mps:weather.wind_mps,wind_direction:weather.wind_direction,relative_wind:weather.relative_wind,observation_time:null}};
+}
+export default {async fetch(req,env){
+ if(req.method!=="GET")return json({error:"method_not_allowed"},405);
+ const m=new URL(req.url).pathname.match(/^\/source\/(\d{4}-\d{2}-\d{2})\/omura\/(0[1-9]|1[0-2])\.json$/);
+ if(!m)return json({error:"not_found"},404);
+ const [,date,race]=m,today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+ if(date!==today)return json({error:"not_found"},404);
+ try{
+   const prefix="phase3/source-captures/"+date+"/omura/"+race+"/";
+   const page=await env.SHADOW.list({prefix,limit:100});
+   if(page.truncated)return json({error:"capture_limit"},503);
+   const objects=page.objects.filter(x=>/^([a-f0-9]{64})\.json$/.test(x.key.slice(prefix.length))).sort((a,b)=>new Date(b.uploaded)-new Date(a.uploaded));
+   if(!objects.length)return json({error:"not_found"},404);
+   const object=await env.SHADOW.get(objects[0].key);
+   if(!object)return json({error:"not_found"},404);
+   return json(await project(await object.json(),date,Number(race),objects[0].key));
+ }catch{return json({error:"evidence_unverified"},503);}
+}};

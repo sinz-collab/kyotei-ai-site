@@ -2,7 +2,7 @@
 "use strict";
 const el=id=>document.getElementById(id);
 for(let i=1;i<=12;i++){const o=document.createElement("option");o.value=i;o.textContent=i+"R";el("race").append(o)}
-el("race").value="2";
+const qs=new URLSearchParams(location.search);el("venue").value=["karatsu","fukuoka","omura"].includes(qs.get("venue"))?qs.get("venue"):"omura";el("race").value=/^(?:[1-9]|1[0-2])$/.test(qs.get("race")||"")?qs.get("race"):"1";
 let seq=0;
 const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 async function refreshWeather(cfg,date,race,current,venue){
@@ -22,12 +22,31 @@ async function refreshWeather(cfg,date,race,current,venue){
   el("weatherStamp").textContent="観測表示："+w.observation_label+" ／ 取得："+new Date(d.fetched_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"});
  }catch{if(current===seq)el("weatherState").textContent="気象情報未確認（接続または通信）";}
 }
+async function refreshOmura(cfg,date,race,current){
+ const base=new URL(cfg.omuraEvidenceReader);
+ if(base.protocol!=="https:"||!/^kyotei-phase3-omura-evidence-reader\.[a-z0-9-]+\.workers\.dev$/.test(base.hostname)||base.pathname!=="/"||base.search||base.hash||base.username||base.password)throw Error("evidence config");
+ const r=await fetch(new URL("source/"+date+"/omura/"+String(race).padStart(2,"0")+".json",base),{cache:"no-store",signal:AbortSignal.timeout(10000)});
+ if(current!==seq)return;
+ if(r.status===404){el("state").textContent="公式LIVE原票：未保存";el("weatherState").textContent="未保存";return;}
+ if(!r.ok)throw Error("evidence read");
+ const d=await r.json();
+ if(current!==seq)return;
+ if(d.status!=="verified_source_evidence"||d.engine_ready!==false||d.date!==date||d.venue!=="omura"||d.race_no!==race||d.entries?.length!==6)throw Error("evidence identity");
+ for(const a of d.entries){const tr=document.createElement("tr");for(const v of [a.lane,a.player_id,a.exhibition_course,a.start_raw,a.exhibition_time,a.tilt,a.lap_time,a.turn_time,a.straight_time]){const td=document.createElement("td");td.textContent=String(v??"—");tr.append(td)}el("rows").append(tr)}
+ el("tablewrap").hidden=false;el("state").textContent="公式LIVE原票6艇分取得済み（予想未接続）";
+ const fmt=x=>new Date(x).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"});
+ el("stamp").textContent="公式更新："+fmt(d.source_updated_at)+" ／ Cloudflare取得："+fmt(d.fetched_at)+" ／ 締切："+d.deadline;
+ const w=d.weather;el("weatherState").textContent="公式気象情報（観測時刻未確認・予想未使用）";
+ el("weatherValues").textContent=w.condition+" ／ "+w.wind_direction+" "+w.relative_wind+" "+w.wind_mps+"m/s ／ 波高 "+w.wave_cm+"cm ／ 気温 "+w.air_c+"℃ ／ 水温 "+w.water_c+"℃";
+ el("weatherStamp").textContent="取得："+fmt(d.fetched_at);
+}
 async function refresh(){
  const current=++seq,race=Number(el("race").value),date=today(),venue=el("venue").value;
  el("weatherState").textContent="確認中";el("weatherValues").textContent="";el("weatherStamp").textContent="";
  el("state").textContent="確認中";el("stamp").textContent="";el("tablewrap").hidden=true;el("rows").replaceChildren();
  try{
  const cfg=await fetch("./cloudflare-reader-config.json",{cache:"no-store",signal:AbortSignal.timeout(10000)}).then(r=>{if(!r.ok)throw Error("config");return r.json()});
+ if(venue==="omura"){await refreshOmura(cfg,date,race,current);return;}
  if(["karatsu","fukuoka"].includes(venue))void refreshWeather(cfg,date,race,current,venue);else el("weatherState").textContent="この会場の気象情報は未接続";
  const base=new URL(cfg.multiReader);
  if(base.protocol!=="https:"||!/^kyotei-shadow-multi-reader\.[a-z0-9-]+\.workers\.dev$/.test(base.hostname)||base.pathname!=="/"||base.search||base.hash||base.username||base.password)throw Error("config");

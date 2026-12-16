@@ -3,5 +3,6 @@
   "mode": "bounded_pilot",
   "source": "cloudflare",
   "weatherReader": "https://kyotei-shadow-weather-reader.sinz1981.workers.dev/",
-  "multiReader": "https://kyotei-shadow-multi-reader.sinz1981.workers.dev/"
+  "multiReader": "https://kyotei-shadow-multi-reader.sinz1981.workers.dev/",
+  "omuraEvidenceReader": "https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/"
 }
