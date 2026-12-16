@@ -1,0 +1,99 @@
+name: Phase 3 five-venue independent morning pilot
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'scripts/phase3_five_morning.py'
+      - '.github/workflows/cloudflare-five-venue-morning.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: phase3-five-morning-validation
+  cancel-in-progress: false
+jobs:
+  morning:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines
+            scripts
+            data/player_course_6m
+            data/venues/biwako/db
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the existing Python environment
+        run: |
+          python -m pip install -r engine/automation/requirements.txt lightgbm==4.6.0
+          python -m playwright install --with-deps chromium
+      - name: Independent acquisition and candidate generation
+        run: |
+          python scripts/phase3_five_morning.py --engine-root engine             --work "$RUNNER_TEMP/phase3-morning" --output "$RUNNER_TEMP/phase3-preview"
+      - name: Preserve validation report and independent morning inputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-five-morning
+          path: |
+            ${{ runner.temp }}/phase3-morning/report.json
+            ${{ runner.temp }}/phase3-morning/*-morning-input.json
+            ${{ runner.temp }}/phase3-preview/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Publish only verified new morning data to the validation branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/cloudflare-auth-test
+          python - "$RUNNER_TEMP/phase3-preview" "$RUNNER_TEMP/phase3-morning/report.json" <<'PY'
+          import datetime as dt, json, pathlib, shutil, sys
+          from zoneinfo import ZoneInfo
+          src=pathlib.Path(sys.argv[1]); report=json.loads(pathlib.Path(sys.argv[2]).read_text())
+          manifest=json.loads((src/"manifest.json").read_text())
+          now=dt.datetime.now(ZoneInfo("Asia/Tokyo"))
+          if manifest["date"] != now.date().isoformat():
+              raise SystemExit("date changed during run")
+          ready={slug for slug,state in report["venues"].items() if state["status"]=="morning_candidate_ready"}
+          if not ready:
+              print("No eligible morning candidates; leave preview untouched.")
+              raise SystemExit(0)
+          root=pathlib.Path("cloudflare-data")
+          if (root/"manifest.json").exists() and json.loads((root/"manifest.json").read_text()).get("date")==manifest["date"]:
+              raise SystemExit("same-day preview already exists; refuse overwrite")
+          for entry in manifest["venues"]:
+              if entry["slug"] not in ready:
+                  if entry.get("open") or entry.get("dataPath"):
+                      raise SystemExit("unexpected candidate")
+                  continue
+              cutoff=dt.datetime.strptime(manifest["date"]+" "+entry["firstDeadline"],"%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Tokyo"))
+              if now>=cutoff:
+                  raise SystemExit("candidate became late; refuse publication")
+              for key in ("dataPath","latestPath"):
+                  rel=pathlib.Path(entry[key])
+                  if rel.parts[:2]!=("venues",entry["slug"]) or len(rel.parts)!=3:
+                      raise SystemExit("bad path")
+                  target=root/rel
+                  target.parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copyfile(src/rel,target)
+          shutil.copyfile(src/"manifest.json",root/"manifest.json")
+          PY
+          git add cloudflare-data/manifest.json cloudflare-data/venues 2>/dev/null || {
+            test ! -e cloudflare-data/manifest.json && exit 0
+            exit 1
+          }
+          git diff --cached --quiet && exit 0
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git commit -m "Phase 3: independently acquired morning preview"
+          git push origin HEAD:refs/heads/cloudflare-auth-test
