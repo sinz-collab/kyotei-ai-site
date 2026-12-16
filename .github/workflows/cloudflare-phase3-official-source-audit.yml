@@ -1,0 +1,36 @@
+name: Phase 3 official archive source equivalence audit
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'scripts/phase3_motor_source_audit.py'
+      - 'scripts/phase3_motor_reference_hashes.json'
+      - '.github/workflows/cloudflare-phase3-official-source-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: engine
+          persist-credentials: false
+          sparse-checkout: data/player_course_6m
+      - name: Compare only pre-date official result rows
+        run: |
+          python3 scripts/phase3_motor_source_audit.py \
+            --db engine/data/player_course_6m/player_course_6m.sqlite \
+            --reference scripts/phase3_motor_reference_hashes.json \
+            --output audit-result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase3-official-source-audit
+          path: audit-result.json
+          retention-days: 7
