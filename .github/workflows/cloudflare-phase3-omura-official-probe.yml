@@ -35,7 +35,7 @@ jobs:
           fi
           [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
           echo "::add-mask::$CF_ACCOUNT"
-          worker=kyotei-phase3-omura-source-probe
+          worker="kyotei-phase3-omura-probe-$GITHUB_RUN_ID"
           root="$api/accounts/$CF_ACCOUNT/workers/scripts/$worker"
           tmp=$(mktemp -d)
           nonce=$(openssl rand -hex 32)
@@ -59,7 +59,11 @@ jobs:
           fi
           for case in '20261215 12' "$(TZ=Asia/Tokyo date +%Y%m%d) 1"; do
             read -r date race <<< "$case"
-            code=$(curl -sS --max-time 30 -H "x-phase3-key: $nonce" -o "$tmp/source.json" -w '%{http_code}' "https://$worker.$sub.workers.dev/?date=$date&race=$race" || true)
+            for attempt in $(seq 1 3); do
+              code=$(curl -sS --max-time 30 -H "x-phase3-key: $nonce" -o "$tmp/source.json" -w '%{http_code}' "https://$worker.$sub.workers.dev/?date=$date&race=$race" || true)
+              [[ "$code" != 404 ]] && break
+              sleep 3
+            done
             if jq -e . "$tmp/source.json" >/dev/null 2>&1; then
               jq -c --arg http "$code" '. + {worker_http:$http}' "$tmp/source.json" | tee -a omura-source-probe.ndjson
             else
