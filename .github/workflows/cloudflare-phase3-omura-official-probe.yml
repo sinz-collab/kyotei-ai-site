@@ -47,6 +47,16 @@ jobs:
           curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "worker.mjs=@$tmp/worker.mjs;type=application/javascript+module" "$root" | jq -e '.success == true' >/dev/null
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success == true' >/dev/null
           sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          ready=false
+          for i in $(seq 1 15); do
+            code=$(curl -sS --max-time 5 -o "$tmp/ready.json" -w '%{http_code}' "https://$worker.$sub.workers.dev/" || true)
+            if [[ "$code" == 401 ]] && jq -e '.error=="unauthorized"' "$tmp/ready.json" >/dev/null 2>&1; then ready=true; break; fi
+            sleep 3
+          done
+          if [[ "$ready" != true ]]; then
+            echo "Worker readiness failed: HTTP $code"
+            exit 1
+          fi
           for case in '20261215 12' "$(TZ=Asia/Tokyo date +%Y%m%d) 1"; do
             read -r date race <<< "$case"
             code=$(curl -sS --max-time 30 -H "x-phase3-key: $nonce" -o "$tmp/source.json" -w '%{http_code}' "https://$worker.$sub.workers.dev/?date=$date&race=$race" || true)
