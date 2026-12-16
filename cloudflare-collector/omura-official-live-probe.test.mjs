@@ -39,4 +39,8 @@ const startRows=Array.from({length:6},(_,i)=>'<tr><td>'+(i+1)+'</td><td><a href=
 const start=inspectStart("<table>"+startHeader+startRows+"</table>","20261216",1);
 assert.equal(start.entries_complete,true);assert.equal(start.entries[0].exhibition_course,6);
 assert.equal(inspectStart("<table>"+startHeader+startRows.replace("4000","4001")+"</table>","20261216",1).entries_complete,false);
+const joinedProbe={...probe,date_label:null,card_player_ids:start.entries.map(x=>x.player_id),start_evidence:{...start,day_navigation_verified:true}};
+assert.equal(admitSourceCapture(joinedProbe,now).state,"ready_evidence_only");
+assert.equal(admitSourceCapture({...joinedProbe,card_player_ids:[]},now).state,"pending_identity");
+assert.equal(admitSourceCapture({...joinedProbe,date_label:"2026年12月15日の出走表"},now).state,"pending_identity");
 console.log("Omura official source and evidence tests passed");

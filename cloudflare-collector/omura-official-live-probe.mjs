@@ -52,7 +52,15 @@ export function admitSourceCapture(probe,now=new Date()){
  if(!Number.isFinite(observed.getTime())||observed>now||day(observed)!==jst)return {state:"unverified_capture_time"};
  const id=probe.date_label?.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
  const chosen=(probe.selected??[]).map(x=>Number(x.match(/>\s*(\d{1,2})R\s*<\/option>/)?.[1])).filter(Number.isFinite);
- if(!id||id[1]+id[2].padStart(2,"0")+id[3].padStart(2,"0")!==date||!chosen.length||chosen.some(n=>n!==probe.race))return {state:"pending_identity"};
+ const explicitDate=id?id[1]+id[2].padStart(2,"0")+id[3].padStart(2,"0"):null;
+ const start=probe.start_evidence;
+ const stValue=value=>{
+   const str=String(value).normalize("NFKC").trim();
+   return /^[FL]?(?:0?\.\d{2}|\d{1,2})$/.test(str)?(str[0]==="F"||str[0]==="L"?str[0]:"")+str.replace(/^[FL]/,"").replace(/^0(?=\.)/,""):null;
+ };
+ const joined=!!start?.entries_complete&&start.day_navigation_verified&&start.requested_race===probe.race&&
+   start.entries.every(e=>probe.card_player_ids?.includes(e.player_id)&&probe.exhibition_rows?.slice(1).some(r=>Number(r[0])===e.lane&&stValue(r[1])!==null&&stValue(r[1])===stValue(e.st_raw)));
+ if((explicitDate&&explicitDate!==date)||(!explicitDate&&!joined)||!chosen.length||chosen.some(n=>n!==probe.race))return {state:"pending_identity"};
  if(!probe.exhibition_values_present||!probe.weather)return {state:"pending_data"};
  const d=probe.deadline_label?.match(/(\d{1,2}):(\d{2})/),u=probe.update_label?.match(/(\d{1,2}):(\d{2})/);
  if(!d||!u)return {state:"pending_time_labels"};
@@ -61,7 +69,7 @@ export function admitSourceCapture(probe,now=new Date()){
  if(!Number.isFinite(cutoff)||!Number.isFinite(updated)||updated>=cutoff||updated>observed.getTime())return {state:"unverified_source_times"};
  if(observed.getTime()<cutoff-25*60000)return {state:"outside_capture_window"};
  if(observed.getTime()>=cutoff||now.getTime()>=cutoff)return {state:"cutoff_passed"};
- return {state:"ready_evidence_only",payload:{schema:1,venue:"omura",date:jst,race:probe.race,source:probe.source,deadline:d[1].padStart(2,"0")+":"+d[2],source_updated_at:new Date(updated).toISOString(),exhibition_rows:probe.exhibition_rows,weather:probe.weather,origin:"official_venue_source",engine_ready:false,blockers:["registration_and_course_not_verified","weather_observation_time_unknown","race_conditions_not_verified"]}};
+ return {state:"ready_evidence_only",payload:{schema:1,venue:"omura",date:jst,race:probe.race,source:probe.source,deadline:d[1].padStart(2,"0")+":"+d[2],source_updated_at:new Date(updated).toISOString(),exhibition_rows:probe.exhibition_rows,weather:probe.weather,origin:"official_venue_source",start_evidence:joined?start.entries:null,identity_basis:explicitDate?"explicit_date_label":"official_start_day_navigation_plus_six_ids_and_st",engine_ready:false,blockers:["registration_and_course_not_verified","weather_observation_time_unknown","race_conditions_not_verified"]}};
 }
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");
 export async function storeSourceCapture(bucket,probe,html,now=new Date()){
@@ -130,6 +138,17 @@ export default {async fetch(request,env){
    const probe={source,date,race,http:r.status,wall_ms:Date.now()-start,html_chars:html.length,...inspectOmura(html),fetched_at:new Date().toISOString(),diagnostic_only:true};
    if(u.pathname==="/capture"){
       if(!env.SHADOW)return json({error:"capture_binding_missing"},503);
+      // On the current-day view the date heading is omitted. Corroborate it
+      // against the official date-specific start page, all six racers and ST.
+      const startUrl="https://omurakyotei.jp/yosou/start.php?day="+date+"&race="+String(race).padStart(2,"0");
+      const sr=await fetch(startUrl,{redirect:"manual",signal:AbortSignal.timeout(12000)});
+      if(sr.ok){
+        const startHtml=await sr.text();
+        if(startHtml.length<=400000){
+          probe.start_evidence=inspectStart(startHtml,date,race);
+          probe.card_player_ids=[...new Set([...html.matchAll(/toban=(\d{4})/g)].map(m=>Number(m[1])))];
+        }
+      }
       return json({...probe,capture:await storeSourceCapture(env.SHADOW,probe,html)});
    }
    return json(probe);
