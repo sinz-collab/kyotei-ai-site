@@ -13,10 +13,10 @@ export function planLive(manifest,now){
   if(v.date!==date||v.open!==true){skipped.push({venue,reason:"closed_or_unverified"});continue;}
   const deadlines=(v.deadlines??[]).map(d=>({race:d.race,deadline:d.deadline,minute:minutes(d.deadline)}));
   if(deadlines.length!==12||deadlines.some(d=>d.minute===null)||deadlines.map(d=>d.race).sort((a,b)=>a-b).join(",")!=="1,2,3,4,5,6,7,8,9,10,11,12"||deadlines.some((d,i)=>i>0&&d.minute<=deadlines[i-1].minute)){skipped.push({venue,reason:"schedule_unverified"});continue;}
-  // Start at 45 minutes before first deadline. Only upcoming races; no post-deadline exhibition polling.
+  // Start at 25 minutes before first deadline. Only upcoming races; no post-deadline exhibition polling.
   const next=deadlines.find(d=>d.minute>minute);
   if(!next){skipped.push({venue,reason:"all_deadlines_passed"});continue;}
-  if(next.minute-minute>45){skipped.push({venue,reason:"outside_window"});continue;}
+  if(next.minute-minute>25){skipped.push({venue,reason:"outside_window"});continue;}
   jobs.push({venue,date,race_no:next.race,deadline:next.deadline});
  }
  return {date,hhmm,jobs,skipped};

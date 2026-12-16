@@ -24,3 +24,12 @@ const cancelled={...revised,deadlines:revised.deadlines.map((r,i)=>i===11?{...r,
 assert.equal(planRefresh(manifest,at("20:40"),{wakamatsu:cancelled}).jobs.length,0);
 assert.equal(reconcileSchedule(done,{...revised,fetched_at:at("20:55").toISOString()}).accepted,false);
 console.log("Dynamic deadline management: 14 assertions passed");
+
+// Schedule refresh can start earlier, but LIVE collection starts at T-25.
+assert.equal(selectAfterRefresh(base,at("14:34"),{refreshSucceeded:true}).action,"refresh_only");
+assert.equal(selectAfterRefresh(base,at("14:35"),{refreshSucceeded:true}).action,"collect");
+
+// Check static planner matches the live collection boundary.
+const {planLive}=await import("./live-plan.mjs");
+assert.equal(planLive(manifest,at("14:34")).jobs.length,0);
+assert.equal(planLive(manifest,at("14:35")).jobs.length,1);

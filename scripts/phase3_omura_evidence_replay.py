@@ -59,7 +59,9 @@ def documents(evidence, morning, commit_time):
     require(ids(rows) == ids(row["racers"]), "morning/live identity mismatch")
     require(sorted(x["exhibition_course"] for x in rows) == list(range(1, 7)), "invalid exhibition courses")
     weather = evidence["weather"]
-    require(weather["observation_time"] is None, "unexpected weather evidence revision")
+    # Observation time is optional; source update and fetch times remain mandatory.
+    if weather.get("observation_time") is not None:
+        require(timestamp(weather["observation_time"]) <= fetched, "future weather observation")
     for k in ("condition", "wind_direction", "relative_wind"):
         require(isinstance(weather[k], str) and weather[k].strip(), "invalid weather text")
     for k in ("air_c", "water_c", "wave_cm", "wind_mps"):
@@ -84,6 +86,9 @@ def documents(evidence, morning, commit_time):
               "wind_speed": weather["wind_mps"], "wind_direction": weather["wind_direction"],
               "wave_height": weather["wave_cm"], "air_temperature": weather["air_c"],
               "water_temperature": weather["water_c"]}
+    for safety in ("stabilizer", "shortened_laps"):
+        if type(evidence.get(safety)) is bool:
+            direct[safety] = evidence[safety]
     common = {"date": DATE, "venue": "omura", "race_no": RACE, "deadline": row["deadline"],
               "source": "official_venue_source", "fetched_at": evidence["fetched_at"],
               "trigger": "validation_replay", "diagnostic_only": True, "complete": True}
@@ -128,7 +133,7 @@ def main():
               "morning_commit": MORNING_COMMIT, "date": DATE, "race": RACE, "identity_verified": True,
               "cutoff_verified": True, "guard_negative_tests_passed": 3,
               "engine_applied": applied, "forecast_changed": changed, "passed": passed,
-              "missing": ["weather_observation_time", "stabilizer", "shortened_laps", "numeric_wind_direction_mapping", "odds"],
+              "missing": [k for k in ("stabilizer", "shortened_laps") if type(evidence.get(k)) is not bool] + ["numeric_wind_direction_mapping", "odds"],
               "original_sum": "not present in existing VPS Omura raw schema; unchanged engine uses measured ranks",
               "metrics": [{k:v for k,v in m.items() if k not in ("stdout","stderr")} for m in metrics]}
     print(json.dumps(report, ensure_ascii=False), flush=True)

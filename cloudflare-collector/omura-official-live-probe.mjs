@@ -16,6 +16,29 @@ export function inspectWeather(section){
  const [label,condition,air,water,wave,relative,direction,speed]=candidates[0];
  return {weather_label:label,weather:{condition:condition.trim(),air_c:Number(air),water_c:Number(water),wave_cm:Number(wave),relative_wind:relative.trim(),wind_direction:direction.trim(),wind_mps:Number(speed),observation_time:null}};
 }
+// Only the current race's complete, recognized official section may establish absence.
+export function inspectRaceConditions(html, verifiedSection){
+ if(!verifiedSection)return null;
+ const clean=html.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>/gi," ");
+ const headings=[...clean.matchAll(/<h1\b[^>]*\bid=["']cyokuzen["'][^>]*>[\s\S]*?<\/h1>/gi)];
+ if(headings.length!==1)return null;
+ const tail=clean.slice(headings[0].index);
+ const end=tail.search(/<h[1-3]\b[^>]*>\s*全国コース別成績\s*<\/h[1-3]>/i);
+ if(end<0)return null;
+ const visible=s=>compact(s.replace(/<(?:img|span|div)\b[^>]*\b(?:alt|title)=["\']([^"\']*(?:安定板|周回短縮)[^"\']*)["\'][^>]*>/gi," $1 ")).normalize("NFKC");
+ const section=visible(tail.slice(0,end));
+ if(!/締切時刻/.test(section)||!section.includes("記者の直前予想")||!section.includes("部品交換"))return null;
+ const flag=(term,negative,positive)=>{
+   if(negative.test(section))return positive.test(section.replace(negative,""))?null:false;
+   if(positive.test(section))return true;
+   // Ambiguous or outside-section references require manual verification, not a false value.
+   if(term.test(visible(clean)))return null;
+   return false;
+ };
+ const stabilizer=flag(/安定板/,/安定板\s*(?:非使用|不使用|使用なし|なし|使用しない)/,/安定板\s*(?:を\s*)?(?:使用|装着)/);
+ const shortened_laps=flag(/周回短縮|2\s*周(?:レース|回)/,/周回短縮\s*(?:なし|解除|しない)/,/周回短縮|2\s*周(?:レース|回)/);
+ return {stabilizer,shortened_laps,basis:"official_current_race_section"};
+}
 export function inspectOmura(html){
  const normalized = s => compact(s).normalize("NFKC").replace(/\s/g,"");
  const date = compact(html).match(/20\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*の出走表/)?.[0]??null;
@@ -37,10 +60,11 @@ export function inspectOmura(html){
  const deadline=lastMatch(before,/締切時刻\s*[:：]?\s*\d{1,2}:\d{2}/g);
  const update=lastMatch(before,/更新時間\s*[:：]?\s*\d{1,2}:\d{2}/g);
  const complete=!!found&&found.lanes.length===6&&new Set(found.lanes.map(row=>normalized(row[0]))).size===6&&found.lanes.every(row=>/^(?:F|L)?(?:0?\.\d{2}|\d{1,2})$/.test(normalized(row[1]))&&row.slice(2,6).every(cell=>/^\d+\.\d+$/.test(normalized(cell))));
+ const weather=inspectWeather(after);
  return {date_label:date,selected,has_exhibition_section:html.includes("直前予想・展示情報"),
          matching_tables:matches.length,exhibition_rows:found?.rows??[],exhibition_values_present:complete,
          deadline_label:deadline,update_label:update,
-         ...inspectWeather(after)};
+         ...weather,race_conditions:inspectRaceConditions(html,complete&&!!deadline&&!!update&&!!weather.weather)};
 }
 
 // Source evidence only; never writes job or prediction namespaces.
@@ -69,7 +93,7 @@ export function admitSourceCapture(probe,now=new Date()){
  if(!Number.isFinite(cutoff)||!Number.isFinite(updated)||updated>=cutoff||updated>observed.getTime())return {state:"unverified_source_times"};
  if(observed.getTime()<cutoff-25*60000)return {state:"outside_capture_window"};
  if(observed.getTime()>=cutoff||now.getTime()>=cutoff)return {state:"cutoff_passed"};
- return {state:"ready_evidence_only",payload:{schema:1,venue:"omura",date:jst,race:probe.race,source:probe.source,deadline:d[1].padStart(2,"0")+":"+d[2],source_updated_at:new Date(updated).toISOString(),exhibition_rows:probe.exhibition_rows,weather:probe.weather,origin:"official_venue_source",start_evidence:joined?start.entries:null,identity_basis:explicitDate?"explicit_date_label":"official_start_day_navigation_plus_six_ids_and_st",engine_ready:false,blockers:["registration_and_course_not_verified","weather_observation_time_unknown","race_conditions_not_verified"]}};
+ return {state:"ready_evidence_only",payload:{schema:1,venue:"omura",date:jst,race:probe.race,source:probe.source,deadline:d[1].padStart(2,"0")+":"+d[2],source_updated_at:new Date(updated).toISOString(),exhibition_rows:probe.exhibition_rows,weather:probe.weather,race_conditions:joined?probe.race_conditions??null:null,origin:"official_venue_source",start_evidence:joined?start.entries:null,identity_basis:explicitDate?"explicit_date_label":"official_start_day_navigation_plus_six_ids_and_st",engine_ready:false,blockers:["registration_and_course_not_verified",...(joined&&typeof probe.race_conditions?.stabilizer==="boolean"&&typeof probe.race_conditions?.shortened_laps==="boolean"?[]:["race_conditions_not_verified"])]}};
 }
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");
 export async function storeSourceCapture(bucket,probe,html,now=new Date()){

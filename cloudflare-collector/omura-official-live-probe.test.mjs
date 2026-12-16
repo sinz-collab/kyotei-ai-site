@@ -44,3 +44,11 @@ assert.equal(admitSourceCapture(joinedProbe,now).state,"ready_evidence_only");
 assert.equal(admitSourceCapture({...joinedProbe,card_player_ids:[]},now).state,"pending_identity");
 assert.equal(admitSourceCapture({...joinedProbe,date_label:"2026年12月15日の出走表"},now).state,"pending_identity");
 console.log("Omura official source and evidence tests passed");
+
+// New captures distinguish verified absent notices from failed or ambiguous parsing.
+const racePage='<h1 id="cyokuzen">直前予想・展示情報</h1>締切時刻 14:58 更新時間:14:40<table class="data chokuzen">'+header+rows+'</table>'+section+'<h1>全国コース別成績</h1>';
+assert.deepEqual(inspectOmura(racePage).race_conditions,{stabilizer:false,shortened_laps:false,basis:"official_current_race_section"});
+assert.deepEqual(inspectOmura(racePage.replace("締切時刻","安定板使用 周回短縮 締切時刻")).race_conditions,{stabilizer:true,shortened_laps:true,basis:"official_current_race_section"});
+assert.equal(inspectOmura(racePage.replace('id="cyokuzen"','id="unknown"')).race_conditions,null);
+assert.equal(inspectOmura("安定板使用"+racePage).race_conditions.stabilizer,null);
+assert.equal(inspectOmura(racePage.replace("締切時刻","安定板使用なし 周回短縮なし 締切時刻")).race_conditions.stabilizer,false);

@@ -35,6 +35,6 @@ export function selectAfterRefresh(schedule,now,{refreshSucceeded=false}={}){
  const m=minute(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(now));
  const next=schedule.deadlines.find(r=>!terminal(r.status)&&r.status!=="closed"&&minute(r.deadline)>m);
  if(!next)return {action:"refresh_only",reason:"await_terminal_or_revision"};
- if(minute(next.deadline)-m>45)return {action:"refresh_only",reason:"outside_window"};
+ if(minute(next.deadline)-m>25)return {action:"refresh_only",reason:"outside_window"};
  return {action:"collect",venue:schedule.venue,date,race_no:next.race,deadline:next.deadline};
 }
