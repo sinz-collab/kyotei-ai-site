@@ -107,4 +107,9 @@ jobs:
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git commit -m "Phase 3: independent official card preview"
+          # An unrelated validation commit may arrive while we collect cards.
+          # Rebase only when the intended publication inputs and code are unchanged.
+          git fetch origin refs/heads/cloudflare-auth-test
+          git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- cloudflare-data scripts/phase3_five_morning.py .github/workflows/cloudflare-five-venue-morning.yml
+          git rebase FETCH_HEAD
           git push origin HEAD:refs/heads/cloudflare-auth-test
