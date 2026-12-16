@@ -41,7 +41,7 @@ export function inspectRaceConditions(html, verifiedSection){
  const shortened_laps=flag(/周回短縮|2\s*周(?:レース|回)/,/周回短縮\s*(?:なし|解除|しない)/,/周回短縮|2\s*周(?:レース|回)/);
  return {stabilizer,shortened_laps,basis:"official_current_race_section"};
 }
-export function inspectOmura(html,nativeTable=null){
+export function inspectOmura(html,nativeTable=null,{deferConditions=false}={}){
  const normalized = s => s.normalize("NFKC").replace(/\s/g,"");
  const date = html.includes("の出走表")?(compact(html).match(/20\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*の出走表/)?.[0]??null):null;
  const selected=[...html.matchAll(/<option\b[^>]*selected[^>]*>[\s\S]*?<\/option>/gi)].map(m=>m[0].slice(0,240)).slice(-5);
@@ -69,7 +69,7 @@ export function inspectOmura(html,nativeTable=null){
  return {date_label:date,selected,has_exhibition_section:html.includes("直前予想・展示情報"),
          matching_tables:matches.length,exhibition_rows:found?.rows??[],exhibition_values_present:complete,
          deadline_label:deadline,update_label:update,
-         ...weather,race_conditions:inspectRaceConditions(html,complete&&!!deadline&&!!update&&!!weather.weather)};
+         ...weather,race_conditions:deferConditions?null:inspectRaceConditions(html,complete&&!!deadline&&!!update&&!!weather.weather)};
 }
 
 // Source evidence only; never writes job or prediction namespaces.

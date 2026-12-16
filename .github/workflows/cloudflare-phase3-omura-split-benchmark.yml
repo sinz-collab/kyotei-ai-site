@@ -1,0 +1,141 @@
+name: Phase 3 Omura split parser benchmark
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'cloudflare-collector/omura-split-benchmark.mjs'
+      - '.github/workflows/cloudflare-phase3-omura-split-benchmark.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3-omura-official-probe
+  cancel-in-progress: false
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node cloudflare-collector/omura-official-live-probe.test.mjs
+      - name: Compare exact archived HTML on Cloudflare
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-phase3-omura-split-$GITHUB_RUN_ID"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          created=0
+          tail_id=
+          observer=
+          cleanup(){
+            if [[ -n "$observer" ]]; then kill "$observer" 2>/dev/null || true; fi
+            if [[ -n "$tail_id" ]]; then curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/tails/$tail_id" >/dev/null || true; fi
+            if [[ "$created" == 1 ]]; then curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" | jq -e '.success == true' >/dev/null || echo 'ERROR: benchmark cleanup failed'; fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          cp cloudflare-collector/{omura-split-benchmark,omura-official-live-probe}.mjs "$tmp/"
+          jq -n --arg key "$key" '{main_module:"omura-split-benchmark.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$tmp/metadata.json"
+          echo "Deploy benchmark worker"
+          curl -fsS --retry 2 --retry-delay 2 --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "omura-split-benchmark.mjs=@$tmp/omura-split-benchmark.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" "$root" | jq -e '.success == true' >/dev/null
+          created=1
+          echo "Enable private-key protected benchmark endpoint"
+          curl -fsS --retry 2 --retry-delay 2 --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success == true' >/dev/null
+          echo "Resolve worker subdomain"
+          sub=$(curl -fsS --retry 2 --retry-delay 2 --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          base="https://$name.$sub.workers.dev"
+          ready=false
+          for i in $(seq 1 15); do
+            code=$(curl -sS --max-time 5 -o "$tmp/ready" -w '%{http_code}' "$base/" || true)
+            if [[ "$code" == 401 ]]; then ready=true; break; fi
+            sleep 3
+          done
+          [[ "$ready" == true ]]
+          echo "Connect diagnostic tail"
+          curl -fsS --retry 2 --retry-delay 2 --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/tails" > "$tmp/tail.json"
+          tail_id=$(jq -er '.result.id' "$tmp/tail.json")
+          tail_url=$(jq -er '.result.url' "$tmp/tail.json")
+          echo "::add-mask::$tail_id"
+          echo "::add-mask::$tail_url"
+          TAIL_URL="$tail_url" timeout 150s node --input-type=module -e '
+            const ws=new WebSocket(process.env.TAIL_URL,"trace-v1"),ids=new Set();
+            ws.onopen=()=>console.log("READY");
+            ws.onmessage=async e=>{
+              try{
+                const j=JSON.parse(typeof e.data==="string"?e.data:await e.data.text());
+                for(const l of j.logs??[]){
+                  if(l.message?.[0]!=="omura-parser-bench")continue;
+                  const m=JSON.parse(l.message[1]);ids.add(m.id);
+                  console.log(JSON.stringify({...m,cpu_ms:j.cpuTime??null,wall_ms:j.wallTime??null,outcome:j.outcome}));
+                }
+                if(ids.size>=12){ws.close();process.exit(0);}
+              }catch{}
+            };
+            ws.onerror=()=>process.exit(2);ws.onclose=()=>process.exit(2);
+          ' > "$tmp/metrics" 2>&1 &
+          observer=$!
+          for i in $(seq 1 15); do grep -q '^READY' "$tmp/metrics" && break; sleep 1; done
+          grep -q '^READY' "$tmp/metrics"
+          # An edge 404/5xx must not invalidate the comparison prematurely.
+          # Retries are bounded and every final failure shows its diagnostic.
+          request(){
+            local dest="$1"; shift
+            local code
+            for attempt in 1 2 3 4; do
+              code=$(curl -sS --max-time 25 -H "x-phase3-key: $key" -o "$dest" -w '%{http_code}' "$@" || true)
+              echo "HTTP $code attempt $attempt"
+              if [[ "$code" == 200 ]]; then return 0; fi
+              jq -r '.error // empty' "$dest" 2>/dev/null | head -c 200 || true
+              if [[ "$code" != 404 && "$code" != 429 && "$code" != 5* && "$code" != 000 ]]; then return 1; fi
+              sleep "$attempt"
+            done
+            return 1
+          }
+          ok=1
+          for case in '20261215 12 a' '20261216 1 b' '20261216 10 c'; do
+            read -r date race label <<< "$case"
+            query="date=$date&race=$race"
+            echo "Fetch archived case $label"
+            request "$tmp/$label.html" "$base/snapshot?$query"
+            request "$tmp/$label-start.html" "$base/snapshot?$query&source=start"
+            verified=0
+            for mode in legacy card conditions start; do
+              id="$label-$mode"
+              input="$tmp/$label.html"
+              if [[ "$mode" == start ]]; then input="$tmp/$label-start.html"; fi
+              echo "Benchmark $id"
+              request "$tmp/$id.json" -H 'Content-Type: application/octet-stream' --data-binary "@$input" "$base/bench?$query&mode=$mode&id=$id&verified=$verified"
+              if [[ "$mode" == card ]] && jq -e '.parsed.exhibition_values_present and (.parsed.deadline_label != null) and (.parsed.update_label != null) and (.parsed.weather != null)' "$tmp/$id.json" >/dev/null; then verified=1; fi
+            done
+            jq -S . "$tmp/$label-legacy.json" > "$tmp/$label-legacy.cmp"
+            jq -S --slurpfile c "$tmp/$label-conditions.json" '.parsed.race_conditions=$c[0].race_conditions' "$tmp/$label-card.json" > "$tmp/$label-split.cmp"
+            if cmp -s "$tmp/$label-legacy.cmp" "$tmp/$label-split.cmp" && [[ "$verified" == 1 ]] && jq -e '.start.entries_complete and .start.day_navigation_verified' "$tmp/$label-start.json" >/dev/null; then
+              echo "$label full parser output MATCH; start identity complete"
+            else
+              echo "$label MISMATCH or incomplete official archive"
+              ok=0
+            fi
+          done
+          wait "$observer" || ok=0
+          observer=
+          cat "$tmp/metrics"
+          grep '^{' "$tmp/metrics" | jq -s 'unique_by(.id)|group_by(.mode)|map({mode:.[0].mode,count:length,avg_cpu_ms:([.[].cpu_ms]|add/length),max_cpu_ms:([.[].cpu_ms]|max),all_ok:all(.outcome=="ok" and (.cpu_ms|type)=="number")})' | tee "$tmp/summary.json"
+          jq -e 'length==4 and all(.count==3 and .all_ok)' "$tmp/summary.json" >/dev/null
+          [[ "$ok" == 1 ]]

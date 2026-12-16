@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {compact,inspectOmura,inspectWeather,admitSourceCapture,storeSourceCapture,inspectStart,captureOfficial} from "./omura-official-live-probe.mjs";
+import {inspectRaceConditions,compact,inspectOmura,inspectWeather,admitSourceCapture,storeSourceCapture,inspectStart,captureOfficial} from "./omura-official-live-probe.mjs";
 const misleading='<table><tr><td>枠</td><td>コース別 平均ST</td></tr><tr><td>1</td><td>0.14</td></tr></table>';
 const header='<tr><th>枠</th><!--<th>選手名</th>--><th>ST</th><th>展示<br>タイム</th><th><a>一周</a></th><th>まわり足</th><th>直線</th><th>チルト</th></tr>';
 const rows=Array.from({length:6},(_,i)=>'<tr><td>'+(i+1)+'</td><td>F.12</td><td>6.83</td><td>36.70</td><td>6.13</td><td>7.20</td><td>-0.5</td></tr>').join("");
@@ -165,3 +165,11 @@ assert.equal(inspectOmura(racePage.replace("締切時刻","安定板使用なし
  const expired=await (await captureOfficial(req(),ce,co)).json();
  assert.equal(expired.capture.state,"cutoff_passed");
  console.log("Exact input checkpoint, independent invalidation, integrity and cutoff tests passed");
+
+ // Split parser must reproduce the full parser exactly, including fail-closed cases.
+ for(const h of [racePage, racePage.replace("締切時刻","安定板使用 周回短縮 締切時刻"),"安定板使用"+racePage,racePage.replace('id="cyokuzen"','id="unknown"'),racePage.replace("〖水温〗１７度",""),misleading]){
+   const p=inspectOmura(h,null,{deferConditions:true});
+   const verified=p.exhibition_values_present&&!!p.deadline_label&&!!p.update_label&&!!p.weather;
+   assert.deepEqual({...p,race_conditions:inspectRaceConditions(h,verified)},inspectOmura(h));
+ }
+ console.log("Split card/conditions equivalence passed");
