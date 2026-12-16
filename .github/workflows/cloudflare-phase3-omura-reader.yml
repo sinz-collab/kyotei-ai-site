@@ -53,6 +53,10 @@ jobs:
           done
           [[ "$code" == 200 ]]
           jq -e '.status=="verified_source_evidence" and .engine_ready==false and (.entries|length)==6' "$tmp/live.json" >/dev/null
+          hash=$(jq -er '.content_sha256 | select(test("^[a-f0-9]{64}$"))' "$tmp/live.json")
+          curl -fsS --max-time 15 "$url/source/$today/omura/01.json?sha256=$hash" -o "$tmp/exact.json"
+          cmp "$tmp/live.json" "$tmp/exact.json"
+          echo "Exact immutable R2 read verified"
           jq '{status,date,venue,race_no,fetched_at,source_updated_at,engine_ready,entries,weather}' "$tmp/live.json"
           code=$(curl -sS --max-time 10 -X POST -o /dev/null -w '%{http_code}' "$url/source/$today/omura/01.json")
           [[ "$code" == 405 ]]

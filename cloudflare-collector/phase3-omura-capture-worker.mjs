@@ -12,7 +12,7 @@ export async function runCapture(request,env,{clock=()=>new Date(),capture=env.S
  const response=await capture(request,env,{clock,onSummary:value=>{body=value;},enableCache:false});
  // The normal capture path reports the existing object: no response clone or parse.
  if(!body){try{body=await response.clone().json();}catch{body={};}}
- log("omura-phase3-collector",JSON.stringify({run_id,race,state:body.capture?.state??"fetch_failed",readback:body.capture?.readback_verified===true,timing:body.timing??null}));
+ log("omura-phase3-collector",JSON.stringify({run_id,race,state:body.capture?.state??"fetch_failed",readback:body.capture?.readback_verified===true,key:body.capture?.key??null,timing:body.timing??null}));
  return response;
 }
 export default {fetch:runCapture};

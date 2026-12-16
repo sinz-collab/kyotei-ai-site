@@ -1,6 +1,11 @@
 name: Phase 3 Omura bounded scheduled capture
 on:
   workflow_dispatch:
+    inputs:
+      engine_diagnostic:
+        description: "Automatically run unchanged Python engine after verified capture (requires same-day morning mirror)"
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -11,6 +16,8 @@ jobs:
     if: github.ref == 'refs/heads/cloudflare-auth-test'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    outputs:
+      evidence: ${{ steps.capture.outputs.evidence }}
     env:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -22,7 +29,30 @@ jobs:
           node cloudflare-collector/phase3-omura-scheduled.test.mjs
           node cloudflare-collector/omura-official-live-probe.test.mjs
           node cloudflare-collector/dynamic-deadlines.test.mjs
+          node cloudflare-collector/phase3-omura-pilot-match.test.mjs
+      - name: Check current morning mirror before live pilot
+        if: inputs.engine_diagnostic
+        run: |
+          python3 - <<'PY'
+          import datetime, hashlib, json, pathlib, re, sys
+          from zoneinfo import ZoneInfo
+          sys.path.insert(0, "scripts")
+          from phase3_shared_morning import guard
+          root=pathlib.Path("cloudflare-data")
+          date=datetime.datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+          p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          assert p["date"]==date and p["origin"]=="shared_existing_morning"
+          assert re.fullmatch(r"[0-9a-f]{40}", p["source_commit"])
+          assert p["venues"]["omura"]["status"]=="shared_morning_ready"
+          raw=(root/"venues"/"omura"/(date.replace("-","")+".json")).read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==p["venues"]["omura"]["sha256"]
+          stamp=datetime.datetime.fromisoformat(p["source_commit_time"])
+          assert stamp.tzinfo and stamp.astimezone(ZoneInfo("Asia/Tokyo")).date().isoformat()==date
+          guard(json.loads(raw),"omura",date,stamp)
+          print("Same-day immutable morning verified")
+          PY
       - name: Deploy bounded split Workers and observe correlated CPU
+        id: capture
         shell: bash
         run: |
           set -euo pipefail
@@ -91,8 +121,9 @@ jobs:
               echo "::add-mask::$id"
               echo "::add-mask::$url"
             done
-            P_URL=$(jq -er '.result.url' "$tmp/p-tail.json") C_URL=$(jq -er '.result.url' "$tmp/c-tail.json") CARD_URL=$(jq -er '.result.url' "$tmp/card-tail.json") START_URL=$(jq -er '.result.url' "$tmp/start-tail.json") CONDITIONS_URL=$(jq -er '.result.url' "$tmp/conditions-tail.json") timeout 510s node --input-type=module -e '
-              const good=Object.fromEntries(["p","c","card","start","conditions"].map(r=>[r,new Set()])),newCaptures=new Set();
+            CAPTURE_DATE="$date" P_URL=$(jq -er '.result.url' "$tmp/p-tail.json") C_URL=$(jq -er '.result.url' "$tmp/c-tail.json") CARD_URL=$(jq -er '.result.url' "$tmp/card-tail.json") START_URL=$(jq -er '.result.url' "$tmp/start-tail.json") CONDITIONS_URL=$(jq -er '.result.url' "$tmp/conditions-tail.json") timeout 510s node --input-type=module -e '
+              import {makeMatcher} from "./cloudflare-collector/phase3-omura-pilot-match.mjs";
+              const match=makeMatcher(process.env.CAPTURE_DATE);
               const sockets=[];
               for(const [role,url,marker] of [["p",process.env.P_URL,"omura-phase3-scheduled"],["c",process.env.C_URL,"omura-phase3-collector"],["card",process.env.CARD_URL,"omura-split-pipeline"],["start",process.env.START_URL,"omura-split-pipeline"],["conditions",process.env.CONDITIONS_URL,"omura-split-pipeline"]]){
                 const ws=new WebSocket(url,"trace-v1");sockets.push(ws);
@@ -102,13 +133,8 @@ jobs:
                     const records=(j.logs??[]).filter(x=>Array.isArray(x.message)&&x.message[0]===marker);
                     if(!records.length)return;
                     console.log(JSON.stringify({role,outcome:j.outcome,cpuTime:j.cpuTime??null,wallTime:j.wallTime??null,logs:records}));
-                    if(j.outcome!=="ok"||typeof j.cpuTime!=="number"||j.cpuTime>10)return;
-                    for(const x of records){
-                      const m=JSON.parse(x.message[1]),runs=role==="p"?m.runs??[]:[m];
-                      for(const r of runs){if(["card","start","conditions"].includes(role)&&r.id)good[role].add(r.id);else if(r.readback===true&&r.run_id){good[role].add(r.run_id);if(role==="c"&&r.state==="stored_evidence")newCaptures.add(r.run_id);}}
-                    }
-                    const matched=[...good.p].filter(id=>Object.values(good).every(set=>set.has(id)));
-                    if(matched.length>=2&&matched.some(id=>newCaptures.has(id))){for(const s of sockets)s.close();process.exit(0);}
+                    const selected=match(role,j.outcome,j.cpuTime,records.map(x=>JSON.parse(x.message[1])));
+                    if(selected){console.log(JSON.stringify({selected_capture:selected}));for(const s of sockets)s.close();process.exit(0);}
                   }catch{}
                 };
                 ws.onerror=()=>process.exit(2);
@@ -121,7 +147,69 @@ jobs:
               id=$(jq -er '.result.id' "$tmp/$role-tail.json")
               curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/$name/tails/$id" | jq -e '.success == true' >/dev/null || true
             done
-            if [[ "$ok" == 1 ]]; then echo 'Two matched captures: all five Workers <=10ms and new R2 evidence'; exit 0; fi
+            if [[ "$ok" == 1 ]]; then
+              selected=$(jq -cer 'select(.selected_capture != null) | .selected_capture' "$tmp/metrics.txt")
+              [[ -n "$selected" ]]
+              echo "evidence=$selected" >> "$GITHUB_OUTPUT"
+              echo 'Two matched captures: all five Workers <=10ms and new R2 evidence'
+              exit 0
+            fi
           done
           echo 'No matched pre-cutoff capture within all CPU budgets; inspect records'
           exit 1
+  engine:
+    needs: capture
+    if: github.ref == 'refs/heads/cloudflare-auth-test' && inputs.engine_diagnostic && needs.capture.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/omura
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install unchanged engine dependencies
+        run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Run SAME captured evidence through the unchanged engine (no publication)
+        env:
+          CAPTURE: ${{ needs.capture.outputs.evidence }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          date=$(jq -er '.date' <<< "$CAPTURE")
+          race=$(jq -er '.race' <<< "$CAPTURE")
+          hash=$(jq -er '.sha256' <<< "$CAPTURE")
+          key=$(jq -er '.key' <<< "$CAPTURE")
+          [[ "$date" == "$(TZ=Asia/Tokyo date +%F)" && "$race" =~ ^([1-9]|1[0-2])$ && "$hash" =~ ^[a-f0-9]{64}$ ]]
+          printf -v rr '%02d' "$race"
+          [[ "$key" == "phase3/source-captures/$date/omura/$rr/$hash.json" ]]
+          morning=$(jq -er --arg date "$date" 'select(.date==$date and .origin=="shared_existing_morning") | .source_commit' cloudflare-data/phase3-morning-provenance.json)
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsS --retry 2 --max-time 15 "https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/source/$date/omura/$rr.json?sha256=$hash" -o "$tmp/evidence.json"
+          jq -e --arg key "$key" --arg hash "$hash" '.evidence_key==$key and .content_sha256==$hash and .engine_ready==false' "$tmp/evidence.json" >/dev/null
+          python scripts/phase3_omura_evidence_replay.py --engine-root current-engine --evidence "$tmp/evidence.json" --date "$date" --morning-commit "$morning" --race "$race" --diagnostic-output "$RUNNER_TEMP/omura-diagnostic.json" | tee "$tmp/report.json"
+          python - "$tmp/evidence.json" <<'PY'
+          import datetime,json,sys
+          from zoneinfo import ZoneInfo
+          e=json.load(open(sys.argv[1])); now=datetime.datetime.now(ZoneInfo("Asia/Tokyo"))
+          cutoff=datetime.datetime.fromisoformat(e["date"]+"T"+e["deadline"]+":00+09:00")
+          fetched=datetime.datetime.fromisoformat(e["fetched_at"].replace("Z","+00:00"))
+          print(json.dumps({"capture_to_engine_complete_seconds":(now-fetched).total_seconds(),"completed_before_cutoff":now<cutoff,"publishable":False}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omura-live-engine-diagnostic-${{ github.run_id }}
+          path: ${{ runner.temp }}/omura-diagnostic.json
+          if-no-files-found: error
+          retention-days: 3

@@ -106,6 +106,7 @@ def main():
     p.add_argument("--date", default=DATE, help="JST target date")
     p.add_argument("--morning-commit", help="Immutable shared morning source commit; required for other dates")
     p.add_argument("--morning-root", type=Path, help="Shared morning mirror directory (default: cloudflare-data)")
+    p.add_argument("--diagnostic-output", type=Path, help="Optional isolated prediction JSON; never publishable")
     p.add_argument("--race", type=int, choices=range(1, 13), default=RACE)
     a = p.parse_args()
     race_no = a.race
@@ -156,6 +157,12 @@ def main():
             if m["exit_code"] != 0:
                 print(m["stderr"][-1200:])
         raise SystemExit("engine diagnostic not applied")
+    if a.diagnostic_output:
+        result = {**report, "evidence_key": evidence.get("evidence_key"),
+                  "evidence_sha256": evidence.get("content_sha256"),
+                  "source_fetched_at": evidence["fetched_at"], "deadline": evidence["deadline"],
+                  "prediction": prediction(actual, race_no)}
+        a.diagnostic_output.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)+"\n", encoding="utf-8")
 
 if __name__ == "__main__":
     main()
