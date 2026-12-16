@@ -41,13 +41,16 @@ export function inspectRaceConditions(html, verifiedSection){
  const shortened_laps=flag(/周回短縮|2\s*周(?:レース|回)/,/周回短縮\s*(?:なし|解除|しない)/,/周回短縮|2\s*周(?:レース|回)/);
  return {stabilizer,shortened_laps,basis:"official_current_race_section"};
 }
-export function inspectOmura(html){
+export function inspectOmura(html,nativeTable=null){
  const normalized = s => s.normalize("NFKC").replace(/\s/g,"");
  const date = html.includes("の出走表")?(compact(html).match(/20\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*の出走表/)?.[0]??null):null;
  const selected=[...html.matchAll(/<option\b[^>]*selected[^>]*>[\s\S]*?<\/option>/gi)].map(m=>m[0].slice(0,240)).slice(-5);
  const matches=[];
  for(const table of html.matchAll(/<table\b(?=[^>]*\bclass=["'][^"']*\bchokuzen\b)[^>]*>[\s\S]*?<\/table>/gi)){
    if(!/展示/.test(table[0])||!/まわり足|回り足/.test(table[0])||!/直線/.test(table[0])) continue;
+   if(nativeTable&&nativeTable.index===table.index&&nativeTable.end===table.index+table[0].length){
+     matches.push({index:table.index,end:table.index+table[0].length,rows:nativeTable.rows,lanes:nativeTable.rows.slice(1)});continue;
+   }
    const visible=table[0].replace(/<!--[\s\S]*?-->/g,"");
    const rows=[...visible.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(m=>[...m[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c=>compact(c[1])));
    const headerIndex=rows.findIndex(row=>{const h=row.map(normalized);return h[0]==="枠"&&h[1]==="ST"&&h[2]==="展示タイム"&&h[3]==="一周"&&/^(まわり足|回り足)$/.test(h[4])&&h[5]==="直線"&&h[6]==="チルト";});
@@ -205,6 +208,18 @@ export async function inspectExhibitionRewriter(html,Rewriter=globalThis.HTMLRew
  }
  return {available:true,matching_tables:matches.length,exhibition_rows:matches.length===1?matches[0]:[]};
 }
+// Candidate hybrid: run the native parser only on the small exhibition
+// table, not the full page, and preserve every other existing check.
+export async function inspectOmuraHybrid(html,Rewriter=globalThis.HTMLRewriter){
+ const candidates=[...html.matchAll(/<table\b(?=[^>]*\bclass=["'][^"']*\bchokuzen\b)[^>]*>[\s\S]*?<\/table>/gi)].filter(t=>/展示/.test(t[0])&&/まわり足|回り足/.test(t[0])&&/直線/.test(t[0]));
+ if(candidates.length!==1)return {parsed:inspectOmura(html),native_used:false};
+ const match=candidates[0];
+ try{
+   const n=await inspectExhibitionRewriter(match[0],Rewriter);
+   if(n.available&&n.matching_tables===1&&n.exhibition_rows.length===7)return {parsed:inspectOmura(html,{index:match.index,end:match.index+match[0].length,rows:n.exhibition_rows}),native_used:true};
+ }catch{}
+ return {parsed:inspectOmura(html),native_used:false};
+}
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 // Timing is elapsed I/O time, not per-stage CPU time. Worker clocks do not
 // advance reliably during pure JS computation; aggregate CPU comes from Tail.
@@ -283,4 +298,5 @@ export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new D
    return json(probe);
  }catch(e){return json({error:String(e).slice(0,200)},502);}
 }
+export {officialPage};
 export default {fetch: captureOfficial};

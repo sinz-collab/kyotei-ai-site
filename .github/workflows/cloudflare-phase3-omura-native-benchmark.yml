@@ -1,0 +1,114 @@
+name: Phase 3 Omura native parser benchmark
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'cloudflare-collector/omura-parser-benchmark.mjs'
+      - '.github/workflows/cloudflare-phase3-omura-native-benchmark.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3-omura-native-benchmark
+  cancel-in-progress: false
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node cloudflare-collector/omura-official-live-probe.test.mjs
+      - name: Compare exact archived HTML on Cloudflare
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-phase3-omura-native-$GITHUB_RUN_ID"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          created=0
+          tail_id=
+          observer=
+          cleanup(){
+            if [[ -n "$observer" ]]; then kill "$observer" 2>/dev/null || true; fi
+            if [[ -n "$tail_id" ]]; then curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/tails/$tail_id" >/dev/null || true; fi
+            if [[ "$created" == 1 ]]; then curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" | jq -e '.success == true' >/dev/null || echo 'ERROR: benchmark cleanup failed'; fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          cp cloudflare-collector/{omura-parser-benchmark,omura-official-live-probe}.mjs "$tmp/"
+          jq -n --arg key "$key" '{main_module:"omura-parser-benchmark.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$tmp/metadata.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "omura-parser-benchmark.mjs=@$tmp/omura-parser-benchmark.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" "$root" | jq -e '.success == true' >/dev/null
+          created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success == true' >/dev/null
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          base="https://$name.$sub.workers.dev"
+          ready=false
+          for i in $(seq 1 15); do
+            code=$(curl -sS --max-time 5 -o "$tmp/ready" -w '%{http_code}' "$base/" || true)
+            if [[ "$code" == 401 ]]; then ready=true; break; fi
+            sleep 3
+          done
+          [[ "$ready" == true ]]
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/tails" > "$tmp/tail.json"
+          tail_id=$(jq -er '.result.id' "$tmp/tail.json")
+          tail_url=$(jq -er '.result.url' "$tmp/tail.json")
+          echo "::add-mask::$tail_id"
+          echo "::add-mask::$tail_url"
+          TAIL_URL="$tail_url" timeout 150s node --input-type=module -e '
+            const ws=new WebSocket(process.env.TAIL_URL,"trace-v1"),ids=new Set();
+            ws.onopen=()=>console.log("READY");
+            ws.onmessage=async e=>{
+              try{
+                const j=JSON.parse(typeof e.data==="string"?e.data:await e.data.text());
+                for(const l of j.logs??[]){
+                  if(l.message?.[0]!=="omura-parser-bench")continue;
+                  const m=JSON.parse(l.message[1]);ids.add(m.id);
+                  console.log(JSON.stringify({...m,cpu_ms:j.cpuTime??null,wall_ms:j.wallTime??null,outcome:j.outcome}));
+                }
+                if(ids.size>=12){ws.close();process.exit(0);}
+              }catch{}
+            };
+            ws.onerror=()=>process.exit(2);ws.onclose=()=>process.exit(2);
+          ' > "$tmp/metrics" 2>&1 &
+          observer=$!
+          for i in $(seq 1 15); do grep -q '^READY' "$tmp/metrics" && break; sleep 1; done
+          grep -q '^READY' "$tmp/metrics"
+          ok=1
+          for case in '20261215 12 a' '20261216 1 b' '20261216 10 c'; do
+            read -r date race label <<< "$case"
+            curl -fsS --max-time 30 -H "x-phase3-key: $key" "$base/snapshot?date=$date&race=$race" > "$tmp/$label.html"
+            for pass in 1 2; do
+              for mode in legacy native; do
+                id="$label-$mode-$pass"
+                curl -fsS --max-time 20 -H "x-phase3-key: $key" -H 'Content-Type: text/html; charset=utf-8' --data-binary "@$tmp/$label.html" "$base/bench?mode=$mode&id=$id" > "$tmp/$id.json"
+                jq -S '.parsed' "$tmp/$id.json" > "$tmp/$id.parsed"
+              done
+              if cmp -s "$tmp/$label-legacy-$pass.parsed" "$tmp/$label-native-$pass.parsed" && jq -e '.native_used==true and .parsed.exhibition_values_present==true' "$tmp/$label-native-$pass.json" >/dev/null; then
+                echo "$label pass $pass full parser output MATCH (native used)"
+              else
+                echo "$label pass $pass MISMATCH or fallback"
+                ok=0
+              fi
+            done
+          done
+          wait "$observer" || ok=0
+          observer=
+          cat "$tmp/metrics"
+          grep '^{' "$tmp/metrics" | jq -s 'group_by(.mode)|map({mode:.[0].mode,count:length,avg_cpu_ms:([.[].cpu_ms]|add/length),max_cpu_ms:([.[].cpu_ms]|max),all_ok:all(.outcome=="ok" and (.cpu_ms|type)=="number")})'
+          [[ "$ok" == 1 ]]
