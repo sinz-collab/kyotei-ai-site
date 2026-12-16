@@ -2,7 +2,7 @@
 """Five-venue independent morning pilot. Never use today's VPS JSON.
 
 The pinned checkout is disposable. The only publishable files come from
-fresh official cards + fresh BOATERS supplements + unchanged engines.
+fresh official cards; forecasts require fresh supplements and unchanged engines.
 """
 import argparse
 import json
@@ -49,6 +49,7 @@ def main():
     p.add_argument("--engine-root", type=Path, required=True)
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--enable-boaters", action="store_true", help="Only enable after authorized source access is confirmed")
     a=p.parse_args()
     root,work,out=(x.resolve() for x in (a.engine_root,a.work,a.output))
     if work.exists() or out.exists():
@@ -75,7 +76,8 @@ def main():
     common=["automation/official_morning.py","--date",date,"--venues",",".join(COMMANDS),
             "--baseline-root",empty,"--cache-root",cache,"--min-interval","1.0"]
     command(root,*common,"--output-root",cards,"--allow-partial-supplements",timeout=900)
-    manifest={"version":1,"date":date,"dateDir":compact,"venues":[]}
+    card_report=load(cards/"report.json") if (cards/"report.json").is_file() else {}
+    manifest={"version":1,"date":date,"dateDir":compact,"venues":[],"phase3Origin":"independent_official_cards"}
     for slug,name in ALL_VENUES:
         entry={"slug":slug,"venue":slug,"name":name}
         reset_manifest_entry(entry,date)
@@ -84,15 +86,55 @@ def main():
     for slug,flags in COMMANDS.items():
         state=report["venues"][slug]={"status":"missing_official_card"}
         initial=cards/"candidates"/slug/(compact+".json")
+        entry=next(x for x in manifest["venues"] if x["slug"]==slug)
         if not initial.is_file():
+            if (card_report.get("venues") or {}).get(slug,{}).get("status")=="not_held":
+                state["status"]="not_held"
+                entry["availabilityReason"]="not_scheduled"
             continue
-        if not before_first(load(initial),datetime.now(JST)):
+        card=load(initial)
+        ok,reason=race_data_gate(card,date,slug,VENUES[slug][1])
+        if not ok or card.get("preds") or any(
+            any(r.get(k) for k in ("prediction","predictionPre","predictionFinal"))
+            for r in card["races"]):
+            state.update(status="official_card_rejected",reason=reason)
+            continue
+        # Official cards are information, not forecasts. For past races only
+        # the card is published; predictions still require pre-cutoff inputs.
+        card["predictionStatus"]="supplement_pending"
+        card["predictionReason"]="independent_forecast_not_generated"
+        card.setdefault("sourceStatus",{})["phase3"]={"origin":"independent_official_cards","forecastAvailable":False,
+            "capturedAt":datetime.now(JST).isoformat(),"engineCommit":PIN}
+        # The empty history root supplied above prohibits prior public JSON
+        # as same-day inputs. Explicitly remove the historical-source label
+        # emitted by the original parser regardless of actual input coverage.
+        card["sourceStatus"]["official_morning"]["supplements"]="not_acquired"
+        course=card["sourceStatus"].get("course_6m",{})
+        from datetime import timedelta
+        if course.get("as_of") != (datetime.fromisoformat(date).date()-timedelta(days=1)).isoformat():
+            for row in card["races"]:
+                for key in ("racers","entries"):
+                    for racer in row.get(key,[]):
+                        racer.pop("recent_course_6m",None)
+                        racer.pop("recent_course_6m_by_course",None)
+            card["sourceStatus"]["course_6m"]={"status":"unavailable","reason":"stale_or_unverified_archive","as_of":course.get("as_of")}
+        relative=Path("venues")/slug/(compact+".json")
+        update_manifest_entry(entry,card,date)
+        if entry["predictionAvailable"]:
+            raise ValueError("card_must_not_have_prediction")
+        write(out/relative,card)
+        write(out/relative.parent/"latest.json",card)
+        state["card_ready"]=True
+        if not before_first(card,datetime.now(JST)):
             state["status"]="first_deadline_passed"
+            continue
+        if not a.enable_boaters:
+            state["status"]="supplement_source_blocked"
             continue
         try:
             rc=command(root,"automation/fetch_one.py","--venue",slug,"--date",date,"--root",raw,timeout=1900)
             if rc:
-                state.update(status="fresh_boaters_fetch_failed",exit_code=rc); continue
+                state.update(status="boaters_security_challenge" if rc==86 else "fresh_boaters_fetch_failed",exit_code=rc); continue
             stage=work/("strict-"+slug)
             rc=command(root,"automation/official_morning.py","--date",date,"--venues",slug,
                        "--baseline-root",empty,"--cache-root",cache,"--output-root",stage,

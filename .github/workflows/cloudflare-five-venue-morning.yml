@@ -64,20 +64,28 @@ jobs:
           now=dt.datetime.now(ZoneInfo("Asia/Tokyo"))
           if manifest["date"] != now.date().isoformat():
               raise SystemExit("date changed during run")
-          ready={slug for slug,state in report["venues"].items() if state["status"]=="morning_candidate_ready"}
+          ready={slug for slug,state in report["venues"].items() if state.get("card_ready")}
+          forecasts={slug for slug,state in report["venues"].items() if state["status"]=="morning_candidate_ready"}
           if not ready:
               print("No eligible morning candidates; leave preview untouched.")
               raise SystemExit(0)
           root=pathlib.Path("cloudflare-data")
-          if (root/"manifest.json").exists() and json.loads((root/"manifest.json").read_text()).get("date")==manifest["date"]:
-              raise SystemExit("same-day preview already exists; refuse overwrite")
+          if (root/"manifest.json").exists():
+              old=json.loads((root/"manifest.json").read_text())
+              if old.get("date")==manifest["date"]:
+                  if old.get("phase3Origin")!="independent_official_cards" or any(e.get("predictionAvailable") for e in old["venues"]):
+                      raise SystemExit("existing prediction data; refuse overwrite")
+                  if any(e.get("open") and e["slug"] not in ready for e in old["venues"]):
+                      raise SystemExit("candidate would discard an existing card")
           for entry in manifest["venues"]:
               if entry["slug"] not in ready:
                   if entry.get("open") or entry.get("dataPath"):
                       raise SystemExit("unexpected candidate")
                   continue
               cutoff=dt.datetime.strptime(manifest["date"]+" "+entry["firstDeadline"],"%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Tokyo"))
-              if now>=cutoff:
+              if entry.get("predictionAvailable") != (entry["slug"] in forecasts):
+                  raise SystemExit("forecast availability mismatch")
+              if entry["slug"] in forecasts and now>=cutoff:
                   raise SystemExit("candidate became late; refuse publication")
               for key in ("dataPath","latestPath"):
                   rel=pathlib.Path(entry[key])
@@ -85,6 +93,9 @@ jobs:
                       raise SystemExit("bad path")
                   target=root/rel
                   target.parent.mkdir(parents=True,exist_ok=True)
+                  payload=json.loads((src/rel).read_text())
+                  if entry["slug"] not in forecasts and (payload.get("preds") or any(any(r.get(k) for k in ("prediction","predictionPre","predictionFinal")) for r in payload["races"])):
+                      raise SystemExit("card-only payload contains predictions")
                   shutil.copyfile(src/rel,target)
           shutil.copyfile(src/"manifest.json",root/"manifest.json")
           PY
@@ -95,5 +106,5 @@ jobs:
           git diff --cached --quiet && exit 0
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git commit -m "Phase 3: independently acquired morning preview"
+          git commit -m "Phase 3: independent official card preview"
           git push origin HEAD:refs/heads/cloudflare-auth-test
