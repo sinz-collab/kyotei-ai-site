@@ -1,0 +1,24 @@
+name: Phase 3 authorized KyoteiDB source probe
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'scripts/phase3_kyoteidb_probe.py'
+      - '.github/workflows/cloudflare-phase3-kyoteidb-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read four authorized sample pages at a limited rate
+        run: python3 scripts/phase3_kyoteidb_probe.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase3-kyoteidb-source-probe
+          path: kyoteidb-probe.json
+          retention-days: 7
