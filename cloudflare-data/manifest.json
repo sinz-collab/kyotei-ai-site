@@ -1,1 +1,844 @@
-{"version":1,"date":"2026-12-16","dateDir":"20261216","venues":[{"slug":"kiryu","venue":"kiryu","name":"桐生","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"toda","venue":"toda","name":"戸田","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"edogawa","venue":"edogawa","name":"江戸川","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"heiwajima","venue":"heiwajima","name":"平和島","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"tamagawa","venue":"tamagawa","name":"多摩川","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"hamanako","venue":"hamanako","name":"浜名湖","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"gamagori","venue":"gamagori","name":"蒲郡","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"tokoname","venue":"tokoname","name":"常滑","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"tsu","venue":"tsu","name":"津","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"mikuni","venue":"mikuni","name":"三国","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"biwako","venue":"biwako","name":"びわこ","open":true,"entryCount":12,"firstDeadline":"10:27","date":"2026-12-16","dateDir":"20261216","dataPath":"venues/biwako/20261216.json","latestPath":"venues/biwako/latest.json","raceDataAvailable":true,"race_data_available":true,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"ok","predictionStatus":"supplement_pending","prediction_status":"supplement_pending","predictionReason":"supplemental_data_incomplete","prediction_reason":"supplemental_data_incomplete","deadlines":[{"race":1,"deadline":"10:27"},{"race":2,"deadline":"10:56"},{"race":3,"deadline":"11:34"},{"race":4,"deadline":"12:06"},{"race":5,"deadline":"12:39"},{"race":6,"deadline":"13:04"},{"race":7,"deadline":"13:39"},{"race":8,"deadline":"14:06"},{"race":9,"deadline":"14:36"},{"race":10,"deadline":"15:07"},{"race":11,"deadline":"15:36"},{"race":12,"deadline":"16:04"}],"eventDay":6,"eventDayLabel":"最終日","eventLabel":"","eventType":"unknown"},{"slug":"suminoe","venue":"suminoe","name":"住之江","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"amagasaki","venue":"amagasaki","name":"尼崎","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"naruto","venue":"naruto","name":"鳴門","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"marugame","venue":"marugame","name":"丸亀","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"kojima","venue":"kojima","name":"児島","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"miyajima","venue":"miyajima","name":"宮島","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"tokuyama","venue":"tokuyama","name":"徳山","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"shimonoseki","venue":"shimonoseki","name":"下関","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"not_scheduled","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"wakamatsu","venue":"wakamatsu","name":"若松","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"ashiya","venue":"ashiya","name":"芦屋","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"outside_phase3_five_scope","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"fukuoka","venue":"fukuoka","name":"福岡","open":true,"entryCount":12,"firstDeadline":"10:45","date":"2026-12-16","dateDir":"20261216","dataPath":"venues/fukuoka/20261216.json","latestPath":"venues/fukuoka/latest.json","raceDataAvailable":true,"race_data_available":true,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"ok","predictionStatus":"supplement_pending","prediction_status":"supplement_pending","predictionReason":"supplemental_data_incomplete","prediction_reason":"supplemental_data_incomplete","deadlines":[{"race":1,"deadline":"10:45"},{"race":2,"deadline":"11:12"},{"race":3,"deadline":"11:45"},{"race":4,"deadline":"12:15"},{"race":5,"deadline":"12:44"},{"race":6,"deadline":"13:14"},{"race":7,"deadline":"13:46"},{"race":8,"deadline":"14:14"},{"race":9,"deadline":"14:51"},{"race":10,"deadline":"15:19"},{"race":11,"deadline":"15:53"},{"race":12,"deadline":"16:21"}],"eventDay":4,"eventDayLabel":"4日目","eventLabel":"","eventType":"unknown"},{"slug":"karatsu","venue":"karatsu","name":"唐津","open":false,"entryCount":0,"firstDeadline":"","date":"2026-12-16","dateDir":"20261216","dataPath":"","latestPath":"","raceDataAvailable":false,"race_data_available":false,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"not_scheduled","predictionStatus":"not_running","prediction_status":"not_running","predictionReason":"","prediction_reason":"","deadlines":[]},{"slug":"omura","venue":"omura","name":"大村","open":true,"entryCount":12,"firstDeadline":"14:58","date":"2026-12-16","dateDir":"20261216","dataPath":"venues/omura/20261216.json","latestPath":"venues/omura/latest.json","raceDataAvailable":true,"race_data_available":true,"predictionAvailable":false,"prediction_available":false,"availabilityReason":"ok","predictionStatus":"supplement_pending","prediction_status":"supplement_pending","predictionReason":"supplemental_data_incomplete","prediction_reason":"supplemental_data_incomplete","deadlines":[{"race":1,"deadline":"14:58"},{"race":2,"deadline":"15:27"},{"race":3,"deadline":"15:56"},{"race":4,"deadline":"16:25"},{"race":5,"deadline":"16:54"},{"race":6,"deadline":"17:24"},{"race":7,"deadline":"17:54"},{"race":8,"deadline":"18:25"},{"race":9,"deadline":"18:56"},{"race":10,"deadline":"19:28"},{"race":11,"deadline":"20:04"},{"race":12,"deadline":"20:40"}],"eventDay":2,"eventDayLabel":"2日目","eventLabel":"","eventType":"unknown"}],"phase3Origin":"independent_official_cards","updatedAt":"2026-12-16T13:21:39.278958+09:00"}
+{
+  "version": 1,
+  "updatedAt": "2026-12-16T08:01:55+09:00",
+  "date": "2026-12-16",
+  "dateDir": "20261216",
+  "venues": [
+    {
+      "slug": "kiryu",
+      "venue": "kiryu",
+      "name": "桐生",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "deadlines": [],
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "eventDay": 6,
+      "eventDayLabel": "最終日",
+      "eventType": "unknown"
+    },
+    {
+      "slug": "toda",
+      "venue": "toda",
+      "name": "戸田",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "🔰",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": [],
+      "eventDay": 6,
+      "eventDayLabel": "最終日",
+      "eventType": "rookie"
+    },
+    {
+      "slug": "edogawa",
+      "venue": "edogawa",
+      "name": "江戸川",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "heiwajima",
+      "venue": "heiwajima",
+      "name": "平和島",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": [],
+      "eventDay": 6,
+      "eventDayLabel": "最終日",
+      "eventType": "unknown"
+    },
+    {
+      "slug": "tamagawa",
+      "venue": "tamagawa",
+      "name": "多摩川",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "hamanako",
+      "venue": "hamanako",
+      "name": "浜名湖",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "gamagori",
+      "venue": "gamagori",
+      "name": "蒲郡",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "tokoname",
+      "venue": "tokoname",
+      "name": "常滑",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "deadlines": [
+        {
+          "race": 1,
+          "deadline": "10:19"
+        },
+        {
+          "race": 2,
+          "deadline": "10:48"
+        },
+        {
+          "race": 3,
+          "deadline": "11:16"
+        },
+        {
+          "race": 4,
+          "deadline": "11:42"
+        },
+        {
+          "race": 5,
+          "deadline": "12:12"
+        },
+        {
+          "race": 6,
+          "deadline": "12:40"
+        },
+        {
+          "race": 7,
+          "deadline": "13:06"
+        },
+        {
+          "race": 8,
+          "deadline": "13:33"
+        },
+        {
+          "race": 9,
+          "deadline": "14:08"
+        },
+        {
+          "race": 10,
+          "deadline": "14:38"
+        },
+        {
+          "race": 11,
+          "deadline": "15:13"
+        },
+        {
+          "race": 12,
+          "deadline": "15:51"
+        }
+      ],
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "eventDay": 4,
+      "eventDayLabel": "4日目",
+      "eventType": "unknown"
+    },
+    {
+      "slug": "tsu",
+      "venue": "tsu",
+      "name": "津",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "mikuni",
+      "venue": "mikuni",
+      "name": "三国",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "biwako",
+      "venue": "biwako",
+      "name": "びわこ",
+      "open": true,
+      "entryCount": 12,
+      "firstDeadline": "10:27",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "venues/biwako/20261216.json",
+      "latestPath": "venues/biwako/latest.json",
+      "raceDataAvailable": true,
+      "race_data_available": true,
+      "predictionAvailable": true,
+      "prediction_available": true,
+      "eventLabel": "",
+      "availabilityReason": "ok",
+      "predictionStatus": "ready",
+      "prediction_status": "ready",
+      "predictionReason": "",
+      "prediction_reason": "",
+      "deadlines": [
+        {
+          "race": 1,
+          "deadline": "10:27"
+        },
+        {
+          "race": 2,
+          "deadline": "10:56"
+        },
+        {
+          "race": 3,
+          "deadline": "11:34"
+        },
+        {
+          "race": 4,
+          "deadline": "12:06"
+        },
+        {
+          "race": 5,
+          "deadline": "12:31"
+        },
+        {
+          "race": 6,
+          "deadline": "13:01"
+        },
+        {
+          "race": 7,
+          "deadline": "13:39"
+        },
+        {
+          "race": 8,
+          "deadline": "14:06"
+        },
+        {
+          "race": 9,
+          "deadline": "14:36"
+        },
+        {
+          "race": 10,
+          "deadline": "15:07"
+        },
+        {
+          "race": 11,
+          "deadline": "15:36"
+        },
+        {
+          "race": 12,
+          "deadline": "16:04"
+        }
+      ],
+      "eventDay": 6,
+      "eventDayLabel": "最終日",
+      "eventType": "unknown"
+    },
+    {
+      "slug": "suminoe",
+      "venue": "suminoe",
+      "name": "住之江",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "amagasaki",
+      "venue": "amagasaki",
+      "name": "尼崎",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "naruto",
+      "venue": "naruto",
+      "name": "鳴門",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": [
+        {
+          "race": 1,
+          "deadline": "08:35"
+        },
+        {
+          "race": 2,
+          "deadline": "09:01"
+        },
+        {
+          "race": 3,
+          "deadline": "09:27"
+        },
+        {
+          "race": 4,
+          "deadline": "09:53"
+        },
+        {
+          "race": 5,
+          "deadline": "10:21"
+        },
+        {
+          "race": 6,
+          "deadline": "10:50"
+        },
+        {
+          "race": 7,
+          "deadline": "11:21"
+        },
+        {
+          "race": 8,
+          "deadline": "11:55"
+        },
+        {
+          "race": 9,
+          "deadline": "12:27"
+        },
+        {
+          "race": 10,
+          "deadline": "12:58"
+        },
+        {
+          "race": 11,
+          "deadline": "13:31"
+        },
+        {
+          "race": 12,
+          "deadline": "14:10"
+        }
+      ],
+      "eventDay": 2,
+      "eventDayLabel": "2日目",
+      "eventType": "unknown"
+    },
+    {
+      "slug": "marugame",
+      "venue": "marugame",
+      "name": "丸亀",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "kojima",
+      "venue": "kojima",
+      "name": "児島",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "miyajima",
+      "venue": "miyajima",
+      "name": "宮島",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "tokuyama",
+      "venue": "tokuyama",
+      "name": "徳山",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": []
+    },
+    {
+      "slug": "shimonoseki",
+      "venue": "shimonoseki",
+      "name": "下関",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "not_published",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "",
+      "prediction_reason": "",
+      "deadlines": [],
+      "eventDay": 6,
+      "eventDayLabel": "最終日",
+      "eventType": "unknown"
+    },
+    {
+      "slug": "wakamatsu",
+      "venue": "wakamatsu",
+      "name": "若松",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": [],
+      "eventDay": 5,
+      "eventDayLabel": "最終日",
+      "eventType": "unknown",
+      "availabilityReason": "outside_phase3_five_scope"
+    },
+    {
+      "slug": "ashiya",
+      "venue": "ashiya",
+      "name": "芦屋",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "outside_phase3_five_scope",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "outside_phase3_five_scope",
+      "prediction_reason": "",
+      "deadlines": [],
+      "eventDay": 5,
+      "eventDayLabel": "最終日",
+      "eventType": "unknown"
+    },
+    {
+      "slug": "fukuoka",
+      "venue": "fukuoka",
+      "name": "福岡",
+      "open": true,
+      "entryCount": 12,
+      "firstDeadline": "10:45",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "venues/fukuoka/20261216.json",
+      "latestPath": "venues/fukuoka/latest.json",
+      "raceDataAvailable": true,
+      "race_data_available": true,
+      "predictionAvailable": true,
+      "prediction_available": true,
+      "eventLabel": "",
+      "availabilityReason": "ok",
+      "predictionStatus": "ready",
+      "prediction_status": "ready",
+      "predictionReason": "",
+      "prediction_reason": "",
+      "deadlines": [
+        {
+          "race": 1,
+          "deadline": "10:45"
+        },
+        {
+          "race": 2,
+          "deadline": "11:12"
+        },
+        {
+          "race": 3,
+          "deadline": "11:45"
+        },
+        {
+          "race": 4,
+          "deadline": "12:15"
+        },
+        {
+          "race": 5,
+          "deadline": "12:44"
+        },
+        {
+          "race": 6,
+          "deadline": "13:14"
+        },
+        {
+          "race": 7,
+          "deadline": "13:46"
+        },
+        {
+          "race": 8,
+          "deadline": "14:14"
+        },
+        {
+          "race": 9,
+          "deadline": "14:51"
+        },
+        {
+          "race": 10,
+          "deadline": "15:19"
+        },
+        {
+          "race": 11,
+          "deadline": "15:53"
+        },
+        {
+          "race": 12,
+          "deadline": "16:21"
+        }
+      ],
+      "eventDay": 4,
+      "eventDayLabel": "4日目",
+      "eventType": "unknown"
+    },
+    {
+      "slug": "karatsu",
+      "venue": "karatsu",
+      "name": "唐津",
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
+      "eventLabel": "",
+      "availabilityReason": "not_published",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
+      "predictionReason": "",
+      "prediction_reason": "",
+      "deadlines": [],
+      "eventDay": 6,
+      "eventDayLabel": "最終日",
+      "eventType": "unknown"
+    },
+    {
+      "slug": "omura",
+      "venue": "omura",
+      "name": "大村",
+      "open": true,
+      "entryCount": 12,
+      "firstDeadline": "14:58",
+      "date": "2026-12-16",
+      "dateDir": "20261216",
+      "dataPath": "venues/omura/20261216.json",
+      "latestPath": "venues/omura/latest.json",
+      "raceDataAvailable": true,
+      "race_data_available": true,
+      "predictionAvailable": true,
+      "prediction_available": true,
+      "eventLabel": "",
+      "availabilityReason": "ok",
+      "predictionStatus": "ready",
+      "prediction_status": "ready",
+      "predictionReason": "",
+      "prediction_reason": "",
+      "deadlines": [
+        {
+          "race": 1,
+          "deadline": "14:58"
+        },
+        {
+          "race": 2,
+          "deadline": "15:27"
+        },
+        {
+          "race": 3,
+          "deadline": "15:56"
+        },
+        {
+          "race": 4,
+          "deadline": "16:25"
+        },
+        {
+          "race": 5,
+          "deadline": "16:54"
+        },
+        {
+          "race": 6,
+          "deadline": "17:24"
+        },
+        {
+          "race": 7,
+          "deadline": "17:54"
+        },
+        {
+          "race": 8,
+          "deadline": "18:25"
+        },
+        {
+          "race": 9,
+          "deadline": "18:56"
+        },
+        {
+          "race": 10,
+          "deadline": "19:28"
+        },
+        {
+          "race": 11,
+          "deadline": "20:04"
+        },
+        {
+          "race": 12,
+          "deadline": "20:40"
+        }
+      ],
+      "eventDay": 2,
+      "eventDayLabel": "2日目",
+      "eventType": "unknown"
+    }
+  ],
+  "phase3Origin": "shared_existing_morning",
+  "phase3MorningCommit": "c3ef82036e0d6978467b9b57f0ee2d308931b67b",
+  "phase3MorningCommittedAt": "2026-12-15T23:01:56+00:00"
+}
