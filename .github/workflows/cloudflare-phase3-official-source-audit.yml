@@ -13,7 +13,7 @@ jobs:
   audit:
     if: github.ref == 'refs/heads/cloudflare-auth-test'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -22,7 +22,23 @@ jobs:
           ref: 9e1629ff437d120aec7a691cad25fad3aa748948
           path: engine
           persist-credentials: false
-          sparse-checkout: data/player_course_6m
+          sparse-checkout: |
+            automation
+            data/player_course_6m
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original official archive dependency
+        run: python -m pip install lhafile==0.3.1
+      - name: Acquire only missing archived official results
+        run: |
+          python engine/automation/player_course_6m.py \
+            --db engine/data/player_course_6m/player_course_6m.sqlite \
+            --export "$RUNNER_TEMP/phase3-course.csv" \
+            --status "$RUNNER_TEMP/phase3-backfill.json" \
+            backfill --start 2026-10-31 --end 2026-12-14 \
+            --timeout 15 --retries 1
+        continue-on-error: true
       - name: Compare only pre-date official result rows
         run: |
           python3 scripts/phase3_motor_source_audit.py \
@@ -32,5 +48,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: phase3-official-source-audit
-          path: audit-result.json
+          path: |
+            audit-result.json
+            ${{ runner.temp }}/phase3-backfill.json
           retention-days: 7
