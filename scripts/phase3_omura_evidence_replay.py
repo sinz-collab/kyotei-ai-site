@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Read-only Omura engine adapter experiment. Never creates a publishable forecast."""
+import argparse
+import copy
+import hashlib
+import json
+import math
+import re
+import subprocess
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from phase3_replay import execute_adopted, prediction, race_row, PIN
+from phase3_shared_morning import guard
+
+JST = ZoneInfo("Asia/Tokyo")
+DATE = "2026-12-16"
+RACE = 1
+MORNING_COMMIT = "c3ef82036e0d6978467b9b57f0ee2d308931b67b"
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+def timestamp(value):
+    t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    require(t.tzinfo is not None, "missing timezone")
+    return t
+
+def number(value):
+    require(type(value) in (int, float) and math.isfinite(value), "missing measurement")
+    return value
+
+def ids(rows):
+    require(len(rows) == 6, "invalid lane count")
+    result = {int(row["lane"]): int(row["player_id"]) for row in rows}
+    require(set(result) == set(range(1, 7)) and len(set(result.values())) == 6, "invalid identity")
+    return result
+
+def st_value(raw):
+    require(isinstance(raw, str) and re.fullmatch(r"F?0?\.\d{2}", raw), "invalid ST")
+    return float(raw.replace("F", "-"))
+
+def rank(values, value):
+    return 1 + sum(x < value for x in values)
+
+def documents(evidence, morning, commit_time):
+    require((evidence["date"], evidence["venue"], evidence["race_no"], evidence["source"], evidence["status"], evidence["engine_ready"]) ==
+            (DATE, "omura", RACE, "official_venue_source", "verified_source_evidence", False), "unverified evidence")
+    row = race_row(morning, RACE)
+    require(evidence["deadline"] == row["deadline"], "deadline mismatch")
+    cutoff = timestamp(DATE + "T" + row["deadline"] + ":00+09:00")
+    fetched, updated = timestamp(evidence["fetched_at"]), timestamp(evidence["source_updated_at"])
+    require(commit_time <= updated <= fetched < cutoff and cutoff-fetched <= timedelta(minutes=25), "invalid source time")
+    rows = evidence["entries"]
+    require(ids(rows) == ids(row["racers"]), "morning/live identity mismatch")
+    require(sorted(x["exhibition_course"] for x in rows) == list(range(1, 7)), "invalid exhibition courses")
+    weather = evidence["weather"]
+    require(weather["observation_time"] is None, "unexpected weather evidence revision")
+    for k in ("condition", "wind_direction", "relative_wind"):
+        require(isinstance(weather[k], str) and weather[k].strip(), "invalid weather text")
+    for k in ("air_c", "water_c", "wave_cm", "wind_mps"):
+        number(weather[k])
+    starts = [st_value(x["start_raw"]) for x in rows]
+    times = [number(x["exhibition_time"]) for x in rows]
+    original, exhibition, racers = [], [], []
+    for x, st, et in zip(rows, starts, times):
+        base = {k: x[k] for k in ("lane", "player_id", "exhibition_course")}
+        tilt = number(x["tilt"])
+        racers.append({**base, "tilt": tilt})
+        exhibition.append({**base, "start_raw": st, "start_label": x["start_raw"], "start_time": st,
+                           "start_rank": rank(starts, st), "exhibition_time": et,
+                           "exhibition_rank": rank(times, et), "exhibition_gap": round(et-min(times), 2), "tilt": tilt})
+        original.append({**base, **{k: number(x[k]) for k in ("lap_time", "turn_time", "straight_time", "exhibition_time")}})
+    # The engine's local file reader requires complete:true for direct/exhibition.
+    # This is a temporary transport envelope only, not the publication completeness gate.
+    # Missing safety/weather fields remain absent. The unchanged engine may apply defaults.
+    order = [x["lane"] for x in sorted(rows, key=lambda x: x["exhibition_course"])]
+    direct = {"actual_entry": order, "entry_changed": order != list(range(1, 7)),
+              "racers": racers, "weather": weather["condition"],
+              "wind_speed": weather["wind_mps"], "wind_direction": weather["wind_direction"],
+              "wave_height": weather["wave_cm"], "air_temperature": weather["air_c"],
+              "water_temperature": weather["water_c"]}
+    common = {"date": DATE, "venue": "omura", "race_no": RACE, "deadline": row["deadline"],
+              "source": "official_venue_source", "fetched_at": evidence["fetched_at"],
+              "trigger": "validation_replay", "diagnostic_only": True, "complete": True}
+    return {"direct.json": {**common, "data": direct},
+            "exhibition.json": {**common, "data": {"entries": exhibition}},
+            "original_exhibition.json": {**common, "data": {"entries": original}}}
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--engine-root", type=Path, required=True)
+    p.add_argument("--evidence", type=Path, required=True)
+    a = p.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    morning_path = root / "cloudflare-data/venues/omura/20261216.json"
+    provenance = read(root / "cloudflare-data/phase3-morning-provenance.json")
+    require(provenance["source_commit"] == MORNING_COMMIT and provenance["origin"] == "shared_existing_morning", "morning provenance mismatch")
+    require(hashlib.sha256(morning_path.read_bytes()).hexdigest() == provenance["venues"]["omura"]["sha256"], "morning hash mismatch")
+    morning = read(morning_path)
+    stamp = timestamp(provenance["source_commit_time"])
+    guard(morning, "omura", DATE, stamp)
+    head = subprocess.check_output(["git", "-C", str(a.engine_root), "rev-parse", "HEAD"], text=True).strip()
+    require(head == PIN, "engine commit mismatch")
+    evidence = read(a.evidence)
+    raw = documents(evidence, morning, stamp)
+    # Verify fail-closed identity and time guards with deliberately invalid copies.
+    for mutate in (lambda x: x["entries"][0].update(player_id=9999),
+                   lambda x: x.update(fetched_at=DATE+"T15:00:00+09:00"),
+                   lambda x: x.update(engine_ready=True)):
+        bad = copy.deepcopy(evidence); mutate(bad)
+        try:
+            documents(bad, morning, stamp)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("negative guard test failed")
+    actual, metrics = execute_adopted(a.engine_root.resolve(), "omura", DATE, RACE, morning, morning, raw, 120)
+    final = race_row(actual, RACE).get("predictionFinal") or {}
+    applied = final.get("phase") == "final" and final.get("finalPredictionStatus") == "complete"
+    changed = prediction(actual, RACE) != prediction(morning, RACE)
+    passed = bool(metrics) and all(m["exit_code"] == 0 for m in metrics) and applied and changed
+    report = {"diagnostic_only": True, "publishable": False, "engine_commit": head,
+              "morning_commit": MORNING_COMMIT, "date": DATE, "race": RACE, "identity_verified": True,
+              "cutoff_verified": True, "guard_negative_tests_passed": 3,
+              "engine_applied": applied, "forecast_changed": changed, "passed": passed,
+              "missing": ["weather_observation_time", "stabilizer", "shortened_laps", "numeric_wind_direction_mapping", "odds"],
+              "original_sum": "not present in existing VPS Omura raw schema; unchanged engine uses measured ranks",
+              "metrics": [{k:v for k,v in m.items() if k not in ("stdout","stderr")} for m in metrics]}
+    print(json.dumps(report, ensure_ascii=False), flush=True)
+    if not passed:
+        for m in metrics:
+            if m["exit_code"] != 0:
+                print(m["stderr"][-1200:])
+        raise SystemExit("engine diagnostic not applied")
+
+if __name__ == "__main__":
+    main()

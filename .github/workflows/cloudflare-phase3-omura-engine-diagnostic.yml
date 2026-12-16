@@ -1,0 +1,41 @@
+name: Phase 3 Omura official LIVE engine diagnostic
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - scripts/phase3_omura_evidence_replay.py
+      - .github/workflows/cloudflare-phase3-omura-engine-diagnostic.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/omura
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install existing runtime dependencies
+        run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Run isolated diagnostic using verified pre-cutoff official capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence=$(mktemp)
+          trap 'rm -f "$evidence"' EXIT
+          curl -fsS --retry 2 --max-time 15 'https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/source/2026-12-16/omura/01.json' -o "$evidence"
+          python scripts/phase3_omura_evidence_replay.py --engine-root current-engine --evidence "$evidence"
