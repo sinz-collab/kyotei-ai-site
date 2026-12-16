@@ -966,7 +966,7 @@ function startLiveRefresh() {
       await refreshWakamatsuVenuePayload();
       await loadLiveRace();
       renderPane();
-      $("syncState").textContent = "LIVE JSON";
+      $("syncState").textContent = window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" ? "検証JSON" : "LIVE JSON";
     } catch (_) {
       $("syncState").textContent = "LIVE待機";
     } finally {
@@ -1004,7 +1004,7 @@ async function init() {
   try {
     $("syncState").textContent = "LOADING";
     manifest = await fetchJson("manifest.json");
-    $("syncState").textContent = "LIVE JSON";
+    $("syncState").textContent = window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" ? "検証JSON" : "LIVE JSON";
     renderTop();
     startTopClock();
     const route = parseRoute();
@@ -1073,6 +1073,7 @@ function renderTop(now = Date.now()) {
       <p>当日用予想データ未生成<br>${v.entryCount || 0}R分 / ${deadlineText}</p>
       <strong>レース情報を見る</strong>
     </button>`;
+    if (window.KYOTEI_VALIDATION_MODE && v.availabilityReason === "outside_phase3_five_scope") return `<div class="venue off"><div class="venue-status off">検証対象外</div><h2>${esc(v.name)}</h2><p>先行5会場のみ検証中</p></div>`;
     if (!v.open) return `<div class="venue off">
       <div class="venue-status off">非開催</div>
       <h2>${v.name}</h2>
@@ -1130,7 +1131,7 @@ async function openVenue(slug, route = {}) {
   prepareDeadlineTides(currentPayload);
   currentRaceNo = races.some((r) => Number(r.race) === Number(route.race)) ? Number(route.race) : (races[0]?.race || 1);
   currentPane = ["entry", "compare", "course-six-month", "realtime", "tide", "odds", "prediction", "bet-builder", "logs", "result"].includes(route.pane) ? route.pane : "entry";
-  $("syncState").textContent = "LIVE JSON";
+  $("syncState").textContent = window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" ? "検証JSON" : "LIVE JSON";
   showView("race");
   renderRace();
   await loadLiveRace();

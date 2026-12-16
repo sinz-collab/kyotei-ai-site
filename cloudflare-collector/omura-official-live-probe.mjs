@@ -22,7 +22,14 @@ export default {async fetch(request,env){
  const source="https://omurakyotei.jp/yosou/sp/syussou/?day="+date+"&race="+String(race).padStart(2,"0");
  const start=Date.now();
  try{
-   const r=await fetch(source,{redirect:"error",signal:AbortSignal.timeout(12000)});
+   let r=await fetch(source,{redirect:"manual",signal:AbortSignal.timeout(12000)});
+   if(r.status>=300&&r.status<400){
+     const location=r.headers.get("location");
+     if(!location)return json({error:"redirect_without_location"},502);
+     const target=new URL(location,source);
+     if(target.protocol!=="https:"||!["omurakyotei.jp","www.omurakyotei.jp"].includes(target.hostname))return json({error:"unexpected_redirect"},502);
+     r=await fetch(target.href,{redirect:"manual",signal:AbortSignal.timeout(12000)});
+   }
    if(!r.ok)return json({source_status:r.status},502);
    const html=await r.text();
    if(html.length>400000)return json({error:"source_too_large"},502);
