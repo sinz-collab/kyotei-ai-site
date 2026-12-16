@@ -4,8 +4,22 @@ on:
     branches: [cloudflare-auth-test]
     paths:
       - scripts/phase3_omura_evidence_replay.py
+      - scripts/phase3_omura_evidence_replay_test.py
       - .github/workflows/cloudflare-phase3-omura-engine-diagnostic.yml
   workflow_dispatch:
+    inputs:
+      date:
+        description: 'Target JST date (YYYY-MM-DD)'
+        required: true
+        type: string
+      morning_commit:
+        description: 'Verified shared morning source commit (40 hex characters)'
+        required: true
+        type: string
+      race:
+        description: 'Race number (1–12)'
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -17,7 +31,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install psutil
+      - name: Test date and identity guards
+        run: python3 -m unittest discover -s scripts -p phase3_omura_evidence_replay_test.py
       - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           repository: sinz-collab/kyotei-ai-data
           ref: 9e1629ff437d120aec7a691cad25fad3aa748948
@@ -26,19 +47,24 @@ jobs:
           sparse-checkout: |
             automation
             engines/omura
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: Install existing runtime dependencies
-        run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+        if: github.event_name == 'workflow_dispatch'
+        run: python -m pip install -r current-engine/automation/requirements.txt lightgbm
       - name: Run isolated diagnostic using verified pre-cutoff official capture
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TARGET_DATE: ${{ inputs.date }}
+          MORNING_COMMIT: ${{ inputs.morning_commit }}
+          RACE: ${{ inputs.race }}
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$TARGET_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+          [[ "$TARGET_DATE" == "$(TZ=Asia/Tokyo date +%F)" ]]
+          [[ "$MORNING_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$RACE" =~ ^([1-9]|1[0-2])$ ]]
           evidence=$(mktemp)
           trap 'rm -f "$evidence"' EXIT
-          for race in 1 6; do
-            printf -v rr '%02d' "$race"
-            curl -fsS --retry 2 --max-time 15 "https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/source/2026-12-16/omura/$rr.json" -o "$evidence"
-            python scripts/phase3_omura_evidence_replay.py --engine-root current-engine --evidence "$evidence" --race "$race"
-          done
+          printf -v rr '%02d' "$RACE"
+          curl -fsS --retry 2 --max-time 15 "https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/source/$TARGET_DATE/omura/$rr.json" -o "$evidence"
+          python scripts/phase3_omura_evidence_replay.py --engine-root current-engine --evidence "$evidence" --date "$TARGET_DATE" --morning-commit "$MORNING_COMMIT" --race "$RACE"
