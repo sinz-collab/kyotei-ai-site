@@ -1,5 +1,6 @@
 // Isolated source probe. No predictions, no captures admitted to R2.
-const compact = s => s.replace(/<[^>]*>|&nbsp;|&#160;/g," ").replace(/\s+/g," ").trim();
+// Collapse consecutive tags, entities and whitespace in one pass.
+export const compact = s => s.replace(/(?:<[^>]*>|&nbsp;|&#160;|\s)+/g," ").trim();
 // Weather is from the selected race's reporter section, not a timed weather observation.
 export function inspectWeather(section){
  const text=compact(section.replace(/<!--[\s\S]*?-->/g,"").replace(/&(?:#([0-9]+)|#x([0-9a-f]+));/gi,(m,d,h)=>{
@@ -116,7 +117,7 @@ export async function storeSourceCapture(bucket,probe,html,now=new Date(),option
  if(!stored)return {state:"r2_readback_failed"};
  const record=await stored.json();
  const {content_sha256,fetched_at,source_html_sha256,...payload}=record;
- if(content_sha256!==hash||await digest(JSON.stringify(payload))!==hash||record.engine_ready!==false||! /^[a-f0-9]{64}$/.test(source_html_sha256??""))return {state:"r2_integrity_failed"};
+ if(content_sha256!==hash||JSON.stringify(payload)!==serialized||record.engine_ready!==false||! /^[a-f0-9]{64}$/.test(source_html_sha256??""))return {state:"r2_integrity_failed"};
  return {state:saved?"stored_evidence":"existing_evidence",key,readback_verified:true,engine_ready:false};
 }
 
@@ -146,6 +147,7 @@ export function inspectStart(html,day,race){
  for(const m of clean.matchAll(/href\s*=\s*["']([^"']+)["']/gi)){
    // URL parsing is expensive for unrelated racer, asset, and navigation links.
    // The canonical path is literal; query-only links resolve against start.php.
+   if(!m[1].includes("?"))continue; // verified race/day links must have a query
    const href=m[1].replace(/[\t\r\n]/g,"").trim();
    if(!href.includes("start.php")&&!href.startsWith("?"))continue;
    try{
@@ -175,7 +177,7 @@ async function officialPage(source,allowRedirect,fetcher=fetch,clock=()=>new Dat
  const ended=clock();
  return {http:response.status,ok:response.ok,html,fetched_at:ended.toISOString(),wall_ms:ended.getTime()-began};
 }
-export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new Date()}={}){
+export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new Date(),onSummary}={}){
  if(!env.PROBE_KEY||request.headers.get("x-phase3-key")!==env.PROBE_KEY)return json({error:"unauthorized"},401);
  const u=new URL(request.url),date=u.searchParams.get("date"),race=Number(u.searchParams.get("race"));
  if(!/^\d{8}$/.test(date??"")||!Number.isInteger(race)||race<1||race>12)return json({error:"invalid_request"},400);
@@ -211,7 +213,11 @@ export async function captureOfficial(request,env,{fetcher=fetch,clock=()=>new D
       const capture=storeStarted>=plannedCutoff?{state:"cutoff_passed"}:await storeSourceCapture(env.SHADOW,probe,html,clock(),{requireJoined:true,expectedDeadline:u.searchParams.get("strict_deadline")==="1"?plannedDeadline:null});
       const end=clock().getTime();
       const timing={card_ms:main.wall_ms,start_ms:sr.wall_ms,parallel_pair_ms:storeStarted-began,r2_ms:end-storeStarted,capture_ms:end-began,card_chars:html.length,start_chars:sr.html?.length??0};
-      if(u.searchParams.get("summary")==="1")return json({capture,race_conditions:probe.race_conditions,timing});
+      if(u.searchParams.get("summary")==="1"){
+        const summary={capture,race_conditions:probe.race_conditions,timing};
+        onSummary?.(summary);
+        return json(summary);
+      }
       return json({...probe,capture,timing});
    }
    return json(probe);

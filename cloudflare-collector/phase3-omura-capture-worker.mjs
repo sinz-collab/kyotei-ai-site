@@ -7,9 +7,10 @@ export async function runCapture(request,env,{clock=()=>new Date(),capture=captu
  if(request.method!=="POST"||u.pathname!=="/capture"||u.searchParams.get("date")!==date.replace(/-/g,"")||!Number.isInteger(race)||race<1||race>12||!/^([01]\d|2[0-3]):[0-5]\d$/.test(deadline??"")||!run_id?.startsWith(date+"/"+race+"/")||run_id.length>80)return Response.json({error:"invalid_request"},{status:400});
  const cutoff=Date.parse(date+"T"+deadline+":00+09:00"),left=cutoff-now.getTime();
  if(env.PILOT_DATE!==date||!Number.isFinite(Number(env.PILOT_EXPIRES))||now.getTime()>=Number(env.PILOT_EXPIRES)||left<=0||left>25*60000)return Response.json({capture:{state:"outside_window"}});
- const response=await capture(request,env,{clock});
- // Summary only; clone body for correlated per-worker CPU measurement.
- let body;try{body=await response.clone().json();}catch{body={};}
+ let body;
+ const response=await capture(request,env,{clock,onSummary:value=>{body=value;}});
+ // The normal capture path reports the existing object: no response clone or parse.
+ if(!body){try{body=await response.clone().json();}catch{body={};}}
  log("omura-phase3-collector",JSON.stringify({run_id,race,state:body.capture?.state??"fetch_failed",readback:body.capture?.readback_verified===true,timing:body.timing??null}));
  return response;
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {inspectOmura,inspectWeather,admitSourceCapture,storeSourceCapture,inspectStart,captureOfficial} from "./omura-official-live-probe.mjs";
+import {compact,inspectOmura,inspectWeather,admitSourceCapture,storeSourceCapture,inspectStart,captureOfficial} from "./omura-official-live-probe.mjs";
 const misleading='<table><tr><td>枠</td><td>コース別 平均ST</td></tr><tr><td>1</td><td>0.14</td></tr></table>';
 const header='<tr><th>枠</th><!--<th>選手名</th>--><th>ST</th><th>展示<br>タイム</th><th><a>一周</a></th><th>まわり足</th><th>直線</th><th>チルト</th></tr>';
 const rows=Array.from({length:6},(_,i)=>'<tr><td>'+(i+1)+'</td><td>F.12</td><td>6.83</td><td>36.70</td><td>6.13</td><td>7.20</td><td>-0.5</td></tr>').join("");
@@ -115,3 +115,22 @@ assert.equal(inspectOmura(racePage.replace("締切時刻","安定板使用なし
  assert.equal((await (await plannedTask).json()).capture.state,"cutoff_passed");
  assert.equal(puts,1);
  console.log("Parallel acquisition, duplicate read-only path and both cutoff tests passed");
+
+ // Compare old two-pass text conversion with the optimized conversion on
+ // combinations of tags, entities, whitespace, malformed tags, and Japanese.
+ const oldCompact=s=>s.replace(/<[^>]*>|&nbsp;|&#160;/g," ").replace(/\s+/g," ").trim();
+ const tokens=["<td>","</td>","<a href='?x=1'>","&nbsp;","&#160;"," ","\t","\n","\u3000","選手","安定板","2周","<","&","x",">","\u00a0"];
+ let seed=12345;
+ for(let i=0;i<1000;i++){let value="";for(let j=0;j<40;j++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;value+=tokens[seed%tokens.length];}assert.equal(compact(value),oldCompact(value));}
+ assert.equal(compact(" ".repeat(400000)),"");
+ assert.equal(compact(noise+captureCard),oldCompact(noise+captureCard));
+ // Ensure normal summary path reports the same object without cloning/parsing.
+ instant=now;let reported;
+ const same=await captureOfficial(req(),env,{clock:()=>instant,fetcher,onSummary:value=>{reported=value;}});
+ assert.deepEqual(reported,await same.json());
+ assert.equal(reported.capture.state,"existing_evidence");
+ // Tampered payload cannot pass exact serialized readback validation.
+ const badBucket={get:async()=>({json:async()=>({...JSON.parse([...memory.values()][0]),race:2})})};
+ const tampered=await (await captureOfficial(req(),{...env,SHADOW:badBucket},{clock:()=>instant,fetcher})).json();
+ assert.equal(tampered.capture.state,"r2_integrity_failed");
+ console.log("One-pass text, summary and readback equivalence tests passed");
