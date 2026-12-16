@@ -42,11 +42,48 @@ export function inspectOmura(html){
          deadline_label:deadline,update_label:update,
          ...inspectWeather(after)};
 }
+
+// Source evidence only; never writes job or prediction namespaces.
+export function admitSourceCapture(probe,now=new Date()){
+ const day=v=>new Date(v.getTime()+9*3600000).toISOString().slice(0,10);
+ const jst=day(now),date=jst.replace(/-/g,"");
+ if(probe.date!==date)return {state:"ignored_not_today"};
+ const observed=new Date(probe.fetched_at);
+ if(!Number.isFinite(observed.getTime())||observed>now||day(observed)!==jst)return {state:"unverified_capture_time"};
+ const id=probe.date_label?.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+ const chosen=(probe.selected??[]).map(x=>Number(x.match(/>\s*(\d{1,2})R\s*<\/option>/)?.[1])).filter(Number.isFinite);
+ if(!id||id[1]+id[2].padStart(2,"0")+id[3].padStart(2,"0")!==date||!chosen.length||chosen.some(n=>n!==probe.race))return {state:"pending_identity"};
+ if(!probe.exhibition_values_present||!probe.weather)return {state:"pending_data"};
+ const d=probe.deadline_label?.match(/(\d{1,2}):(\d{2})/),u=probe.update_label?.match(/(\d{1,2}):(\d{2})/);
+ if(!d||!u)return {state:"pending_time_labels"};
+ const time=m=>Date.parse(jst+"T"+m[1].padStart(2,"0")+":"+m[2]+":00+09:00");
+ const cutoff=time(d),updated=time(u);
+ if(!Number.isFinite(cutoff)||!Number.isFinite(updated)||updated>=cutoff||updated>observed.getTime())return {state:"unverified_source_times"};
+ if(observed.getTime()<cutoff-25*60000)return {state:"outside_capture_window"};
+ if(observed.getTime()>=cutoff||now.getTime()>=cutoff)return {state:"cutoff_passed"};
+ return {state:"ready_evidence_only",payload:{schema:1,venue:"omura",date:jst,race:probe.race,source:probe.source,deadline:d[1].padStart(2,"0")+":"+d[2],source_updated_at:new Date(updated).toISOString(),exhibition_rows:probe.exhibition_rows,weather:probe.weather,origin:"official_venue_source",engine_ready:false,blockers:["registration_and_course_not_verified","weather_observation_time_unknown","race_conditions_not_verified"]}};
+}
+const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");
+export async function storeSourceCapture(bucket,probe,html,now=new Date()){
+ const checked=admitSourceCapture(probe,now);
+ if(checked.state!=="ready_evidence_only")return checked;
+ const hash=await digest(JSON.stringify(checked.payload));
+ const key="phase3/source-captures/"+checked.payload.date+"/omura/"+String(probe.race).padStart(2,"0")+"/"+hash+".json";
+ const body=JSON.stringify({...checked.payload,content_sha256:hash,fetched_at:probe.fetched_at,source_html_sha256:await digest(html)});
+ const saved=await bucket.put(key,body,{onlyIf:{etagDoesNotMatch:"*"},httpMetadata:{contentType:"application/json"}});
+ const stored=await bucket.get(key);
+ if(!stored)return {state:"r2_readback_failed"};
+ const record=await stored.json();
+ const {content_sha256,fetched_at,source_html_sha256,...payload}=record;
+ if(content_sha256!==hash||await digest(JSON.stringify(payload))!==hash||record.engine_ready!==false)return {state:"r2_integrity_failed"};
+ return {state:saved?"stored_evidence":"existing_evidence",key,readback_verified:true,engine_ready:false};
+}
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 export default {async fetch(request,env){
  if(request.headers.get("x-phase3-key")!==env.PROBE_KEY)return json({error:"unauthorized"},401);
  const u=new URL(request.url),date=u.searchParams.get("date"),race=Number(u.searchParams.get("race"));
  if(!/^\d{8}$/.test(date??"")||!Number.isInteger(race)||race<1||race>12)return json({error:"invalid_request"},400);
+ if(!["/","/capture"].includes(u.pathname)||(u.pathname==="/capture"&&request.method!=="POST"))return json({error:"invalid_route"},405);
  const source="https://omurakyotei.jp/yosou/sp/syussou/?day="+date+"&race="+String(race).padStart(2,"0");
  const start=Date.now();
  try{
@@ -61,6 +98,11 @@ export default {async fetch(request,env){
    if(!r.ok)return json({source_status:r.status},502);
    const html=await r.text();
    if(html.length>400000)return json({error:"source_too_large"},502);
-   return json({source,date,race,http:r.status,wall_ms:Date.now()-start,html_chars:html.length,...inspectOmura(html),fetched_at:new Date().toISOString(),diagnostic_only:true});
+   const probe={source,date,race,http:r.status,wall_ms:Date.now()-start,html_chars:html.length,...inspectOmura(html),fetched_at:new Date().toISOString(),diagnostic_only:true};
+   if(u.pathname==="/capture"){
+      if(!env.SHADOW)return json({error:"capture_binding_missing"},503);
+      return json({...probe,capture:await storeSourceCapture(env.SHADOW,probe,html)});
+   }
+   return json(probe);
  }catch(e){return json({error:String(e).slice(0,200)},502);}
 }};

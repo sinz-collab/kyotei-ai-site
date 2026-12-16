@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {inspectOmura,inspectWeather} from "./omura-official-live-probe.mjs";
+import {inspectOmura,inspectWeather,admitSourceCapture,storeSourceCapture} from "./omura-official-live-probe.mjs";
 const misleading='<table><tr><td>枠</td><td>コース別 平均ST</td></tr><tr><td>1</td><td>0.14</td></tr></table>';
 const header='<tr><th>枠</th><!--<th>選手名</th>--><th>ST</th><th>展示<br>タイム</th><th><a>一周</a></th><th>まわり足</th><th>直線</th><th>チルト</th></tr>';
 const rows=Array.from({length:6},(_,i)=>'<tr><td>'+(i+1)+'</td><td>F.12</td><td>6.83</td><td>36.70</td><td>6.13</td><td>7.20</td><td>-0.5</td></tr>').join("");
@@ -19,4 +19,19 @@ assert.equal(inspectWeather(section.replace('〖水温〗１７度','')).weather
 assert.equal(inspectWeather('<h2>記者の直前予想</h2><!--'+weather+'--><h2>部品交換</h2>').weather,null);
 assert.equal(inspectWeather('<h2>全国コース別成績</h2>'+weather).weather,null);
 assert.equal(inspectWeather('<h2>記者の直前予想</h2>'+weather+weather).weather,null);
-console.log("Omura official source probe parser passed");
+const now=new Date("2026-12-16T05:45:00Z");
+const probe={date:"20261216",race:1,date_label:"2026年12月16日の出走表",selected:['<option selected>1R</option>'],deadline_label:"締切時刻 14:58",update_label:"更新時間:14:40",exhibition_values_present:true,exhibition_rows:a.exhibition_rows,weather:inspectWeather(section).weather,source:"https://omurakyotei.jp/yosou/sp/syussou/?day=20261216&race=01",fetched_at:now.toISOString()};
+assert.equal(admitSourceCapture(probe,now).state,"ready_evidence_only");
+assert.equal(admitSourceCapture({...probe,date:"20261215"},now).state,"ignored_not_today");
+assert.equal(admitSourceCapture({...probe,selected:['<option selected>2R</option>']},now).state,"pending_identity");
+assert.equal(admitSourceCapture({...probe,weather:null},now).state,"pending_data");
+assert.equal(admitSourceCapture({...probe,update_label:"更新時間:14:50"},now).state,"unverified_source_times");
+assert.equal(admitSourceCapture(probe,new Date("2026-12-16T05:58:00Z")).state,"cutoff_passed");
+const entries=new Map();
+const bucket={put:async(k,v)=>{if(entries.has(k))return null;entries.set(k,v);return{}},get:async(k)=>entries.has(k)?{json:async()=>JSON.parse(entries.get(k))}:null};
+const saved=await storeSourceCapture(bucket,probe,"source fixture",now);
+assert.equal(saved.state,"stored_evidence");assert.equal(saved.readback_verified,true);
+assert.equal((await storeSourceCapture(bucket,probe,"source fixture",now)).state,"existing_evidence");
+assert.equal(entries.size,1);
+assert.equal(JSON.parse(entries.get(saved.key)).engine_ready,false);
+console.log("Omura official source and evidence tests passed");
