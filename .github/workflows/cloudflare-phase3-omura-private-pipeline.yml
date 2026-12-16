@@ -1,0 +1,119 @@
+name: Phase 3 Omura private parser pipeline
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'cloudflare-collector/phase3-omura-split-pipeline.mjs'
+      - '.github/workflows/cloudflare-phase3-omura-private-pipeline.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3-omura-official-probe
+  cancel-in-progress: false
+jobs:
+  integration:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node cloudflare-collector/omura-official-live-probe.test.mjs
+      - name: Deploy private workers and verify archived read-only pipeline
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          prefix="kyotei-phase3-omura-pipe-$GITHUB_RUN_ID"
+          tmp=$(mktemp -d)
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          created=()
+          observer=
+          cleanup(){
+            if [[ -n "$observer" ]]; then kill "$observer" 2>/dev/null || true; fi
+            for role in diagnostic card start conditions; do
+              if [[ -f "$tmp/$role-tail.json" ]]; then
+                id=$(jq -r '.result.id // empty' "$tmp/$role-tail.json")
+                if [[ -n "$id" ]]; then curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/$prefix-$role/tails/$id" >/dev/null || true; fi
+              fi
+            done
+            for ((i=${#created[@]}-1;i>=0;i--)); do
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/${created[i]}" | jq -e '.success == true' >/dev/null || echo "ERROR: cleanup ${created[i]}"
+            done
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          for role in conditions start card diagnostic; do
+            name="$prefix-$role"
+            jq -n --arg key "$key" --arg role "$role" --arg prefix "$prefix" '
+              {main_module:"phase3-omura-split-pipeline.mjs",compatibility_date:"2026-12-15",bindings:([{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"ROLE",text:$role}]+(if $role=="card" then [{type:"service",name:"CONDITIONS",service:($prefix+"-conditions")}] elif $role=="diagnostic" then [{type:"service",name:"CARD",service:($prefix+"-card")},{type:"service",name:"START",service:($prefix+"-start")}] else [] end))}' > "$tmp/metadata.json"
+            echo "Deploy $role"
+            curl -fsS --retry 2 --retry-delay 2 --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/metadata.json;type=application/json" -F "phase3-omura-split-pipeline.mjs=@cloudflare-collector/phase3-omura-split-pipeline.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@cloudflare-collector/omura-official-live-probe.mjs;type=application/javascript+module" "$root/$name" | jq -e '.success == true' >/dev/null
+            created+=("$name")
+            enabled=false; [[ "$role" != diagnostic ]] || enabled=true
+            curl -fsS --retry 2 --retry-delay 2 --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d "{\"enabled\":$enabled,\"previews_enabled\":false}" "$root/$name/subdomain" | jq -e '.success == true' >/dev/null
+            curl -fsS --retry 2 --retry-delay 2 --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/$name/tails" > "$tmp/$role-tail.json"
+            echo "::add-mask::$(jq -er '.result.id' "$tmp/$role-tail.json")"
+            echo "::add-mask::$(jq -er '.result.url' "$tmp/$role-tail.json")"
+          done
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          base="https://$prefix-diagnostic.$sub.workers.dev"
+          for i in $(seq 1 15); do
+            status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/" || true)
+            [[ "$status" != 401 ]] || break
+            sleep 2
+          done
+          [[ "$status" == 401 ]]
+          TMP="$tmp" timeout 90s node --input-type=module -e '
+            import fs from "node:fs";
+            const seen=new Set(),sockets=[];let ready=0;
+            for(const role of ["conditions","start","card","diagnostic"]){
+              const url=JSON.parse(fs.readFileSync(process.env.TMP+"/"+role+"-tail.json")).result.url;
+              const ws=new WebSocket(url,"trace-v1");sockets.push(ws);
+              ws.onopen=()=>{if(++ready===4)console.log("READY")};
+              ws.onmessage=async e=>{try{
+                const j=JSON.parse(typeof e.data==="string"?e.data:await e.data.text());
+                for(const l of j.logs??[]){
+                  if(l.message?.[0]!=="omura-split-pipeline")continue;
+                  const m=JSON.parse(l.message[1]);seen.add(role+"/"+m.id);
+                  console.log(JSON.stringify({...m,role,cpu_ms:j.cpuTime??null,wall_ms:j.wallTime??null,outcome:j.outcome}));
+                }
+                if(seen.size>=12){for(const s of sockets)s.close();process.exit(0);}
+              }catch{}};
+              ws.onerror=()=>process.exit(2);ws.onclose=()=>process.exit(2);
+            }' > "$tmp/metrics" 2>&1 &
+          observer=$!
+          for i in $(seq 1 15); do grep -q '^READY' "$tmp/metrics" && break; sleep 1; done
+          grep -q '^READY' "$tmp/metrics"
+          for case in '20261215 12 a' '20261216 1 b' '20261216 10 c'; do
+            read -r date race id <<< "$case"
+            echo "Read-only archived case $id"
+            for attempt in 1 2 3 4; do
+              code=$(curl -sS --max-time 25 -H "x-phase3-key: $key" -X POST -o "$tmp/$id.json" -w '%{http_code}' "$base/diagnostic?date=$date&race=$race&run_id=$id" || true)
+              echo "HTTP $code attempt $attempt"
+              [[ "$code" != 200 ]] || break
+              jq -r '.error // empty' "$tmp/$id.json" 2>/dev/null | head -c 200 || true
+              sleep "$attempt"
+            done
+            [[ "$code" == 200 ]]
+            jq -e '.read_only and (.admission!="ready_evidence_only") and .probe.exhibition_values_present and (.probe.weather!=null) and .probe.start_evidence.entries_complete and .probe.start_evidence.day_navigation_verified' "$tmp/$id.json" >/dev/null
+            jq '{admission,read_only,conditions:.probe.race_conditions,rows:(.probe.exhibition_rows|length),start_entries:(.probe.start_evidence.entries|length)}' "$tmp/$id.json"
+          done
+          wait "$observer"; observer=
+          cat "$tmp/metrics"
+          grep '^{' "$tmp/metrics" | jq -s 'unique_by(.role+"/"+.id)|group_by(.role)|map({role:.[0].role,count:length,avg_cpu:([.[].cpu_ms]|add/length),max_cpu:([.[].cpu_ms]|max),all_ok:all(.outcome=="ok" and (.cpu_ms|type)=="number")})' | tee "$tmp/summary"
+          jq -e 'length==4 and all(.count==3 and .all_ok and .max_cpu<=10)' "$tmp/summary" >/dev/null

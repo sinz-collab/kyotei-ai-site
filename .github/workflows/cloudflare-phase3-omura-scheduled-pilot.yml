@@ -1,11 +1,5 @@
 name: Phase 3 Omura bounded scheduled capture
 on:
-  push:
-    branches: [cloudflare-auth-test]
-    paths:
-      - 'cloudflare-collector/phase3-omura-scheduled.mjs'
-      - 'cloudflare-collector/phase3-omura-capture-worker.mjs'
-      - '.github/workflows/cloudflare-phase3-omura-scheduled-pilot.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +10,7 @@ jobs:
   capture:
     if: github.ref == 'refs/heads/cloudflare-auth-test'
     runs-on: ubuntu-24.04
-    timeout-minutes: 32
+    timeout-minutes: 12
     env:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -46,6 +40,8 @@ jobs:
           tmp=$(mktemp -d)
           pcreated=0
           ccreated=0
+          parsers=()
+          prefix="kyotei-phase3-omura-live-$GITHUB_RUN_ID"
           cleanup(){
             if [[ "$pcreated" == 1 ]]; then
               curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[]' "$root/$planner/schedules" | jq -e '.success == true' >/dev/null || echo 'WARNING: schedule removal failed'
@@ -54,6 +50,9 @@ jobs:
             if [[ "$ccreated" == 1 ]]; then
               curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/$collector" | jq -e '.success == true' >/dev/null || echo 'ERROR: collector deletion failed'
             fi
+            for ((i=${#parsers[@]}-1;i>=0;i--)); do
+              curl -fsS --max-time 20 -X DELETE -H "$auth" "$root/${parsers[i]}" | jq -e '.success == true' >/dev/null || echo "ERROR: parser deletion failed"
+            done
             rm -rf "$tmp"
           }
           trap cleanup EXIT
@@ -62,12 +61,19 @@ jobs:
             [[ "$code" == 404 ]]
           done
           date=$(TZ=Asia/Tokyo date +%F)
-          expires=$((($(date +%s)+1700)*1000))
+          expires=$((($(date +%s)+590)*1000))
           key=$(openssl rand -hex 32)
           echo "::add-mask::$key"
-          cp cloudflare-collector/{phase3-omura-scheduled,phase3-omura-capture-worker,omura-official-live-probe,national-deadlines}.mjs "$tmp/"
-          jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" '{main_module:"phase3-omura-capture-worker.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires},{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$tmp/c.json"
-          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/c.json;type=application/json" -F "phase3-omura-capture-worker.mjs=@$tmp/phase3-omura-capture-worker.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" "$root/$collector" | jq -e '.success == true' >/dev/null
+          cp cloudflare-collector/{phase3-omura-scheduled,phase3-omura-capture-worker,phase3-omura-split-pipeline,omura-official-live-probe,national-deadlines}.mjs "$tmp/"
+          for role in conditions start card; do
+            name="$prefix-$role"
+            jq -n --arg key "$key" --arg role "$role" --arg prefix "$prefix" '{main_module:"phase3-omura-split-pipeline.mjs",compatibility_date:"2026-12-15",bindings:([{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"ROLE",text:$role}]+(if $role=="card" then [{type:"service",name:"CONDITIONS",service:($prefix+"-conditions")}] else [] end))}' > "$tmp/parser.json"
+            curl -fsS --retry 2 --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/parser.json;type=application/json" -F "phase3-omura-split-pipeline.mjs=@$tmp/phase3-omura-split-pipeline.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" "$root/$name" | jq -e '.success == true' >/dev/null
+            parsers+=("$name")
+            curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$name/subdomain" | jq -e '.success == true' >/dev/null
+          done
+          jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" --arg prefix "$prefix" '{main_module:"phase3-omura-capture-worker.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"SPLIT_PARSER",text:"1"},{type:"service",name:"CARD",service:($prefix+"-card")},{type:"service",name:"START",service:($prefix+"-start")},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires},{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$tmp/c.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/c.json;type=application/json" -F "phase3-omura-capture-worker.mjs=@$tmp/phase3-omura-capture-worker.mjs;type=application/javascript+module" -F "phase3-omura-split-pipeline.mjs=@$tmp/phase3-omura-split-pipeline.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" "$root/$collector" | jq -e '.success == true' >/dev/null
           ccreated=1
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$collector/subdomain" | jq -e '.success == true' >/dev/null
           jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" --arg collector "$collector" '{main_module:"phase3-omura-scheduled.mjs",compatibility_date:"2026-12-15",bindings:[{type:"service",name:"COLLECTOR",service:$collector},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires},{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$tmp/p.json"
@@ -76,19 +82,19 @@ jobs:
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$planner/subdomain" | jq -e '.success == true' >/dev/null
           curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[{"cron":"*/3 * * * *"}]' "$root/$planner/schedules" | jq -e '.success == true' >/dev/null
           curl -fsS --max-time 20 -H "$auth" "$root/$planner/schedules" | jq -e '.success == true and ([.result | .. | objects | .cron? | select(type=="string")] | index("*/3 * * * *") != null)' >/dev/null
-          for attempt in 1 2; do
-            for role in p c; do
-              if [[ "$role" == p ]]; then name="$planner"; else name="$collector"; fi
+          for attempt in 1; do
+            for role in p c card start conditions; do
+              if [[ "$role" == p ]]; then name="$planner"; elif [[ "$role" == c ]]; then name="$collector"; else name="$prefix-$role"; fi
               curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/$name/tails" > "$tmp/$role-tail.json"
               id=$(jq -er '.result.id' "$tmp/$role-tail.json")
               url=$(jq -er '.result.url' "$tmp/$role-tail.json")
               echo "::add-mask::$id"
               echo "::add-mask::$url"
             done
-            P_URL=$(jq -er '.result.url' "$tmp/p-tail.json") C_URL=$(jq -er '.result.url' "$tmp/c-tail.json") timeout 800s node --input-type=module -e '
-              const good={p:new Set(),c:new Set()},newCaptures=new Set(),fastCacheHits=new Set();
+            P_URL=$(jq -er '.result.url' "$tmp/p-tail.json") C_URL=$(jq -er '.result.url' "$tmp/c-tail.json") CARD_URL=$(jq -er '.result.url' "$tmp/card-tail.json") START_URL=$(jq -er '.result.url' "$tmp/start-tail.json") CONDITIONS_URL=$(jq -er '.result.url' "$tmp/conditions-tail.json") timeout 510s node --input-type=module -e '
+              const good=Object.fromEntries(["p","c","card","start","conditions"].map(r=>[r,new Set()])),newCaptures=new Set();
               const sockets=[];
-              for(const [role,url,marker] of [["p",process.env.P_URL,"omura-phase3-scheduled"],["c",process.env.C_URL,"omura-phase3-collector"]]){
+              for(const [role,url,marker] of [["p",process.env.P_URL,"omura-phase3-scheduled"],["c",process.env.C_URL,"omura-phase3-collector"],["card",process.env.CARD_URL,"omura-split-pipeline"],["start",process.env.START_URL,"omura-split-pipeline"],["conditions",process.env.CONDITIONS_URL,"omura-split-pipeline"]]){
                 const ws=new WebSocket(url,"trace-v1");sockets.push(ws);
                 ws.onmessage=async e=>{
                   try{
@@ -96,13 +102,13 @@ jobs:
                     const records=(j.logs??[]).filter(x=>Array.isArray(x.message)&&x.message[0]===marker);
                     if(!records.length)return;
                     console.log(JSON.stringify({role,outcome:j.outcome,cpuTime:j.cpuTime??null,wallTime:j.wallTime??null,logs:records}));
-                    if(j.outcome!=="ok"||typeof j.cpuTime!=="number"||j.cpuTime>(role==="c"?7:10))return;
+                    if(j.outcome!=="ok"||typeof j.cpuTime!=="number"||j.cpuTime>10)return;
                     for(const x of records){
                       const m=JSON.parse(x.message[1]),runs=role==="p"?m.runs??[]:[m];
-                      for(const r of runs)if(r.readback===true&&r.run_id){good[role].add(r.run_id);if(role==="c"&&r.state==="stored_evidence")newCaptures.add(r.run_id);if(role==="c"&&j.cpuTime<=5&&(r.timing?.cache?.card_hit||r.timing?.cache?.start_hit))fastCacheHits.add(r.run_id);}
+                      for(const r of runs){if(["card","start","conditions"].includes(role)&&r.id)good[role].add(r.id);else if(r.readback===true&&r.run_id){good[role].add(r.run_id);if(role==="c"&&r.state==="stored_evidence")newCaptures.add(r.run_id);}}
                     }
-                    const matched=[...good.p].filter(id=>good.c.has(id));
-                    if(matched.length>=2&&matched.some(id=>newCaptures.has(id))&&matched.some(id=>fastCacheHits.has(id))){for(const s of sockets)s.close();process.exit(0);}
+                    const matched=[...good.p].filter(id=>Object.values(good).every(set=>set.has(id)));
+                    if(matched.length>=2&&matched.some(id=>newCaptures.has(id))){for(const s of sockets)s.close();process.exit(0);}
                   }catch{}
                 };
                 ws.onerror=()=>process.exit(2);
@@ -110,12 +116,12 @@ jobs:
               }
             ' > "$tmp/metrics.txt" 2>&1 && ok=1 || ok=0
             cat "$tmp/metrics.txt"
-            for role in p c; do
-              if [[ "$role" == p ]]; then name="$planner"; else name="$collector"; fi
+            for role in p c card start conditions; do
+              if [[ "$role" == p ]]; then name="$planner"; elif [[ "$role" == c ]]; then name="$collector"; else name="$prefix-$role"; fi
               id=$(jq -er '.result.id' "$tmp/$role-tail.json")
               curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/$name/tails/$id" | jq -e '.success == true' >/dev/null || true
             done
-            if [[ "$ok" == 1 ]]; then echo 'Two matched captures: planner <=10ms, collector <=7ms, cache hit <=5ms and new R2 evidence'; exit 0; fi
+            if [[ "$ok" == 1 ]]; then echo 'Two matched captures: all five Workers <=10ms and new R2 evidence'; exit 0; fi
           done
-          echo 'No matched pre-cutoff capture within both CPU budgets; inspect records'
+          echo 'No matched pre-cutoff capture within all CPU budgets; inspect records'
           exit 1

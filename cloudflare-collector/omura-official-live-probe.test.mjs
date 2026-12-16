@@ -173,3 +173,25 @@ assert.equal(inspectOmura(racePage.replace("締切時刻","安定板使用なし
    assert.deepEqual({...p,race_conditions:inspectRaceConditions(h,verified)},inspectOmura(h));
  }
  console.log("Split card/conditions equivalence passed");
+
+ // Same actual capture path with private service bindings, using fixed pre-cutoff fixture.
+ const pipeline=await import("./phase3-omura-split-pipeline.mjs");
+ const splitMemory=new Map(),splitBucket={get:async k=>splitMemory.has(k)?{json:async()=>JSON.parse(splitMemory.get(k))}:null,put:async(k,v)=>{if(splitMemory.has(k))return null;splitMemory.set(k,v);return{}}};
+ let splitNow=now;
+ const makeRole=(role,bindings={})=>({fetch:request=>pipeline.runParser(request,{ROLE:role,PROBE_KEY:"key",...bindings},{clock:()=>splitNow,fetcher,log:()=>{}})});
+ const COND=makeRole("conditions"),CARD=makeRole("card",{CONDITIONS:COND}),START=makeRole("start");
+ const splitEnv={PROBE_KEY:"key",SHADOW:splitBucket,CARD,START};
+ const splitReq=new Request(req().url+"&deadline=14%3A58&strict_deadline=1&run_id=fixture",{method:"POST",headers:{"x-phase3-key":"key"}});
+ const split=await (await pipeline.captureSplit(splitReq,splitEnv,{clock:()=>splitNow})).json();
+ assert.equal(split.capture.state,"stored_evidence");
+ assert.equal(split.capture.key,body.capture.key);
+ assert.equal(splitMemory.get(split.capture.key),memory.get(body.capture.key));
+ assert.equal((await (await pipeline.captureSplit(splitReq,splitEnv,{clock:()=>splitNow})).json()).capture.state,"existing_evidence");
+ assert.equal(splitMemory.size,1);
+ const badSplit={...splitEnv,START:{fetch:async()=>Response.json({error:"test"},{status:503})}};
+ assert.equal((await pipeline.captureSplit(splitReq,badSplit,{clock:()=>splitNow})).status,502);
+ assert.equal(splitMemory.size,1);
+ splitNow=new Date("2026-12-16T05:58:00Z");
+ assert.equal((await (await pipeline.captureSplit(splitReq,splitEnv,{clock:()=>splitNow})).json()).capture.state,"outside_window");
+ assert.equal(splitMemory.size,1);
+ console.log("Private parser pipeline: identical R2 evidence, deduplication, failure and cutoff passed");
