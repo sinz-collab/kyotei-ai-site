@@ -1,5 +1,8 @@
 name: Phase 3 reuse existing morning predictions
 on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['cloudflare-data/phase3-morning-request.json']
   workflow_dispatch:
     inputs:
       date:
@@ -30,14 +33,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            MORNING_DATE=$(jq -er '.date' cloudflare-data/phase3-morning-request.json)
+            MORNING_COMMIT=$(jq -er '.source_commit' cloudflare-data/phase3-morning-request.json)
+          fi
           [[ "$MORNING_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
           [[ "$MORNING_DATE" == "$(TZ=Asia/Tokyo date +%F)" ]]
           [[ "$MORNING_COMMIT" =~ ^[a-f0-9]{40}$ ]]
           echo "compact=${MORNING_DATE//-/}" >> "$GITHUB_OUTPUT"
+          echo "commit=$MORNING_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "MORNING_DATE=$MORNING_DATE" >> "$GITHUB_ENV"
+          echo "MORNING_COMMIT=$MORNING_COMMIT" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           repository: sinz-collab/kyotei-ai-data
-          ref: ${{ inputs.morning_commit }}
+          ref: ${{ steps.target.outputs.commit }}
           path: morning
           persist-credentials: false
           sparse-checkout-cone-mode: false
