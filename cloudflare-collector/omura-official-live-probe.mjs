@@ -78,13 +78,41 @@ export async function storeSourceCapture(bucket,probe,html,now=new Date()){
  if(content_sha256!==hash||await digest(JSON.stringify(payload))!==hash||record.engine_ready!==false)return {state:"r2_integrity_failed"};
  return {state:saved?"stored_evidence":"existing_evidence",key,readback_verified:true,engine_ready:false};
 }
+
+export function inspectStart(html,day,race){
+ const clean=html.replace(/<!--[\s\S]*?-->/g,"");
+ const text=s=>compact(s).normalize("NFKC");
+ const matches=[];
+ for(const table of clean.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)){
+   if(!table[0].includes("toban=")||!table[0].includes("コース"))continue;
+   const rows=[...table[0].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(m=>[...m[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c=>({html:c[1],text:text(c[1]).replace(/\s/g,"")})));
+   const h=rows.findIndex(row=>row.map(c=>c.text).join("|")==="枠番|選手名|コース|ST");
+   if(h<0)continue;
+   const entries=[];
+   for(const cells of rows.slice(h+1)){
+     if(cells.length!==4||!/^[1-6]$/.test(cells[0].text)||!/^[1-6]$/.test(cells[2].text)||!/^(?:F|L)?(?:0?\.\d{2}|\d{1,2})$/.test(cells[3].text))continue;
+     const ids=[...cells[1].html.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map(m=>{
+        try{const u=new URL(m[1].replace(/&amp;/g,"&"),"https://www.boatrace.jp");return u.hostname==="www.boatrace.jp"&&u.pathname.includes("/racersearch/")?u.searchParams.get("toban"):null;}catch{return null;}
+     }).filter(x=>/^\d{4}$/.test(x??""));
+     if(ids.length!==1)continue;
+     entries.push({lane:Number(cells[0].text),player_id:Number(ids[0]),name:cells[1].text,exhibition_course:Number(cells[2].text),st_raw:cells[3].text});
+   }
+   matches.push(entries);
+ }
+ const entries=matches.length===1?matches[0]:[];
+ const valid=entries.length===6&&["lane","player_id","exhibition_course"].every(k=>new Set(entries.map(x=>x[k])).size===6);
+ const nav=[...clean.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map(m=>{
+   try{const u=new URL(m[1].replace(/&amp;/g,"&"),"https://omurakyotei.jp/yosou/start.php");return u.hostname==="omurakyotei.jp"&&u.pathname==="/yosou/start.php"&&u.searchParams.get("day")===day?Number(u.searchParams.get("race")):null;}catch{return null;}
+ }).filter(x=>Number.isInteger(x)&&x>=1&&x<=12);
+ return {matching_tables:matches.length,entries,entries_complete:valid,day_navigation_verified:new Set(nav).size===12,requested_race:race};
+}
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 export default {async fetch(request,env){
  if(request.headers.get("x-phase3-key")!==env.PROBE_KEY)return json({error:"unauthorized"},401);
  const u=new URL(request.url),date=u.searchParams.get("date"),race=Number(u.searchParams.get("race"));
  if(!/^\d{8}$/.test(date??"")||!Number.isInteger(race)||race<1||race>12)return json({error:"invalid_request"},400);
- if(!["/","/capture"].includes(u.pathname)||(u.pathname==="/capture"&&request.method!=="POST"))return json({error:"invalid_route"},405);
- const source="https://omurakyotei.jp/yosou/sp/syussou/?day="+date+"&race="+String(race).padStart(2,"0");
+ if(!["/","/capture","/start-probe"].includes(u.pathname)||(u.pathname==="/capture"&&request.method!=="POST"))return json({error:"invalid_route"},405);
+ const source="https://omurakyotei.jp/yosou/"+(u.pathname==="/start-probe"?"start.php":"sp/syussou/")+"?day="+date+"&race="+String(race).padStart(2,"0");
  const start=Date.now();
  try{
    let r=await fetch(source,{redirect:"manual",signal:AbortSignal.timeout(12000)});
@@ -98,6 +126,7 @@ export default {async fetch(request,env){
    if(!r.ok)return json({source_status:r.status},502);
    const html=await r.text();
    if(html.length>400000)return json({error:"source_too_large"},502);
+   if(u.pathname==="/start-probe")return json({source,date,race,http:r.status,...inspectStart(html,date,race),fetched_at:new Date().toISOString(),diagnostic_only:true});
    const probe={source,date,race,http:r.status,wall_ms:Date.now()-start,html_chars:html.length,...inspectOmura(html),fetched_at:new Date().toISOString(),diagnostic_only:true};
    if(u.pathname==="/capture"){
       if(!env.SHADOW)return json({error:"capture_binding_missing"},503);

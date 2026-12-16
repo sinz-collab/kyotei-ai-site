@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {inspectOmura,inspectWeather,admitSourceCapture,storeSourceCapture} from "./omura-official-live-probe.mjs";
+import {inspectOmura,inspectWeather,admitSourceCapture,storeSourceCapture,inspectStart} from "./omura-official-live-probe.mjs";
 const misleading='<table><tr><td>枠</td><td>コース別 平均ST</td></tr><tr><td>1</td><td>0.14</td></tr></table>';
 const header='<tr><th>枠</th><!--<th>選手名</th>--><th>ST</th><th>展示<br>タイム</th><th><a>一周</a></th><th>まわり足</th><th>直線</th><th>チルト</th></tr>';
 const rows=Array.from({length:6},(_,i)=>'<tr><td>'+(i+1)+'</td><td>F.12</td><td>6.83</td><td>36.70</td><td>6.13</td><td>7.20</td><td>-0.5</td></tr>').join("");
@@ -34,4 +34,9 @@ assert.equal(saved.state,"stored_evidence");assert.equal(saved.readback_verified
 assert.equal((await storeSourceCapture(bucket,probe,"source fixture",now)).state,"existing_evidence");
 assert.equal(entries.size,1);
 assert.equal(JSON.parse(entries.get(saved.key)).engine_ready,false);
+const startHeader="<tr><th>枠番</th><th>選手名</th><th>コース</th><th>ST</th></tr>";
+const startRows=Array.from({length:6},(_,i)=>'<tr><td>'+(i+1)+'</td><td><a href="https://www.boatrace.jp/owpc/pc/data/racersearch/profile?toban='+(4000+i)+'">選手</a></td><td>'+(6-i)+'</td><td>F.12</td></tr>').join("");
+const start=inspectStart("<table>"+startHeader+startRows+"</table>","20261216",1);
+assert.equal(start.entries_complete,true);assert.equal(start.entries[0].exhibition_course,6);
+assert.equal(inspectStart("<table>"+startHeader+startRows.replace("4000","4001")+"</table>","20261216",1).entries_complete,false);
 console.log("Omura official source and evidence tests passed");
