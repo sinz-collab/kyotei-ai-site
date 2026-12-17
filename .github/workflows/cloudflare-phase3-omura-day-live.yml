@@ -24,6 +24,8 @@ jobs:
       - name: Validate source-only scheduler
         run: |
           node cloudflare-collector/phase3-omura-day-live.test.mjs
+          node cloudflare-collector/phase3-omura-shadow-dispatch.test.mjs
+          node cloudflare-collector/phase3-omura-odds.test.mjs
           node cloudflare-collector/phase3-omura-scheduled.test.mjs
           node cloudflare-collector/omura-official-live-probe.test.mjs
       - name: Verify today's morning mirror and candidate schedule
@@ -44,9 +46,16 @@ jobs:
           end=datetime.datetime.fromisoformat(date+"T"+deadlines[-1]["deadline"]+":00+09:00")+datetime.timedelta(minutes=1)
           assert now<end
           schedule=dict(venue="omura",date=date,verified=True,deadlines=deadlines,source="shared_morning_candidate")
-          pathlib.Path("day-live.tmp.json").write_text(json.dumps(dict(date=date,expires=int(end.timestamp()*1000),schedule=schedule,cron=f"* 5-12 {now.day} {now.month} *")))
+          races=[]
+          for race in json.loads(raw)["races"]:
+              names={str(x["lane"]):x["name"] for x in race["racers"]}
+              assert set(names)==set("123456") and len(set(names.values()))==6
+              races.append(dict(date=date,race=int(race["race"]),deadline=race["deadline"],names=names,morning_commit=p["source_commit"]))
+          start=datetime.datetime.fromisoformat(date+"T"+req.get("live_start","00:00")+":00+09:00")
+          assert start<end
+          pathlib.Path("day-live.tmp.json").write_text(json.dumps(dict(date=date,expires=int(end.timestamp()*1000),start=int(start.timestamp()*1000),schedule=schedule,races=races,cron=f"* 5-12 {now.day} {now.month} *")))
           PY
-      - name: Deploy five private source-only Workers and date-bound Cron
+      - name: Deploy independent LIVE and odds workers on existing shadow Cron
         shell: bash
         run: |
           set -euo pipefail
@@ -67,6 +76,11 @@ jobs:
           expires=$(jq -er '.expires|tostring' day-live.tmp.json)
           cron=$(jq -er .cron day-live.tmp.json)
           schedule=$(jq -c .schedule day-live.tmp.json)
+          start=$(jq -er '.start|tostring' day-live.tmp.json)
+          races=$(jq -c .races day-live.tmp.json)
+          dispatcher=kyotei-phase3-omura-odds-auto
+          odds=kyotei-phase3-omura-odds-capture
+          curl -fsS --max-time 20 -H "$auth" "$root/$dispatcher/schedules" | jq -e --arg cron "$cron" '.success==true and ([.result | .. | objects | .cron? | select(type=="string")] | index($cron) != null)' >/dev/null
           key=$(openssl rand -hex 32)
           echo "::add-mask::$key"
           cp cloudflare-collector/{phase3-omura-day-live,phase3-omura-scheduled,phase3-omura-capture-worker,phase3-omura-split-pipeline,omura-official-live-probe,national-deadlines}.mjs "$tmp/"
@@ -81,10 +95,17 @@ jobs:
           curl -sS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/c.json;type=application/json" -F "phase3-omura-capture-worker.mjs=@$tmp/phase3-omura-capture-worker.mjs;type=application/javascript+module" -F "phase3-omura-split-pipeline.mjs=@$tmp/phase3-omura-split-pipeline.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" "$root/$collector" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
           ccreated=1
           curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$collector/subdomain" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
-          jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" --arg collector "$collector" --arg schedule "$schedule" '{main_module:"phase3-omura-day-live.mjs",compatibility_date:"2026-12-15",bindings:[{type:"service",name:"COLLECTOR",service:$collector},{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires},{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"DAY_SCHEDULE",text:$schedule}]}' > "$tmp/p.json"
+          jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" --arg collector "$collector" --arg schedule "$schedule" --arg start "$start" '{main_module:"phase3-omura-day-live.mjs",compatibility_date:"2026-12-15",bindings:[{type:"service",name:"COLLECTOR",service:$collector},{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires},{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"DAY_SCHEDULE",text:$schedule},{type:"plain_text",name:"PILOT_START",text:$start}]}' > "$tmp/p.json"
           curl -sS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/p.json;type=application/json" -F "phase3-omura-day-live.mjs=@$tmp/phase3-omura-day-live.mjs;type=application/javascript+module" -F "phase3-omura-scheduled.mjs=@$tmp/phase3-omura-scheduled.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@$tmp/national-deadlines.mjs;type=application/javascript+module" "$root/$planner" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
           curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$planner/subdomain" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
-          jq -n --arg cron "$cron" '[{cron:$cron}]' > "$tmp/cron.json"
-          curl -sS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d @"$tmp/cron.json" "$root/$planner/schedules" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
-          curl -sS --max-time 20 -H "$auth" "$root/$planner/schedules" | jq -e --arg cron "$cron" '.success==true and ([.result | .. | objects | .cron? | select(type=="string")] | index($cron) != null)' >/dev/null
-          echo "Day LIVE source-only Cron registered for $date; runtime CPU and capture not yet verified; no engine trigger or production writes."
+          # Existing shadow-only odds Cron is retained, and both jobs are dispatched to private Workers.
+          cp cloudflare-collector/phase3-omura-odds.mjs "$tmp/odds.mjs"
+          cp cloudflare-collector/phase3-omura-shadow-dispatch.mjs "$tmp/dispatch.mjs"
+          jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" --arg races "$races" '{main_module:"odds.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires},{type:"plain_text",name:"ODDS_RACES",text:$races}]}' > "$tmp/odds.json"
+          curl -sS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/odds.json;type=application/json" -F "odds.mjs=@$tmp/odds.mjs;type=application/javascript+module" "$root/$odds" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
+          curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$odds/subdomain" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
+          jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" --arg planner "$planner" --arg odds "$odds" '{main_module:"dispatch.mjs",compatibility_date:"2026-12-15",bindings:[{type:"service",name:"LIVE",service:$planner},{type:"service",name:"ODDS",service:$odds},{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires}]}' > "$tmp/dispatch.json"
+          curl -sS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/dispatch.json;type=application/json" -F "dispatch.mjs=@$tmp/dispatch.mjs;type=application/javascript+module" "$root/$dispatcher" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
+          curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$dispatcher/subdomain" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
+          curl -sS --max-time 20 -H "$auth" "$root/$dispatcher/schedules" | jq -e --arg cron "$cron" '.success==true and ([.result | .. | objects | .cron? | select(type=="string")] | index($cron) != null)' >/dev/null
+          echo "Existing shadow odds Cron retained; source-only LIVE and five-slot odds fanout deployed; runtime not yet verified."
