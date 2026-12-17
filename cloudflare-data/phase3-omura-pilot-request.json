@@ -4,5 +4,6 @@
   "race": 3,
   "deadline": "15:56",
   "engine_diagnostic": true,
-  "mode": "http"
+  "mode": "http",
+  "attempt": 2
 }
