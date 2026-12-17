@@ -2760,7 +2760,7 @@ function renderPrediction() {
     : null;
   const todaFly = isTodaFly ? dedicatedFly : null;
   const lane1FlyProbability = firstValue(p.lane1FlyProbability, p.flyPrediction?.probability);
-  const omuraAttack = preview ? {stage:"final",headFlyProbability:preview.head_fly,completeFlyProbability:preview.complete_fly} : (currentPayload?.venueId === "omura"
+  const omuraAttack = preview ? (p.omuraAttack || {stage:"final",headFlyProbability:preview.head_fly,completeFlyProbability:preview.complete_fly}) : (currentPayload?.venueId === "omura"
     && p.omuraAttack?.scope === "omura_only_independent"
     && p.omuraAttack?.status === "complete"
     ? p.omuraAttack
@@ -2891,12 +2891,12 @@ function renderPrediction() {
   const displayedFlyProbabilityCard = displayedAttack
     ? `<div class="probcard lane1-fly warning"><span>頭飛び確率 <small>${omuraAttack ? (omuraAttack.stage === "final" ? "直前" : "朝") : "LIVE"}</small></span><b>${pct1(displayedAttack.headFlyProbability)}</b>${omuraAttack ? "<em>研究候補</em>" : ""}</div>`
     : flyProbabilityCard;
-  const attackSummaryCards = preview ? `<div class="probcard lane1-fly danger"><span>完全飛び確率</span><b>${pct1(preview.complete_fly)}</b></div>` : displayedAttack ? `
+  const attackSummaryCards = preview && !p.omuraAttack ? `<div class="probcard lane1-fly danger"><span>完全飛び確率</span><b>${pct1(preview.complete_fly)}</b></div>` : displayedAttack ? `
       <div class="probcard lane1-fly danger"><span>完全飛び確率</span><b>${pct1(displayedAttack.completeFlyProbability)}</b></div>
       <div class="probcard"><span>主攻め艇</span><b>${displayedAttack.primaryAttacker ? `${safe(displayedAttack.primaryAttacker)}号艇` : "-"}</b></div>
       <div class="probcard"><span>連動攻め艇</span><b>${displayedAttack.linkedAttacker ? `${safe(displayedAttack.linkedAttacker)}号艇` : "-"}</b></div>
       <div class="probcard"><span>1号艇 防御 / 残存</span><b>${safe(displayedAttack.lane1Defense)} / ${safe(displayedAttack.lane1Survival)}</b></div>` : "";
-  const aiAttackMap = preview ? '<div class="card ai-attack-map-card"><h2>AI予測スリット・攻防マップ</h2><div class="note">LIVE攻防・予測STの出力連携は未完了です。朝の値は代用しません。</div></div>' : renderAiAttackMap(p);
+  const aiAttackMap = preview && !p.omuraAttack ? '<div class="card ai-attack-map-card"><h2>AI予測スリット・攻防マップ</h2><div class="note">LIVE攻防・予測STの出力連携は未完了です。朝の値は代用しません。</div></div>' : renderAiAttackMap(p);
   const ticketSection = `<div class="card toda-normal-tickets${usesFlyTicketTabs ? " wakamatsu-tickets" : ""}"><h2>買い目</h2>
     <div class="mode ${usesFlyTicketTabs ? "wakamatsu-fly-mode" : ""}"><button class="${ticketMode === "ai" ? "active" : ""}" onclick="selectTicketMode('ai')">${aiModeLabel}</button><button class="${ticketMode === "aiUpset" ? "active" : ""}" onclick="selectTicketMode('aiUpset')">${upsetModeLabel}</button></div>
     ${displayedTickets.map((t) => {
