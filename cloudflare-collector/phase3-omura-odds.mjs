@@ -55,7 +55,7 @@ export async function collect(req,env,{clock=()=>new Date(),fetcher=fetch}={}){
 export async function tick(env,now=new Date(),opts={}){
  const date=new Date(now.getTime()+9*3600000).toISOString().slice(0,10);
  if(date!==env.PILOT_DATE||now.getTime()>=Number(env.PILOT_EXPIRES))return {state:"inactive"};
- const races=JSON.parse(env.ODDS_RACES),target=races.find(r=>{const c=Date.parse(date+"T"+r.deadline+":00+09:00");return now.getTime()>=c-25*60000&&now.getTime()<c;});
+ const races=JSON.parse(env.ODDS_RACES),target=races.find(r=>{const c=Date.parse(date+"T"+r.deadline+":00+09:00"),minutes=Math.ceil((c-now.getTime())/60000);return now.getTime()<c&&[25,10,5,1].includes(minutes);});
  if(!target)return {state:"not_due"};
  return collect(target,env,opts);
 }
