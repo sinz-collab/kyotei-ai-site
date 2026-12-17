@@ -19,12 +19,13 @@ export async function project(record,date,race,key){
 }
 export async function readEvidence(req,env,{clock=()=>new Date()}={}){
  if(req.method!=="GET")return json({error:"method_not_allowed"},405);
- const url=new URL(req.url),m=url.pathname.match(/^\/(source|diagnostic|archived-diagnostic|result)\/(\d{4}-\d{2}-\d{2})\/omura\/(0[1-9]|1[0-2])\.json$/);
+ const url=new URL(req.url),m=url.pathname.match(/^\/(source|diagnostic|archived-diagnostic|result|odds)\/(\d{4}-\d{2}-\d{2})\/omura\/(0[1-9]|1[0-2])\.json$/);
  if(!m)return json({error:"not_found"},404);
  const [,kind,date,race]=m,today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(clock());
  if(date!==today)return json({error:"not_found"},404);
  if(kind==="diagnostic"||kind==="archived-diagnostic")return readDiagnostic(url,env,date,race,clock,kind==="archived-diagnostic");
  if(kind==="result")return readResult(url,env,date,race,clock);
+ if(kind==="odds")return readOdds(url,env,date,race,clock);
  try{
    const prefix="phase3/source-captures/"+date+"/omura/"+race+"/";
    const hashes=url.searchParams.getAll("sha256");
@@ -79,4 +80,17 @@ async function readResult(url,env,date,race,clock){
     !Array.isArray(d.order)||d.order.join(",")!==d.entries.slice(0,3).map(x=>x.lane).join(",")||!Number.isSafeInteger(d.payout3t)||d.payout3t<=0||!Number.isInteger(d.popularity3t)||d.popularity3t<1||d.popularity3t>120||!["逃げ","差し","まくり","まくり差し","抜き","恵まれ"].includes(d.kimarite))throw Error("result_integrity");
   return json(d);
  }catch{return json({error:"result_unverified"},503);}
+}
+
+async function readOdds(url,env,date,race,clock){
+ if(url.search)return json({error:"invalid_query"},400);
+ try{
+  const obj=await env.SHADOW.get("phase3/odds/"+date+"/omura/"+race+"/latest.json");
+  if(!obj)return json({error:"not_found"},404);
+  if(!Number.isFinite(obj.size)||obj.size>12000)throw Error("size");
+  const d=await obj.json(),{content_sha256,...body}=d;
+  const fetched=Date.parse(d.fetched_at),updated=Date.parse(d.source_updated_at),cutoff=Date.parse(date+"T"+d.deadline+":00+09:00"),stored=new Date(obj.uploaded).getTime();
+  if(d.schema!==1||d.venue!=="omura"||d.date!==date||d.race!==Number(race)||d.origin!=="official_venue_odds"||d.prediction_input!==false||! /^[a-f0-9]{40}$/.test(d.morning_commit)||d.source!=="https://omurakyotei.jp/yosou/sp/odds/?day="+date.replaceAll("-","")+"&race="+race||await hash(JSON.stringify(body))!==content_sha256||![fetched,updated,cutoff,stored].every(Number.isFinite)||updated>fetched||fetched<cutoff-25*60000||fetched>=cutoff||fetched>stored||stored>=cutoff||stored>clock().getTime()||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))throw Error("odds_integrity");
+  return json(d);
+ }catch{return json({error:"odds_unverified"},503);}
 }
