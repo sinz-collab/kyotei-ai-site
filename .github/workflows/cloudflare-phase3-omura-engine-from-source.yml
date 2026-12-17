@@ -1,0 +1,135 @@
+name: Phase 3 Omura engine from independent source capture
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['cloudflare-data/phase3-omura-engine-request.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3-omura-engine-from-source
+  cancel-in-progress: false
+jobs:
+  engine:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve existing verified pre-cutoff source evidence
+        id: capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          req=cloudflare-data/phase3-omura-engine-request.json
+          date=$(jq -er .date "$req")
+          race=$(jq -er .race "$req")
+          [[ "$date" == "$(TZ=Asia/Tokyo date +%F)" && "$race" =~ ^([1-9]|1[0-2])$ ]]
+          printf -v rr '%02d' "$race"
+          tmp=$(mktemp)
+          trap 'rm -f "$tmp"' EXIT
+          curl -fsS --retry 2 --max-time 15 "https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/source/$date/omura/$rr.json" -o "$tmp"
+          SOURCE_JSON="$tmp" REQ="$req" python - <<'PY'
+          import os,json,datetime,re,hashlib,pathlib
+          from zoneinfo import ZoneInfo
+          e=json.load(open(os.environ["SOURCE_JSON"])); r=json.load(open(os.environ["REQ"]))
+          now=datetime.datetime.now(ZoneInfo("Asia/Tokyo"))
+          assert e["date"]==r["date"]==now.date().isoformat() and e["venue"]=="omura" and e["race_no"]==r["race"] and e["engine_ready"] is False
+          assert e["status"]=="verified_source_evidence" and e["source"]=="official_venue_source"
+          cutoff=datetime.datetime.fromisoformat(e["date"]+"T"+e["deadline"]+":00+09:00")
+          fetched=datetime.datetime.fromisoformat(e["fetched_at"].replace("Z","+00:00"))
+          assert cutoff-datetime.timedelta(minutes=25)<=fetched<=now<cutoff
+          assert re.fullmatch(r"[a-f0-9]{64}",e["content_sha256"])
+          key=f'phase3/source-captures/{e["date"]}/omura/{r["race"]:02d}/{e["content_sha256"]}.json'
+          assert e["evidence_key"]==key
+          root=pathlib.Path("cloudflare-data")
+          p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          assert p["date"]==e["date"] and p["origin"]=="shared_existing_morning" and p["venues"]["omura"]["status"]=="shared_morning_ready"
+          raw=(root/"venues"/"omura"/(e["date"].replace("-","")+".json")).read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==p["venues"]["omura"]["sha256"]
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("evidence="+json.dumps(dict(date=e["date"],race=r["race"],key=key,sha256=e["content_sha256"]),separators=(",",":"))+"\n")
+          print("Existing verified source selected before cutoff; no re-fetch of official site")
+          PY
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/omura
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install unchanged engine dependencies
+        run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Run SAME captured evidence through the unchanged engine (no publication)
+        env:
+          CAPTURE: ${{ steps.capture.outputs.evidence }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          date=$(jq -er '.date' <<< "$CAPTURE")
+          race=$(jq -er '.race' <<< "$CAPTURE")
+          hash=$(jq -er '.sha256' <<< "$CAPTURE")
+          key=$(jq -er '.key' <<< "$CAPTURE")
+          [[ "$date" == "$(TZ=Asia/Tokyo date +%F)" && "$race" =~ ^([1-9]|1[0-2])$ && "$hash" =~ ^[a-f0-9]{64}$ ]]
+          printf -v rr '%02d' "$race"
+          [[ "$key" == "phase3/source-captures/$date/omura/$rr/$hash.json" ]]
+          morning=$(jq -er --arg date "$date" 'select(.date==$date and .origin=="shared_existing_morning") | .source_commit' cloudflare-data/phase3-morning-provenance.json)
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsS --retry 2 --max-time 15 "https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/source/$date/omura/$rr.json?sha256=$hash" -o "$tmp/evidence.json"
+          jq -e --arg key "$key" --arg hash "$hash" '.evidence_key==$key and .content_sha256==$hash and .engine_ready==false' "$tmp/evidence.json" >/dev/null
+          python scripts/phase3_omura_evidence_replay.py --engine-root current-engine --evidence "$tmp/evidence.json" --date "$date" --morning-commit "$morning" --race "$race" --diagnostic-output "$RUNNER_TEMP/omura-diagnostic.json" | tee "$tmp/report.json"
+          python - "$tmp/evidence.json" <<'PY'
+          import datetime,json,sys
+          from zoneinfo import ZoneInfo
+          e=json.load(open(sys.argv[1])); now=datetime.datetime.now(ZoneInfo("Asia/Tokyo"))
+          cutoff=datetime.datetime.fromisoformat(e["date"]+"T"+e["deadline"]+":00+09:00")
+          fetched=datetime.datetime.fromisoformat(e["fetched_at"].replace("Z","+00:00"))
+          print(json.dumps({"capture_to_engine_complete_seconds":(now-fetched).total_seconds(),"completed_before_cutoff":now<cutoff,"publishable":False}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omura-live-engine-diagnostic-${{ github.run_id }}
+          path: ${{ runner.temp }}/omura-diagnostic.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Verify and expose pre-cutoff diagnostic only in isolated R2
+        env:
+          CAPTURE: ${{ steps.capture.outputs.evidence }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python scripts/phase3_omura_preview.py "$RUNNER_TEMP/omura-diagnostic.json" "$RUNNER_TEMP/omura-preview.json"
+          date=$(jq -er '.date' <<< "$CAPTURE")
+          race=$(jq -er '.race' <<< "$CAPTURE")
+          hash=$(jq -er '.sha256' <<< "$CAPTURE")
+          printf -v rr '%02d' "$race"
+          key="phase3/preview-diagnostics/$date/omura/$rr/$hash.json"
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          # Recheck deadline immediately before any R2 diagnostic upload.
+          python scripts/phase3_omura_preview.py "$RUNNER_TEMP/omura-diagnostic.json" "$RUNNER_TEMP/omura-preview.json"
+          curl -fsS --max-time 15 -X PUT -H "$auth" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/omura-preview.json" "$api/accounts/$CF_ACCOUNT/r2/buckets/kyotei-cloudflare-shadow/objects/$key" | jq -e '.success==true' >/dev/null
+          url="https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/diagnostic/$date/omura/$rr.json?sha256=$hash"
+          curl -fsS --max-time 10 "$url" -o "$RUNNER_TEMP/omura-preview-readback.json"
+          jq -S . "$RUNNER_TEMP/omura-preview.json" > "$RUNNER_TEMP/expected-preview.json"
+          jq -S . "$RUNNER_TEMP/omura-preview-readback.json" > "$RUNNER_TEMP/actual-preview.json"
+          python - "$RUNNER_TEMP/expected-preview.json" "$RUNNER_TEMP/actual-preview.json" <<'PY'
+          import json,sys
+          assert json.load(open(sys.argv[1]))==json.load(open(sys.argv[2])), "preview value mismatch"
+          PY
+          echo "Preview diagnostic written and read back before cutoff; active morning forecast unchanged"
