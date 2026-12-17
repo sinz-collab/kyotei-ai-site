@@ -2,5 +2,6 @@
   "date": "2026-12-17",
   "venue": "omura",
   "scope": "shadow_odds_display_only",
-  "mode": "schedule_only"
+  "mode": "schedule_only",
+  "revision": "five_slots_25_10_5_2_1"
 }
