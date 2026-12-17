@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import {dayTick} from "./phase3-omura-day-live.mjs";
+const date="2026-12-17",deadlines=["14:58","15:27","15:56","16:25","16:54","17:24","17:54","18:25","18:56","19:28","20:04","20:40"].map((deadline,i)=>({race:i+1,deadline}));
+const at=s=>new Date(date+"T"+s+":00+09:00");
+let calls=0,saved=false;
+const env={PILOT_DATE:date,PILOT_EXPIRES:String(at("23:00").getTime()),PROBE_KEY:"test",DAY_SCHEDULE:JSON.stringify({date,venue:"omura",verified:true,deadlines}),SHADOW:{list:async({prefix})=>({objects:saved?[{key:prefix+"a".repeat(64)+".json"}]:[],truncated:false})},COLLECTOR:{fetch:async req=>{calls++;assert.equal(new URL(req.url).searchParams.get("race"),"5");return Response.json({capture:{state:"stored",readback_verified:true}});}}};
+assert.equal((await dayTick(env,at("13:01"))).state,"not_due");
+assert.equal((await dayTick(env,at("16:29"),{clock:()=>at("16:29")})).runs[0].state,"stored");
+saved=true;
+assert.equal((await dayTick(env,at("16:30"),{clock:()=>at("16:30")})).runs[0].state,"already_captured");
+assert.equal(calls,1);
+assert.equal((await dayTick(env,at("23:01"))).state,"inactive");
+console.log("day-bound capture, candidate window, first evidence only and expiry PASS");
