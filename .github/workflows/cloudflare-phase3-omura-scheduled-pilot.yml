@@ -151,7 +151,7 @@ jobs:
               import {makeMatcher} from "./cloudflare-collector/phase3-omura-pilot-match.mjs";
               const match=makeMatcher(process.env.CAPTURE_DATE);
               const sockets=[];let opened=0,attempts=0;
-              const kickoff=async()=>{if(++attempts>8){process.exit(3);return;}try{const response=await fetch(process.env.PILOT_ENDPOINT,{method:"POST",headers:{"x-phase3-key":process.env.PILOT_KEY},signal:AbortSignal.timeout(15000)});console.log(JSON.stringify({http_pilot:response.status,result:await response.json()}));}catch(e){console.log(JSON.stringify({http_pilot_error:String(e).slice(0,120)}));}setTimeout(kickoff,20000);};
+              const kickoff=async()=>{if(++attempts>20){process.exit(3);return;}try{const response=await fetch(process.env.PILOT_ENDPOINT,{method:"POST",headers:{"x-phase3-key":process.env.PILOT_KEY},signal:AbortSignal.timeout(15000)});console.log(JSON.stringify({http_pilot:response.status,result:await response.json()}));}catch(e){console.log(JSON.stringify({http_pilot_error:String(e).slice(0,120)}));}setTimeout(kickoff,20000);};
               for(const [role,url,marker] of [["p",process.env.P_URL,"omura-phase3-scheduled"],["c",process.env.C_URL,"omura-phase3-collector"],["card",process.env.CARD_URL,"omura-split-pipeline"],["start",process.env.START_URL,"omura-split-pipeline"],["conditions",process.env.CONDITIONS_URL,"omura-split-pipeline"]]){
                 const ws=new WebSocket(url,"trace-v1");sockets.push(ws);
                 ws.onopen=()=>{if(++opened===5&&process.env.PILOT_ENDPOINT)setTimeout(kickoff,1000);};
