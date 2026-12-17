@@ -1,0 +1,90 @@
+name: Phase 3 Omura independent day LIVE schedule
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['cloudflare-data/phase3-omura-day-live-request.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: omura-day-live
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate source-only scheduler
+        run: |
+          node cloudflare-collector/phase3-omura-day-live.test.mjs
+          node cloudflare-collector/phase3-omura-scheduled.test.mjs
+          node cloudflare-collector/omura-official-live-probe.test.mjs
+      - name: Verify today's morning mirror and candidate schedule
+        run: |
+          python - <<'PY'
+          import json,datetime,hashlib,pathlib
+          from zoneinfo import ZoneInfo
+          tz=ZoneInfo("Asia/Tokyo");now=datetime.datetime.now(tz);date=now.date().isoformat()
+          root=pathlib.Path("cloudflare-data")
+          req=json.loads((root/"phase3-omura-day-live-request.json").read_text())
+          assert req["date"]==date and req["venue"]=="omura"
+          p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          assert p["date"]==date and p["origin"]=="shared_existing_morning" and p["venues"]["omura"]["status"]=="shared_morning_ready"
+          raw=(root/"venues"/"omura"/(date.replace("-","")+".json")).read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==p["venues"]["omura"]["sha256"]
+          deadlines=[dict(race=int(r["race"]),deadline=r["deadline"]) for r in json.loads(raw)["races"]]
+          assert [r["race"] for r in deadlines]==list(range(1,13))
+          end=datetime.datetime.fromisoformat(date+"T"+deadlines[-1]["deadline"]+":00+09:00")+datetime.timedelta(minutes=1)
+          assert now<end
+          schedule=dict(venue="omura",date=date,verified=True,deadlines=deadlines,source="shared_morning_candidate")
+          pathlib.Path("day-live.tmp.json").write_text(json.dumps(dict(date=date,expires=int(end.timestamp()*1000),schedule=schedule,cron=f"* 5-12 {now.day} {now.month} *")))
+          PY
+      - name: Deploy five private source-only Workers and date-bound Cron
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          planner=kyotei-phase3-omura-day-live-clock
+          collector=kyotei-phase3-omura-day-live-capture
+          prefix=kyotei-phase3-omura-day-live
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          parsers=()
+          date=$(jq -er .date day-live.tmp.json)
+          expires=$(jq -er '.expires|tostring' day-live.tmp.json)
+          cron=$(jq -er .cron day-live.tmp.json)
+          schedule=$(jq -c .schedule day-live.tmp.json)
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          cp cloudflare-collector/{phase3-omura-day-live,phase3-omura-scheduled,phase3-omura-capture-worker,phase3-omura-split-pipeline,omura-official-live-probe,national-deadlines}.mjs "$tmp/"
+          for role in conditions start card; do
+            name="$prefix-$role"
+            jq -n --arg key "$key" --arg role "$role" --arg prefix "$prefix" '{main_module:"phase3-omura-split-pipeline.mjs",compatibility_date:"2026-12-15",bindings:([{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"ROLE",text:$role}]+(if $role=="card" then [{type:"service",name:"CONDITIONS",service:($prefix+"-conditions")}] else [] end))}' > "$tmp/parser.json"
+            curl -fsS --retry 2 --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/parser.json;type=application/json" -F "phase3-omura-split-pipeline.mjs=@$tmp/phase3-omura-split-pipeline.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" "$root/$name" | jq -e '.success == true' >/dev/null
+            parsers+=("$name")
+            curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$name/subdomain" | jq -e '.success == true' >/dev/null
+          done
+          jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" --arg prefix "$prefix" '{main_module:"phase3-omura-capture-worker.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"SPLIT_PARSER",text:"1"},{type:"service",name:"CARD",service:($prefix+"-card")},{type:"service",name:"START",service:($prefix+"-start")},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires},{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$tmp/c.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/c.json;type=application/json" -F "phase3-omura-capture-worker.mjs=@$tmp/phase3-omura-capture-worker.mjs;type=application/javascript+module" -F "phase3-omura-split-pipeline.mjs=@$tmp/phase3-omura-split-pipeline.mjs;type=application/javascript+module" -F "omura-official-live-probe.mjs=@$tmp/omura-official-live-probe.mjs;type=application/javascript+module" "$root/$collector" | jq -e '.success == true' >/dev/null
+          ccreated=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$collector/subdomain" | jq -e '.success == true' >/dev/null
+          jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" --arg collector "$collector" --arg schedule "$schedule" '{main_module:"phase3-omura-day-live.mjs",compatibility_date:"2026-12-15",bindings:[{type:"service",name:"COLLECTOR",service:$collector},{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires},{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"DAY_SCHEDULE",text:$schedule}]}' > "$tmp/p.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/p.json;type=application/json" -F "phase3-omura-day-live.mjs=@$tmp/phase3-omura-day-live.mjs;type=application/javascript+module" -F "phase3-omura-scheduled.mjs=@$tmp/phase3-omura-scheduled.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@$tmp/national-deadlines.mjs;type=application/javascript+module" "$root/$planner" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$planner/subdomain" | jq -e '.success == true' >/dev/null
+          jq -n --arg cron "$cron" '[{cron:$cron}]' > "$tmp/cron.json"
+          curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d @"$tmp/cron.json" "$root/$planner/schedules" | jq -e '.success == true' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$root/$planner/schedules" | jq -e --arg cron "$cron" '.success==true and ([.result | .. | objects | .cron? | select(type=="string")] | index($cron) != null)' >/dev/null
+          echo "Day LIVE source-only Cron registered for $date; runtime CPU and capture not yet verified; no engine trigger or production writes."
