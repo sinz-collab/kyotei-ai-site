@@ -35,6 +35,24 @@ def ticket_rows(rows):
     need(len({x["combo"] for x in result})==10, "duplicate tickets")
     return result
 
+def attack_display(a):
+    """Pass through the original engine values; no replacement or interpolation."""
+    if not isinstance(a, dict) or (a.get("scope"), a.get("status"), a.get("stage")) != ("omura_only_independent", "complete", "final"):
+        return None
+    order, boats = a.get("entryOrder"), a.get("boats")
+    if not isinstance(order,list) or len(order)!=6 or any(type(n) is not int for n in order) or set(order)!=set(range(1,7)) or not isinstance(boats,list) or len(boats)!=6:
+        return None
+    if not all(isinstance(b,dict) and type(b.get("lane")) is int and b["lane"] in order and b.get("entryCourse")==order.index(b["lane"])+1 for b in boats):
+        return None
+    if {b["lane"] for b in boats}!=set(order):
+        return None
+    for b in boats:
+        fusion=b.get("stFusion")
+        st=fusion.get("fusedSt") if isinstance(fusion,dict) else None
+        if type(st) not in (int,float) or not math.isfinite(st):
+            return None
+    return a
+
 def prepare(d, now):
     need(d.get("diagnostic_only") is True and d.get("publishable") is False and
          all(d.get(k) is True for k in ("passed","identity_verified","cutoff_verified","engine_applied")), "diagnostic admission")
@@ -69,7 +87,7 @@ def prepare(d, now):
             "publishable":False,"status":"verified_engine_diagnostic","deadline":d["deadline"],
             "source_fetched_at":d["source_fetched_at"],"prepared_at":now.isoformat(),"missing":missing,
             **maps,"sab":sab,"head_fly":head,"complete_fly":complete,"normal":normal,"fly":fly,
-            "trifecta_count":len(all_combos)}
+            "trifecta_count":len(all_combos),**({"omuraAttack":attack_display(attack)} if attack_display(attack) is not None else {})}
 
 def main():
     p=argparse.ArgumentParser()
