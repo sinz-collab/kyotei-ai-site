@@ -3,5 +3,6 @@
   "venue": "omura",
   "race": 1,
   "deadline": "14:58",
-  "engine_diagnostic": true
+  "engine_diagnostic": true,
+  "mode": "http"
 }

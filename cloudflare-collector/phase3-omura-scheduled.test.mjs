@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {runCapture} from "./phase3-omura-capture-worker.mjs";
-import {eligible,runScheduled,manifestSchedule} from "./phase3-omura-scheduled.mjs";
+import {eligible,runScheduled,manifestSchedule,runPilotHttp} from "./phase3-omura-scheduled.mjs";
 const date="2026-12-16",at=s=>new Date(date+"T"+s+":00+09:00");
 const deadlines=Array.from({length:12},(_,i)=>({race:i+1,deadline:String(15+Math.floor(i/2))+":"+(i%2?"30":"00")}));
 const base={date,venue:"omura",verified:true,deadlines};
@@ -40,3 +40,9 @@ assert.equal(changed.source,"manifest_then_national");assert.equal(national,1);
 const stale=await runScheduled(env,{...fastOpt,baseline:async()=>{throw Error("stale")}});assert.equal(stale.source,"national");
 const empty=await runScheduled(env,{...fastOpt,clock:()=>at("14:34")});assert.equal(empty.source,"national");
 console.log("Manifest candidate, stale/mismatch fallback and official refresh tests passed");
+
+const pilotReq=new Request("https://test.invalid/pilot",{method:"POST",headers:{"x-phase3-key":"test"}});
+assert.equal((await runPilotHttp(pilotReq,env)).status,404);
+assert.equal((await runPilotHttp(new Request("https://test.invalid/pilot",{method:"POST"}),{...env,PILOT_HTTP:"1"})).status,404);
+assert.equal((await (await runPilotHttp(pilotReq,{...env,PILOT_HTTP:"1",PILOT_DATE:"2000-01-01"})).json()).state,"expired");
+console.log("HTTP pilot disabled by default, authorization and expiry guards passed");

@@ -63,7 +63,12 @@ export async function runScheduled(env,{clock=()=>new Date(),schedule=collectNat
  }
  return {state:"checked",date,source,schedule_ms,manifest_ms,national_ms,runs};
 }
-export default {async fetch(){return new Response("Not found",{status:404});},async scheduled(event,env){
+export async function runPilotHttp(request,env){
+ if(env.PILOT_HTTP!=="1"||request.method!=="POST"||new URL(request.url).pathname!=="/pilot"||!env.PROBE_KEY||request.headers.get("x-phase3-key")!==env.PROBE_KEY)return new Response("Not found",{status:404});
+ try{const result=await runScheduled(env);console.log("omura-phase3-scheduled",JSON.stringify(result));return Response.json(result);}
+ catch(e){const result={state:"schedule_failed",error:String(e).slice(0,180)};console.log("omura-phase3-scheduled",JSON.stringify(result));return Response.json(result,{status:502});}
+}
+export default {fetch:runPilotHttp,async scheduled(event,env){
  if(event.cron!=="*/3 * * * *")throw Error("unexpected cron");
  try{console.log("omura-phase3-scheduled",JSON.stringify(await runScheduled(env,{forceOfficial:new Date(event.scheduledTime).getUTCMinutes()%9===0})));}catch(e){console.log("omura-phase3-scheduled",JSON.stringify({state:"schedule_failed",error:String(e).slice(0,180)}));}
 }};
