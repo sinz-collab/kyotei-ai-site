@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import {tick} from "./phase3-omura-result-scheduler.mjs";
+const date="2026-12-17",at=s=>new Date(date+"T"+s+":00+09:00");
+let called=[],listed=0;const key="phase3/results/"+date+"/omura/01/"+"a".repeat(64)+".json";
+const env={PILOT_DATE:date,PILOT_EXPIRES:String(at("23:00").getTime()),PROBE_KEY:"test",RESULT_RACES:JSON.stringify([{date,race:1,deadline:"14:58"},{date,race:2,deadline:"15:27"},{date,race:3,deadline:"15:56"}]),SHADOW:{list:async()=>{listed++;return {objects:[{key}],truncated:false};}},RESULT:{fetch:async(u,x)=>{called.push(JSON.parse(x.body).race);return Response.json({state:"stored_result",readback:true});}}};
+assert.equal((await tick(env,at("14:59"))).state,"not_due");
+assert.equal(listed,0);
+assert.equal((await tick(env,at("15:10"))).state,"caught_up");
+assert.equal((await tick(env,at("15:36"))).race,2);
+assert.deepEqual(called,[2]);
+assert.equal((await tick(env,at("23:01"))).state,"inactive");
+assert.equal((await tick(env,new Date("2026-12-18T15:00:00+09:00"))).state,"inactive");
+console.log("day expiry, due window, duplicate skip and service routing PASS");
