@@ -270,5 +270,8 @@ jobs:
           curl -fsS --max-time 10 "$url" -o "$RUNNER_TEMP/omura-preview-readback.json"
           jq -S . "$RUNNER_TEMP/omura-preview.json" > "$RUNNER_TEMP/expected-preview.json"
           jq -S . "$RUNNER_TEMP/omura-preview-readback.json" > "$RUNNER_TEMP/actual-preview.json"
-          cmp "$RUNNER_TEMP/expected-preview.json" "$RUNNER_TEMP/actual-preview.json"
+          python - "$RUNNER_TEMP/expected-preview.json" "$RUNNER_TEMP/actual-preview.json" <<'PY'
+          import json,sys
+          assert json.load(open(sys.argv[1]))==json.load(open(sys.argv[2])), "preview value mismatch"
+          PY
           echo "Preview diagnostic written and read back before cutoff; active morning forecast unchanged"
