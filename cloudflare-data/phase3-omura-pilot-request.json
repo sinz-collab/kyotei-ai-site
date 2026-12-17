@@ -1,9 +1,9 @@
 {
   "date": "2026-12-17",
   "venue": "omura",
-  "race": 3,
-  "deadline": "15:56",
+  "race": 4,
+  "deadline": "16:25",
   "engine_diagnostic": true,
   "mode": "http",
-  "attempt": 2
+  "attempt": 1
 }
