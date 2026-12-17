@@ -20,5 +20,14 @@
    const table=ts=>"<table><tr><th>組番</th><th>確率</th></tr>"+ts.map(x=>"<tr><td>"+esc(x.combo)+"</td><td>"+format(x.probability)+"</td></tr>").join("")+"</table>";
    return '<div class="card"><h2>Cloudflare LIVE再計算（検証専用）</h2><div class="note">本予想には未切替。締切前のエンジン診断結果です。計算確認 '+time+'<br>未確認：'+esc(d.missing.map(x=>labels[x]||x).join("、")||"なし（VPS一致検証は未完了）")+'</div><div class="stats"><div class="stat"><span>SAB</span><b>'+esc(d.sab)+'</b></div><div class="stat"><span>頭飛び</span><b>'+format(d.head_fly)+'</b></div><div class="stat"><span>完全飛び</span><b>'+format(d.complete_fly)+'</b></div></div><table><tr><th>枠</th><th>1着</th><th>2着</th><th>3着</th></tr>'+rows+'</table><h3>通常10点（検証）</h3>'+table(d.normal)+'<h3>飛び10点（検証）</h3>'+table(d.fly)+'</div>';
  }
- root.OmuraPreview={valid,render};
+ function project(d){
+   const rows=ts=>ts.map(t=>({combo:t.combo,probability:t.probability,prob:t.probability}));
+   return {win:{...d.win},second:{...d.second},third:{...d.third},sab:d.sab,
+     top3:Object.fromEntries([1,2,3,4,5,6].map(n=>[n,d.win[n]+d.second[n]+d.third[n]])),
+     predictionStage:"final",ai:rows(d.normal),balance:[],aiUpset:[],flyPrediction:{tickets:rows(d.fly)}};
+ }
+ function status(d){
+   return "締切前LIVE再計算済み（検証専用・本予想未切替）／計算 "+esc(new Date(d.prepared_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}))+"<br>未確認："+esc(d.missing.map(x=>labels[x]||x).join("、")||"なし")+"・VPS一致検証";
+ }
+ root.OmuraPreview={valid,render,project,status};
 })(typeof window!=="undefined"?window:globalThis);

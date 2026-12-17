@@ -8,7 +8,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261216-phase3-omura-engine-preview";
+const SITE_BUILD = "20261217-phase3-omura-integrated-preview";
 
 let manifest = null;
 let currentPayload = null;
@@ -1544,9 +1544,7 @@ function paneMarkup(pane = currentPane) {
     result: renderResult,
     odds: renderOdds,
   };
-  const markup=(map[pane] || renderEntry)();
-  if(pane==="prediction"&&window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&currentVenueSlug==="omura")return (window.OmuraPreview?.render(race()._phase3Preview) || "")+markup;
-  return markup;
+  return (map[pane] || renderEntry)();
 }
 
 function renderPane() {
@@ -2671,6 +2669,10 @@ function renderPrediction() {
     return `<div class="card"><h2>予想準備中</h2><div class="note">当日用予想データ未生成<br>架空の確率、SAB、買い目は表示しません。</div></div>`;
   }
   let p = pred();
+  const previewRace = race();
+  const preview = window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura"
+    && window.OmuraPreview?.valid(previewRace._phase3Preview, previewRace._phase3OfficialEvidence, manifest.phase3MorningCommit)
+    ? previewRace._phase3Preview : null;
   if (currentVenueSlug === "omura") {
     const raceData = race();
     const final = scoresFinal({ predictionFinal: raceData.predictionFinal }, null);
@@ -2690,6 +2692,13 @@ function renderPrediction() {
         }));
       }
     }
+  }
+  if (preview) {
+    const morning = previewRace.predictionPre || p;
+    const projection = window.OmuraPreview.project(preview);
+    const review = probabilityReviewFromSnapshots(morning, projection);
+    p = { ...projection, probabilityReview: review || undefined, probabilityReviewStatus: review ? "reviewed" : undefined,
+      probabilityFlow: { realtimeApplied: true, reviewed: Boolean(review) } };
   }
   const r = p.readability || {}, s = p.predictionStage || {};
   const lane1FlyLevel = safe(p.lane1FlyLevel, "通常");
@@ -2717,9 +2726,9 @@ function renderPrediction() {
   const isKaratsuFly = currentPayload?.venueId === "karatsu"
     && p.flyPrediction?.status === "complete"
     && p.flyPrediction?.modelVersion === "karatsu_lane1_fly_v1";
-  const isOmuraFly = currentPayload?.venueId === "omura"
+  const isOmuraFly = Boolean(preview) || (currentPayload?.venueId === "omura"
     && p.flyPrediction?.status === "complete"
-    && p.flyPrediction?.modelVersion === "omura_attack_probability_fusion_v1_20261207";
+    && p.flyPrediction?.modelVersion === "omura_attack_probability_fusion_v1_20261207");
   const isDedicatedFlyVenue = isTodaFly || isFukuokaFly || isAshiyaFly || isTokonameFly || isNarutoFly || isKiryuFly || isHeiwajimaFly || isKaratsuFly || isOmuraFly;
   const kiryuPreFly = isKiryuFly ? race()?.predictionPre?.flyPrediction : null;
   const dedicatedFly = isDedicatedFlyVenue
@@ -2735,11 +2744,11 @@ function renderPrediction() {
     : null;
   const todaFly = isTodaFly ? dedicatedFly : null;
   const lane1FlyProbability = firstValue(p.lane1FlyProbability, p.flyPrediction?.probability);
-  const omuraAttack = currentPayload?.venueId === "omura"
+  const omuraAttack = preview ? {stage:"final",headFlyProbability:preview.head_fly,completeFlyProbability:preview.complete_fly} : (currentPayload?.venueId === "omura"
     && p.omuraAttack?.scope === "omura_only_independent"
     && p.omuraAttack?.status === "complete"
     ? p.omuraAttack
-    : null;
+    : null);
   const wakamatsuAttack = currentPayload?.venueId === "wakamatsu"
     && p.wakamatsuAttack?.scope === "wakamatsu_rc1_internal"
     && p.wakamatsuAttack?.status === "complete"
@@ -2805,8 +2814,9 @@ function renderPrediction() {
     ? (isFinalStage ? "LIVE" : "朝")
     : "";
 
-  const stageLabel = isFinalStage ? "本予想" : "仮予想";
-  const stageStatus = isFinalStage
+  const stageLabel = preview ? "LIVE予想（検証）" : (isFinalStage ? "本予想" : "仮予想");
+  const waitingForPreview = !preview && window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura";
+  const stageStatus = preview ? window.OmuraPreview.status(preview) : waitingForPreview ? "LIVE再計算待ち。朝予想を表示中" : isFinalStage
     ? (liveReviewSucceeded
       ? (s.statusText || "展示・スリット・直前情報を反映して再精査済み")
       : "本予想データを表示中（再精査成功情報は未確認）")
@@ -2865,18 +2875,18 @@ function renderPrediction() {
   const displayedFlyProbabilityCard = displayedAttack
     ? `<div class="probcard lane1-fly warning"><span>頭飛び確率 <small>${omuraAttack ? (omuraAttack.stage === "final" ? "直前" : "朝") : "LIVE"}</small></span><b>${pct1(displayedAttack.headFlyProbability)}</b>${omuraAttack ? "<em>研究候補</em>" : ""}</div>`
     : flyProbabilityCard;
-  const attackSummaryCards = displayedAttack ? `
+  const attackSummaryCards = preview ? `<div class="probcard lane1-fly danger"><span>完全飛び確率</span><b>${pct1(preview.complete_fly)}</b></div>` : displayedAttack ? `
       <div class="probcard lane1-fly danger"><span>完全飛び確率</span><b>${pct1(displayedAttack.completeFlyProbability)}</b></div>
       <div class="probcard"><span>主攻め艇</span><b>${displayedAttack.primaryAttacker ? `${safe(displayedAttack.primaryAttacker)}号艇` : "-"}</b></div>
       <div class="probcard"><span>連動攻め艇</span><b>${displayedAttack.linkedAttacker ? `${safe(displayedAttack.linkedAttacker)}号艇` : "-"}</b></div>
       <div class="probcard"><span>1号艇 防御 / 残存</span><b>${safe(displayedAttack.lane1Defense)} / ${safe(displayedAttack.lane1Survival)}</b></div>` : "";
-  const aiAttackMap = renderAiAttackMap(p);
+  const aiAttackMap = preview ? '<div class="card ai-attack-map-card"><h2>AI予測スリット・攻防マップ</h2><div class="note">LIVE攻防・予測STの出力連携は未完了です。朝の値は代用しません。</div></div>' : renderAiAttackMap(p);
   const ticketSection = `<div class="card toda-normal-tickets${usesFlyTicketTabs ? " wakamatsu-tickets" : ""}"><h2>買い目</h2>
     <div class="mode ${usesFlyTicketTabs ? "wakamatsu-fly-mode" : ""}"><button class="${ticketMode === "ai" ? "active" : ""}" onclick="selectTicketMode('ai')">${aiModeLabel}</button><button class="${ticketMode === "aiUpset" ? "active" : ""}" onclick="selectTicketMode('aiUpset')">${upsetModeLabel}</button></div>
     ${displayedTickets.map((t) => {
       const isFlyTicket = usesFlyTicketTabs && ticketMode === "aiUpset";
       const metric = ticketProbabilityText(t, isFlyTicket);
-      return `<div class="ticket"><div><div class="combo">${safe(t.combo)}</div><span class="role">${safe(t.role, "")}</span></div><div><span class="note">予想確率</span><br><b>${metric}</b></div><div><span class="note">LIVEオッズ</span><br><b>${safe(currentTrifectaOdds(t.combo))}</b></div></div>`;
+      return `<div class="ticket"><div><div class="combo">${safe(t.combo)}</div><span class="role">${safe(t.role, "")}</span></div><div><span class="note">予想確率</span><br><b>${metric}</b></div><div><span class="note">LIVEオッズ</span><br><b>${preview ? "-" : safe(currentTrifectaOdds(t.combo))}</b></div></div>`;
     }).join("") || `<div class="note">${usesFlyTicketTabs && ticketMode === "aiUpset" ? (isTokonameFly && dedicatedFly?.status === "waiting" ? "展示待ちです。通常展示が揃うと1号艇飛び買い目を生成します。" : (isTokonameFly ? "必須入力が不足しているため、1号艇飛び買い目は算出できません。" : (isFukuokaFly && dedicatedFly?.status === "unavailable" ? "進入変更または入力不足のため、1号艇飛び買い目は表示できません。" : "着順率が不足しているため、1号艇飛び買い目は算出できません。"))) : (ticketMode === "aiUpset" ? "AI荒れ買い目はありません。" : "買い目はまだありません。")}</div>`}
   </div>`;
   return `<div class="card">
@@ -2887,7 +2897,7 @@ function renderPrediction() {
       ${displayedFlyProbabilityCard}
       ${attackSummaryCards || `<div class="probcard"><span>攻め役</span><b>${safe(p.attack?.attackLane)}号艇</b></div>`}
     </div>
-    <div class="note">軸候補：${r.axisLane ? r.axisLane + "号艇" : "-"} / ${safe(r.comment, "")}</div>
+    ${preview ? "" : `<div class="note">軸候補：${r.axisLane ? r.axisLane + "号艇" : "-"} / ${safe(r.comment, "")}</div>`}
   </div>
   ${aiAttackMap}
   <div class="card"><h2>全艇確率</h2>${flowNote}${reviewNote}
