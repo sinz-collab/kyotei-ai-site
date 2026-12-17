@@ -97,7 +97,7 @@ jobs:
           dispatcher=kyotei-phase3-omura-odds-auto
           odds=kyotei-phase3-omura-odds-capture
           # Only update the existing, explicitly named shadow odds Cron; never allocate another slot.
-          previous_cron=$(curl -fsS --max-time 20 -H "$auth" "$root/$dispatcher/schedules" | jq -er '.success==true as $ok | [.result | .. | objects | .cron? | select(type=="string")] | select($ok and length==1) | .[0]')
+          previous_cron=$(curl -fsS --max-time 20 -H "$auth" "$root/$dispatcher/schedules" | jq -er '(.success==true) as $ok | [.result | .. | objects | .cron? | select(type=="string")] | select($ok and length==1) | .[0]')
           [[ "$previous_cron" =~ ^\*\ [0-9-]+\ [0-9]+\ [0-9]+\ \*$ ]]
           key=$(openssl rand -hex 32)
           echo "::add-mask::$key"
