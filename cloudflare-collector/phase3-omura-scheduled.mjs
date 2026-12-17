@@ -65,7 +65,7 @@ export async function runScheduled(env,{clock=()=>new Date(),schedule=collectNat
 }
 export async function runPilotHttp(request,env){
  if(env.PILOT_HTTP!=="1"||request.method!=="POST"||new URL(request.url).pathname!=="/pilot"||!env.PROBE_KEY||request.headers.get("x-phase3-key")!==env.PROBE_KEY)return new Response("Not found",{status:404});
- try{const result=await runScheduled(env);console.log("omura-phase3-scheduled",JSON.stringify(result));return Response.json(result);}
+ try{const baseline=env.PILOT_MORNING_SCHEDULE?async()=>JSON.parse(env.PILOT_MORNING_SCHEDULE):collectManifest;const result=await runScheduled(env,{baseline});console.log("omura-phase3-scheduled",JSON.stringify(result));return Response.json(result);}
  catch(e){const result={state:"schedule_failed",error:String(e).slice(0,180)};console.log("omura-phase3-scheduled",JSON.stringify(result));return Response.json(result,{status:502});}
 }
 export default {fetch:runPilotHttp,async scheduled(event,env){
