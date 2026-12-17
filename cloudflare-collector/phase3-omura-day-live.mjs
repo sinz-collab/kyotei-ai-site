@@ -2,7 +2,7 @@
 import {runScheduled,eligible} from "./phase3-omura-scheduled.mjs";
 export async function dayTick(env,now=new Date(),deps={}){
  const date=new Date(now.getTime()+9*3600000).toISOString().slice(0,10);
- if(date!==env.PILOT_DATE||now.getTime()>=Number(env.PILOT_EXPIRES))return {state:"inactive"};
+ if(date!==env.PILOT_DATE||now.getTime()>=Number(env.PILOT_EXPIRES)||(env.PILOT_START&&now.getTime()<Number(env.PILOT_START)))return {state:"inactive"};
  const candidate=JSON.parse(env.DAY_SCHEDULE);
  const forceOfficial=now.getUTCMinutes()%9===0;
  if(!forceOfficial&&!eligible(candidate,now).length)return {state:"not_due"};
