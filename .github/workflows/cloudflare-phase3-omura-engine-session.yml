@@ -1,0 +1,43 @@
+name: Phase 3 Omura automatic engine session
+on:
+  workflow_call:
+    inputs:
+      first:
+        type: number
+        required: true
+      last:
+        type: number
+        required: true
+permissions:
+  contents: read
+jobs:
+  shadow:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python scripts/phase3_omura_auto_session_test.py
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/omura
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install unchanged engine dependencies once
+        run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Process only verified evidence during each race window
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          FIRST: ${{ inputs.first }}
+          LAST: ${{ inputs.last }}
+        run: python scripts/phase3_omura_auto_session.py --first "$FIRST" --last "$LAST" --engine-root current-engine
