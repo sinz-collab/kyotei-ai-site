@@ -1,7 +1,7 @@
 {
   "date": "2026-12-17",
   "venue": "omura",
-  "scope": "shadow_first_verified_live_only",
-  "attempt": 3,
-  "live_start": "19:29"
+  "scope": "tests_only",
+  "attempt": 4,
+  "engine_session": false
 }
