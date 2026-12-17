@@ -1,0 +1,97 @@
+name: Phase 3 Omura post-cutoff result pilot
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['cloudflare-data/phase3-omura-result-request.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3-omura-result
+  cancel-in-progress: false
+jobs:
+  result:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        run: node cloudflare-collector/phase3-omura-result.test.mjs
+      - name: Create same-day result request from verified morning mirror
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,datetime,hashlib,pathlib
+          from zoneinfo import ZoneInfo
+          now=datetime.datetime.now(ZoneInfo("Asia/Tokyo"))
+          root=pathlib.Path("cloudflare-data")
+          req=json.loads((root/"phase3-omura-result-request.json").read_text())
+          assert req["date"]==now.date().isoformat() and req["venue"]=="omura" and type(req["race"]) is int and 1<=req["race"]<=12
+          p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          assert p["date"]==req["date"] and p["origin"]=="shared_existing_morning"
+          raw=(root/"venues"/"omura"/(req["date"].replace("-","")+".json")).read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==p["venues"]["omura"]["sha256"]
+          race=next(r for r in json.loads(raw)["races"] if int(r["race"])==req["race"])
+          cutoff=datetime.datetime.fromisoformat(req["date"]+"T"+race["deadline"]+":00+09:00")
+          assert now>=cutoff+datetime.timedelta(minutes=9)
+          ids={str(x["lane"]):int(x["player_id"]) for x in race["racers"]}
+          assert set(ids)==set("123456") and len(set(ids.values()))==6
+          pathlib.Path("result-request.tmp.json").write_text(json.dumps(dict(date=req["date"],race=req["race"],deadline=race["deadline"],ids=ids,morning_commit=p["source_commit"])))
+          PY
+      - name: Deploy isolated result Worker and measure one real official result
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          name="kyotei-phase3-omura-result-$GITHUB_RUN_ID"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$name"
+          tmp=$(mktemp -d)
+          created=0
+          cleanup(){ if [[ "$created" == 1 ]]; then curl -fsS --max-time 15 -X DELETE -H "$auth" "$root" | jq -e '.success==true' >/dev/null || echo 'ERROR: result Worker cleanup failed'; fi; rm -rf "$tmp"; }
+          trap cleanup EXIT
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          date=$(TZ=Asia/Tokyo date +%F)
+          expires=$((($(date +%s)+180)*1000))
+          jq -n --arg key "$key" --arg date "$date" --arg expires "$expires" '{main_module:"worker.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires}]}' > "$tmp/meta.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/meta.json;type=application/json" -F "worker.mjs=@cloudflare-collector/phase3-omura-result.mjs;type=application/javascript+module" "$root" | jq -e '.success==true' >/dev/null
+          created=1
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success==true' >/dev/null
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{}' "$root/tails" > "$tmp/tail.json"
+          tail=$(jq -er '.result.url' "$tmp/tail.json")
+          tid=$(jq -er '.result.id' "$tmp/tail.json")
+          echo "::add-mask::$tail"
+          echo "::add-mask::$tid"
+          TAIL_URL="$tail" PILOT_KEY="$key" RESULT_URL="https://$name.$sub.workers.dev/capture" timeout 90s node --input-type=module -e '
+            import {readFile,writeFile} from "node:fs/promises";
+            const input=await readFile("result-request.tmp.json","utf8");let capture=null,measure=null;
+            const finish=async()=>{if(!capture||!measure)return;if(measure.outcome!=="ok"||!Number.isFinite(measure.cpuTime)||measure.cpuTime>10)process.exit(3);await writeFile("result-capture.tmp.json",JSON.stringify(capture));console.log(JSON.stringify({state:capture.state,race:capture.result.race,readback:capture.readback,cpuTime:measure.cpuTime,wallTime:measure.wallTime}));process.exit(0);};
+            const ws=new WebSocket(process.env.TAIL_URL,"trace-v1");
+            ws.onmessage=async e=>{try{const j=JSON.parse(typeof e.data==="string"?e.data:await e.data.text());if((j.logs??[]).some(x=>x.message?.[0]==="omura-result")){measure=j;await finish();}}catch{}};
+            ws.onopen=async()=>{for(let i=0;i<5;i++){try{const r=await fetch(process.env.RESULT_URL,{method:"POST",headers:{"x-phase3-key":process.env.PILOT_KEY,"Content-Type":"application/json"},body:input,signal:AbortSignal.timeout(15000)});const data=await r.json();if(r.ok&&data.readback===true){capture=data;await finish();return;}console.log(JSON.stringify({http:r.status,state:data.state,reason:data.reason}));}catch(e){console.log(String(e));}await new Promise(resolve=>setTimeout(resolve,4000));}process.exit(2);};
+            ws.onerror=()=>process.exit(4);
+          '
+          curl -fsS --max-time 15 -X DELETE -H "$auth" "$root/tails/$tid" | jq -e '.success==true' >/dev/null || true
+          jq -e '.readback==true and .result.prediction_input==false' result-capture.tmp.json >/dev/null
+          race=$(jq -er '.result.race' result-capture.tmp.json)
+          printf -v rr '%02d' "$race"
+          url="https://kyotei-phase3-omura-evidence-reader.$sub.workers.dev/result/$date/omura/$rr.json"
+          for i in $(seq 1 10); do
+            if curl -fsS --max-time 8 "$url" -o "$tmp/read.json" && jq -S '.result' result-capture.tmp.json > "$tmp/expected.json" && jq -S . "$tmp/read.json" > "$tmp/actual.json" && cmp -s "$tmp/expected.json" "$tmp/actual.json"; then echo 'Isolated result API read verified'; exit 0; fi
+            sleep 4
+          done
+          echo 'Result R2 stored; reader deployment/readback not verified'
+          exit 1

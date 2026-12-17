@@ -8,7 +8,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261217-phase3-omura-integrated-preview";
+const SITE_BUILD = "20261217-phase3-omura-result-preview";
 
 let manifest = null;
 let currentPayload = null;
@@ -811,9 +811,25 @@ async function loadPhase3OmuraEvidence() {
     }
   }catch(_){if(stillCurrent()&&!previous)target._phase3EvidenceState="error";}
 }
+async function loadPhase3OmuraResult(){
+  const payload=currentPayload,target=race(),date=payload.date,raceNo=Number(currentRaceNo);
+  const cutoff=Date.parse(date+"T"+target.deadline+":00+09:00");
+  if(!Number.isFinite(cutoff)||Date.now()<cutoff+9*60000)return;
+  const stillCurrent=()=>currentPayload===payload&&currentVenueSlug==="omura"&&Number(currentRaceNo)===raceNo;
+  try{
+    const cfg=await fetch("./cloudflare-reader-config.json",{cache:"no-store",signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)throw Error("config");return r.json()});
+    const base=new URL(cfg.omuraEvidenceReader);
+    if(base.protocol!=="https:"||!/^kyotei-phase3-omura-evidence-reader\.[a-z0-9-]+\.workers\.dev$/.test(base.hostname)||base.pathname!=="/"||base.search||base.hash||base.username||base.password)throw Error("reader");
+    const res=await fetch(new URL("result/"+date+"/omura/"+String(raceNo).padStart(2,"0")+".json",base),{cache:"no-store",signal:AbortSignal.timeout(5000)});
+    if(!res.ok||!stillCurrent())return;
+    const d=await res.json(),ids=new Map((target.racers||[]).map(x=>[Number(x.lane),Number(x.player_id)])),fetched=Date.parse(d.fetched_at),actualCutoff=Date.parse(date+"T"+d.deadline+":00+09:00");
+    if(!stillCurrent()||d.schema!==1||d.date!==date||d.venue!=="omura"||d.race!==raceNo||d.origin!=="official_venue_result"||d.prediction_input!==false||d.morning_commit!==manifest.phase3MorningCommit||!Number.isFinite(fetched)||!Number.isFinite(actualCutoff)||fetched<actualCutoff+9*60000||fetched>Date.now()||!Array.isArray(d.entries)||d.entries.length!==6||new Set(d.entries.map(x=>x.lane)).size!==6||new Set(d.entries.map(x=>x.course)).size!==6||!d.entries.every((x,i)=>x.place===i+1&&ids.get(x.lane)===x.player_id&&Number.isInteger(x.course)&&x.course>=1&&x.course<=6)||!Array.isArray(d.order)||d.order.join("-")!==d.entries.slice(0,3).map(x=>x.lane).join("-")||!Number.isInteger(d.payout3t)||d.payout3t<=0)return;
+    target._phase3Result={...d,status:"ok",message:"Cloudflare公式結果（検証用）",fetchedAt:new Date(fetched).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"})};
+  }catch(_){}
+}
 async function loadLiveRace() {
   if (!currentPayload || !currentVenueSlug) return;
-  if (window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura") return loadPhase3OmuraEvidence();
+  if (window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura") return Promise.all([loadPhase3OmuraEvidence(),loadPhase3OmuraResult()]);
   const date = currentPayload.date;
   const raceNo = String(currentRaceNo).padStart(2, "0");
   const root = `${date}/${currentVenueSlug}/${raceNo}`;
@@ -2961,24 +2977,29 @@ function ticketListHit(tickets, resultCombo) {
 }
 
 function renderResult() {
-  const p = pred(), r = race().result || p.result || {};
+  const p = pred(), raceData=race();
+  const isolated=window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&currentVenueSlug==="omura";
+  const r = isolated ? (raceData._phase3Result || {}) : (raceData.result || p.result || {});
+  const preview=isolated&&window.OmuraPreview?.valid(raceData._phase3Preview,raceData._phase3OfficialEvidence,manifest.phase3MorningCommit)?raceData._phase3Preview:null;
   const order = normalizeResultOrder(r.order);
   const resultCombo = validResultOrder(order) ? order.join("-") : "";
   const dedicatedFlyVenue = scoresFlyVenue(currentVenueSlug);
   const publishedPrediction = dedicatedFlyVenue ? scoresFinal(race(), p, r) : p;
-  const hitAi = dedicatedFlyVenue
+  const hitAi = isolated ? (preview&&resultCombo ? ticketListHit(preview.normal,resultCombo) : null) : dedicatedFlyVenue
     ? ticketListHit(scoresNormalTickets(publishedPrediction, currentVenueSlug), resultCombo)
     : storedHit(r.hitAi) || ticketListHit(p.ai, resultCombo);
-  const hitUpset = dedicatedFlyVenue
+  const hitUpset = isolated ? (preview&&resultCombo ? ticketListHit(preview.fly,resultCombo) : null) : dedicatedFlyVenue
     ? ticketListHit(scoresFlyTickets(publishedPrediction, currentVenueSlug), resultCombo)
     : storedHit(r.hitUpset) || ticketListHit(p.aiUpset, resultCombo);
   const kimariteNote = r.kimariteSource === "inferred" ? `<small>推定</small>` : "";
   return `<div class="card result-main"><h2>レース結果</h2>
     <div class="stage ${r.status === "ok" ? "green" : "yellow"}"><div><b>${r.status === "ok" ? "結果取得済み" : "結果待ち"}</b><br>${r.message || ""}</div><span>${r.status === "ok" ? "確定" : "待機"}</span></div>
     ${r.order ? `<div class="result-line"><div class="result-label">3連単 着順</div><div class="finish-row">${order.map((n, i) => `${i ? '<span class="finish-arrow" aria-hidden="true"></span>' : ""}${finishBoat(n)}`).join("")}</div></div>
-      <div class="result-pay"><div class="paybox"><span>払戻</span><b>${safe(r.payout3t)}</b></div><div class="paybox"><span>人気</span><b>${safe(r.popularity3t)}</b></div></div>` :
+      <div class="result-pay"><div class="paybox"><span>払戻</span><b>${isolated&&Number.isInteger(r.payout3t)?r.payout3t.toLocaleString("ja-JP")+"円":safe(r.payout3t)}</b></div><div class="paybox"><span>人気</span><b>${safe(r.popularity3t)}</b></div></div>` :
       `<div class="result-line"><div class="result-label">結果待ち</div><div class="note">締切9分後から結果取得を試します。</div></div>`}
-    <div class="result-sub"><div class="paybox"><span>決まり手</span><b>${safe(r.kimarite)}</b>${kimariteNote}</div><div class="paybox"><span>AI予想</span><b>${hitAi ? "的中" : "-"}</b></div><div class="paybox"><span>${dedicatedFlyVenue ? `1号艇飛び専用${currentVenueSlug === "heiwajima" ? 8 : 10}点` : (currentVenueSlug === "biwako" ? "1号艇飛び予想" : "AI荒れ")}</span><b>${hitUpset ? "的中" : "-"}</b></div></div>
+    <div class="result-sub"><div class="paybox"><span>決まり手</span><b>${safe(r.kimarite)}</b>${kimariteNote}</div><div class="paybox"><span>AI予想</span><b>${isolated&&r.status==="ok" ? (preview?(hitAi?"的中":"不的中"):"LIVE予想未照合") : (hitAi ? "的中" : "-")}</b></div><div class="paybox"><span>${dedicatedFlyVenue ? `1号艇飛び専用${currentVenueSlug === "heiwajima" ? 8 : 10}点` : (currentVenueSlug === "biwako" ? "1号艇飛び予想" : "AI荒れ")}</span><b>${isolated&&r.status==="ok" ? (preview?(hitUpset?"的中":"不的中"):"LIVE予想未照合") : (hitUpset ? "的中" : "-")}</b></div></div>
+    ${isolated&&r.status==="ok"&&!preview?'<div class="note">締切前LIVE予想と照合できない場合は的中判定しません。</div>':""}
+    ${isolated&&r.status==="ok"&&Array.isArray(r.entries)?`<table><tr><th>着順</th><th>枠</th><th>進入</th><th>本番ST</th><th>タイム</th></tr>${r.entries.map(x=>`<tr><td>${esc(x.place)}</td><td>${lane(x.lane)}</td><td>${esc(x.course)}</td><td>${esc(x.start_raw)}</td><td>${esc(x.race_time)}</td></tr>`).join("")}</table>`:""}
     ${r.fetchedAt ? `<div class="note">結果取得: ${esc(r.fetchedAt)}</div>` : ""}
   </div>`;
 }

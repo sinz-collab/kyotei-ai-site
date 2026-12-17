@@ -19,11 +19,12 @@ export async function project(record,date,race,key){
 }
 export async function readEvidence(req,env,{clock=()=>new Date()}={}){
  if(req.method!=="GET")return json({error:"method_not_allowed"},405);
- const url=new URL(req.url),m=url.pathname.match(/^\/(source|diagnostic)\/(\d{4}-\d{2}-\d{2})\/omura\/(0[1-9]|1[0-2])\.json$/);
+ const url=new URL(req.url),m=url.pathname.match(/^\/(source|diagnostic|result)\/(\d{4}-\d{2}-\d{2})\/omura\/(0[1-9]|1[0-2])\.json$/);
  if(!m)return json({error:"not_found"},404);
  const [,kind,date,race]=m,today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(clock());
  if(date!==today)return json({error:"not_found"},404);
  if(kind==="diagnostic")return readDiagnostic(url,env,date,race,clock);
+ if(kind==="result")return readResult(url,env,date,race,clock);
  try{
    const prefix="phase3/source-captures/"+date+"/omura/"+race+"/";
    const hashes=url.searchParams.getAll("sha256");
@@ -58,4 +59,23 @@ async function readDiagnostic(url,env,date,race,clock){
       ![cutoff,fetched,prepared,stored].every(Number.isFinite)||fetched<cutoff-25*60000||fetched>prepared||prepared>stored||stored>=cutoff||stored>clock().getTime())return json({error:"diagnostic_unverified"},503);
    return json(d);
  }catch{return json({error:"diagnostic_unverified"},503);}
+}
+
+async function readResult(url,env,date,race,clock){
+ if(url.search)return json({error:"invalid_query"},400);
+ try{
+  const prefix="phase3/results/"+date+"/omura/"+race+"/",page=await env.SHADOW.list({prefix,limit:100});
+  if(page.truncated)return json({error:"result_limit"},503);
+  const objects=page.objects.filter(o=>/^[a-f0-9]{64}\.json$/.test(o.key.slice(prefix.length))).sort((a,b)=>new Date(b.uploaded)-new Date(a.uploaded));
+  if(!objects.length)return json({error:"not_found"},404);
+  const obj=await env.SHADOW.get(objects[0].key);
+  if(!obj||!Number.isFinite(obj.size)||obj.size>16000)throw Error("result_size");
+  const d=await obj.json(),{content_sha256,fetched_at,source,...body}=d;
+  const fetchMs=Date.parse(fetched_at),cutoff=Date.parse(date+"T"+d.deadline+":00+09:00"),stored=new Date(obj.uploaded).getTime();
+  if(d.schema!==1||d.venue!=="omura"||d.date!==date||d.race!==Number(race)||d.origin!=="official_venue_result"||d.prediction_input!==false||!/^[a-f0-9]{40}$/.test(d.morning_commit)||!objects[0].key.endsWith("/"+content_sha256+".json")||await hash(JSON.stringify(body))!==content_sha256||
+    source!=="https://omurakyotei.jp/yosou/sp/result/?day="+date.replaceAll("-","")+"&race="+race||![fetchMs,cutoff,stored].every(Number.isFinite)||fetchMs<cutoff+9*60000||fetchMs>stored||stored>clock().getTime()||
+    !Array.isArray(d.entries)||!six(d.entries.map(x=>x.lane))||!six(d.entries.map(x=>x.course))||d.entries.some((x,i)=>x.place!==i+1||!Number.isInteger(x.player_id)||x.player_id<1000||x.player_id>9999||typeof x.start_raw!=="string")||new Set(d.entries.map(x=>x.player_id)).size!==6||
+    !Array.isArray(d.order)||d.order.join(",")!==d.entries.slice(0,3).map(x=>x.lane).join(",")||!Number.isSafeInteger(d.payout3t)||d.payout3t<=0||!Number.isInteger(d.popularity3t)||d.popularity3t<1||d.popularity3t>120||!["逃げ","差し","まくり","まくり差し","抜き","恵まれ"].includes(d.kimarite))throw Error("result_integrity");
+  return json(d);
+ }catch{return json({error:"result_unverified"},503);}
 }
