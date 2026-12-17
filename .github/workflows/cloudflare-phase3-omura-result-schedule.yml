@@ -1,0 +1,86 @@
+name: Phase 3 Omura day-bound result schedule
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['cloudflare-data/phase3-omura-result-schedule-request.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3-omura-result-schedule
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test result capture and schedule
+        run: |
+          node cloudflare-collector/phase3-omura-result.test.mjs
+          node cloudflare-collector/phase3-omura-result-scheduler.test.mjs
+      - name: Build today's validated race requests
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime,json,hashlib,pathlib
+          from zoneinfo import ZoneInfo
+          tz=ZoneInfo("Asia/Tokyo")
+          now=datetime.datetime.now(tz)
+          root=pathlib.Path("cloudflare-data")
+          req=json.loads((root/"phase3-omura-result-schedule-request.json").read_text())
+          date=now.date().isoformat()
+          assert req["date"]==date and req["venue"]=="omura"
+          p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          assert p["date"]==date and p["origin"]=="shared_existing_morning"
+          raw=(root/"venues"/"omura"/(date.replace("-","")+".json")).read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==p["venues"]["omura"]["sha256"]
+          races=[]
+          for race in json.loads(raw)["races"]:
+              ids={str(x["lane"]):int(x["player_id"]) for x in race["racers"]}
+              assert set(ids)==set("123456") and len(set(ids.values()))==6
+              cutoff=datetime.datetime.fromisoformat(date+"T"+race["deadline"]+":00+09:00")
+              races.append(dict(date=date,race=int(race["race"]),deadline=race["deadline"],ids=ids,morning_commit=p["source_commit"]))
+          assert sorted(r["race"] for r in races)==list(range(1,13))
+          end=min(datetime.datetime.combine(now.date()+datetime.timedelta(days=1),datetime.time(0),tz),max(datetime.datetime.fromisoformat(date+"T"+r["deadline"]+":00+09:00") for r in races)+datetime.timedelta(hours=2))
+          assert now<end
+          pathlib.Path("result-schedule.tmp.json").write_text(json.dumps(dict(date=date,expires=int(end.timestamp()*1000),races=races,cron=f"* 5-14 {now.day} {now.month} *")))
+          PY
+      - name: Deploy private result collector and date-bounded Cron
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts"
+          result=kyotei-phase3-omura-result-auto
+          clock=kyotei-phase3-omura-result-clock
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          date=$(jq -er .date result-schedule.tmp.json)
+          expires=$(jq -er '.expires|tostring' result-schedule.tmp.json)
+          cron=$(jq -er .cron result-schedule.tmp.json)
+          races=$(jq -c .races result-schedule.tmp.json)
+          jq -n --arg key "$key" --arg date "$date" --arg expires "$expires" '{main_module:"worker.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires}]}' > "$tmp/meta.json"
+          deploy(){ curl -sS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/meta.json;type=application/json" -F "worker.mjs=@$tmp/worker.mjs;type=application/javascript+module" "$root/$1" > "$tmp/deploy.json"; jq -e '.success==true' "$tmp/deploy.json" >/dev/null || { jq '{errors:[.errors[]? | {code,message}]}' "$tmp/deploy.json"; return 1; }; curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$1/subdomain" | jq -e '.success==true' >/dev/null; }
+          cp cloudflare-collector/phase3-omura-result.mjs "$tmp/worker.mjs"
+          deploy "$result"
+          jq -n --arg key "$key" --arg date "$date" --arg expires "$expires" --arg races "$races" --arg result "$result" '{main_module:"worker.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires},{type:"plain_text",name:"RESULT_RACES",text:$races},{type:"service",name:"RESULT",service:$result}]}' > "$tmp/meta.json"
+          cp cloudflare-collector/phase3-omura-result-scheduler.mjs "$tmp/worker.mjs"
+          deploy "$clock"
+          jq -n --arg cron "$cron" '[{cron:$cron}]' > "$tmp/cron.json"
+          curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d @"$tmp/cron.json" "$root/$clock/schedules" | jq -e '.success==true' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$root/$clock/schedules" | jq -e --arg cron "$cron" '.success==true and ([.result | .. | objects | .cron? | select(type=="string")] | index($cron) != null)' >/dev/null
+          echo "Private result scheduler registered for $date, 12 races, cron $cron; live execution not yet verified."
