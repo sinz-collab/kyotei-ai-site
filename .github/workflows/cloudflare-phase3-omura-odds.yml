@@ -72,14 +72,14 @@ jobs:
           cp cloudflare-collector/phase3-omura-odds.mjs "$tmp/worker.mjs"
           curl -sS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/meta.json;type=application/json" -F "worker.mjs=@$tmp/worker.mjs;type=application/javascript+module" "$root" > "$tmp/deploy.json"
           jq -e '.success==true' "$tmp/deploy.json" >/dev/null || { jq '{errors:[.errors[]? | {code,message}]}' "$tmp/deploy.json"; exit 1; }
-          # Update code only for the four-slot schedule; do not restart a registered Cron or force extra official fetches.
+          # Update code only for the five-slot schedule; do not restart a registered Cron or force extra official fetches.
           if jq -e '.mode=="schedule_only"' cloudflare-data/phase3-omura-odds-request.json >/dev/null; then
             curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/subdomain" | jq -e '.success==true' >/dev/null
             if ! curl -fsS --max-time 20 -H "$auth" "$root/schedules" | jq -e --arg cron "$cron" '.success==true and ([.result | .. | objects | .cron? | select(type=="string")] | index($cron) != null)' >/dev/null; then
               echo "Existing date-bounded Cron not verified; refusing silent schedule replacement"
               exit 1
             fi
-            echo "Four-slot odds Worker deployed; existing minute tick retained; no extra source request"
+            echo "Five-slot odds Worker deployed; existing minute tick retained; no extra source request"
             exit 0
           fi
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success==true' >/dev/null
