@@ -841,9 +841,24 @@ async function loadPhase3OmuraResult(){
     target._phase3Result={...d,status:"ok",message:"Cloudflare公式結果（検証用）",fetchedAt:new Date(fetched).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"})};
   }catch(_){}
 }
+async function loadPhase3OmuraOdds(){
+  const payload=currentPayload,target=race(),date=payload.date,raceNo=Number(currentRaceNo);
+  const stillCurrent=()=>currentPayload===payload&&currentVenueSlug==="omura"&&Number(currentRaceNo)===raceNo;
+  try{
+    const cfg=await fetch("./cloudflare-reader-config.json",{cache:"no-store",signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)throw Error("config");return r.json()});
+    const base=new URL(cfg.omuraEvidenceReader);
+    if(base.protocol!=="https:"||!/^kyotei-phase3-omura-evidence-reader\.[a-z0-9-]+\.workers\.dev$/.test(base.hostname)||base.pathname!=="/"||base.search||base.hash||base.username||base.password)throw Error("reader");
+    const res=await fetch(new URL("odds/"+date+"/omura/"+String(raceNo).padStart(2,"0")+".json",base),{cache:"no-store",signal:AbortSignal.timeout(5000)});
+    if(!res.ok||!stillCurrent())return;
+    const d=await res.json(),fetched=Date.parse(d.fetched_at),updated=Date.parse(d.source_updated_at),cutoff=Date.parse(date+"T"+d.deadline+":00+09:00");
+    if(!stillCurrent()||d.schema!==1||d.date!==date||d.venue!=="omura"||d.race!==raceNo||d.origin!=="official_venue_odds"||d.prediction_input!==false||d.morning_commit!==manifest.phase3MorningCommit||![fetched,updated,cutoff].every(Number.isFinite)||updated>fetched||fetched>=cutoff||fetched>Date.now()||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))return;
+    if(!target._phase3Odds||Date.parse(target._phase3Odds.source_updated_at)<=updated)target._phase3Odds=d;
+  }catch(_){}
+}
+function phase3OddsMode(){return window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&currentVenueSlug==="omura";}
 async function loadLiveRace() {
   if (!currentPayload || !currentVenueSlug) return;
-  if (window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura") return Promise.all([loadPhase3OmuraEvidence(),loadPhase3OmuraResult()]);
+  if (window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura") return Promise.all([loadPhase3OmuraEvidence(),loadPhase3OmuraResult(),loadPhase3OmuraOdds()]);
   const date = currentPayload.date;
   const raceNo = String(currentRaceNo).padStart(2, "0");
   const root = `${date}/${currentVenueSlug}/${raceNo}`;
@@ -2916,7 +2931,7 @@ function renderPrediction() {
     ${displayedTickets.map((t) => {
       const isFlyTicket = usesFlyTicketTabs && ticketMode === "aiUpset";
       const metric = ticketProbabilityText(t, isFlyTicket);
-      return `<div class="ticket"><div><div class="combo">${safe(t.combo)}</div><span class="role">${safe(t.role, "")}</span></div><div><span class="note">予想確率</span><br><b>${metric}</b></div><div><span class="note">LIVEオッズ</span><br><b>${preview ? "-" : safe(currentTrifectaOdds(t.combo))}</b></div></div>`;
+      return `<div class="ticket"><div><div class="combo">${safe(t.combo)}</div><span class="role">${safe(t.role, "")}</span></div><div><span class="note">予想確率</span><br><b>${metric}</b></div><div><span class="note">LIVEオッズ</span><br><b>${safe(currentTrifectaOdds(t.combo))}</b></div></div>`;
     }).join("") || `<div class="note">${usesFlyTicketTabs && ticketMode === "aiUpset" ? (isTokonameFly && dedicatedFly?.status === "waiting" ? "展示待ちです。通常展示が揃うと1号艇飛び買い目を生成します。" : (isTokonameFly ? "必須入力が不足しているため、1号艇飛び買い目は算出できません。" : (isFukuokaFly && dedicatedFly?.status === "unavailable" ? "進入変更または入力不足のため、1号艇飛び買い目は表示できません。" : "着順率が不足しているため、1号艇飛び買い目は算出できません。"))) : (ticketMode === "aiUpset" ? "AI荒れ買い目はありません。" : "買い目はまだありません。")}</div>`}
   </div>`;
   return `<div class="card">
@@ -3049,7 +3064,7 @@ function betBuilderState() {
 
 function currentTrifectaOdds(combo) {
   const prediction = pred();
-  const odds = race().odds || prediction.odds || {};
+  const odds = phase3OddsMode() ? (race()._phase3Odds?.odds || {}) : (race().odds || prediction.odds || {});
   return odds[combo] ?? odds[combo.replaceAll("-", "")] ?? "-";
 }
 
@@ -3229,8 +3244,8 @@ function renderBetBuilder() {
 
 function renderOdds() {
   const prediction = pred();
-  const odds = race().odds || prediction.odds || {};
-  const meta = prediction.oddsMeta || {};
+  const odds = phase3OddsMode() ? (race()._phase3Odds?.odds || {}) : (race().odds || prediction.odds || {});
+  const meta = phase3OddsMode() ? (race()._phase3Odds ? {count:120,complete:true,fetchedAt:new Date(race()._phase3Odds.source_updated_at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+'（公式更新時刻・締切前）'} : {}) : (prediction.oddsMeta || {});
   const entries = Object.entries(odds)
     .map(([key, value]) => ({ key, value, parts: String(key).split("-").map(Number) }))
     .filter((x) => x.parts.length === 3 && x.parts.every((n) => n >= 1 && n <= 6));
