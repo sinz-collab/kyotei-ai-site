@@ -14,6 +14,8 @@ jobs:
     if: github.ref == 'refs/heads/cloudflare-auth-test'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      engine_session: ${{ steps.schedule.outputs.engine_session }}
     env:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -23,15 +25,17 @@ jobs:
           persist-credentials: false
       - name: Validate source-only scheduler
         run: |
+          python scripts/phase3_omura_auto_session_test.py
           node cloudflare-collector/phase3-omura-day-live.test.mjs
           node cloudflare-collector/phase3-omura-shadow-dispatch.test.mjs
           node cloudflare-collector/phase3-omura-odds.test.mjs
           node cloudflare-collector/phase3-omura-scheduled.test.mjs
           node cloudflare-collector/omura-official-live-probe.test.mjs
       - name: Verify today's morning mirror and candidate schedule
+        id: schedule
         run: |
           python - <<'PY'
-          import json,datetime,hashlib,pathlib
+          import json,datetime,hashlib,pathlib,os
           from zoneinfo import ZoneInfo
           tz=ZoneInfo("Asia/Tokyo");now=datetime.datetime.now(tz);date=now.date().isoformat()
           root=pathlib.Path("cloudflare-data")
@@ -43,8 +47,20 @@ jobs:
           assert hashlib.sha256(raw).hexdigest()==p["venues"]["omura"]["sha256"]
           deadlines=[dict(race=int(r["race"]),deadline=r["deadline"]) for r in json.loads(raw)["races"]]
           assert [r["race"] for r in deadlines]==list(range(1,13))
-          end=datetime.datetime.fromisoformat(date+"T"+deadlines[-1]["deadline"]+":00+09:00")+datetime.timedelta(minutes=1)
+          cutoffs=[datetime.datetime.fromisoformat(date+"T"+r["deadline"]+":00+09:00") for r in deadlines]
+          assert all(a<b for a,b in zip(cutoffs,cutoffs[1:]))
+          end=cutoffs[-1]+datetime.timedelta(minutes=1)
           assert now<end
+          engine_session=req.get("engine_session") is True
+          if engine_session:
+              assert cutoffs[0]-datetime.timedelta(minutes=45)<=now<cutoffs[0], "start the full-day engine within 45 minutes before 1R"
+              assert cutoffs[5]-now<datetime.timedelta(hours=5) and cutoffs[11]-cutoffs[5]<datetime.timedelta(hours=5), "session exceeds bounded runner budget"
+          utc_start=(cutoffs[0]-datetime.timedelta(minutes=25)).astimezone(datetime.timezone.utc)
+          utc_end=end.astimezone(datetime.timezone.utc)
+          assert utc_start.date()==utc_end.date(), "single Cron UTC date required"
+          hours=str(utc_start.hour) if utc_start.hour==utc_end.hour else f"{utc_start.hour}-{utc_end.hour}"
+          cron=f"* {hours} {utc_start.day} {utc_start.month} *"
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("engine_session="+str(engine_session).lower()+"\n")
           schedule=dict(venue="omura",date=date,verified=True,deadlines=deadlines,source="shared_morning_candidate")
           races=[]
           for race in json.loads(raw)["races"]:
@@ -53,7 +69,7 @@ jobs:
               races.append(dict(date=date,race=int(race["race"]),deadline=race["deadline"],names=names,morning_commit=p["source_commit"]))
           start=datetime.datetime.fromisoformat(date+"T"+req.get("live_start","00:00")+":00+09:00")
           assert start<end
-          pathlib.Path("day-live.tmp.json").write_text(json.dumps(dict(date=date,expires=int(end.timestamp()*1000),start=int(start.timestamp()*1000),schedule=schedule,races=races,cron=f"* 5-12 {now.day} {now.month} *")))
+          pathlib.Path("day-live.tmp.json").write_text(json.dumps(dict(date=date,expires=int(end.timestamp()*1000),start=int(start.timestamp()*1000),schedule=schedule,races=races,cron=cron)))
           PY
       - name: Deploy independent LIVE and odds workers on existing shadow Cron
         shell: bash
@@ -80,7 +96,9 @@ jobs:
           races=$(jq -c .races day-live.tmp.json)
           dispatcher=kyotei-phase3-omura-odds-auto
           odds=kyotei-phase3-omura-odds-capture
-          curl -fsS --max-time 20 -H "$auth" "$root/$dispatcher/schedules" | jq -e --arg cron "$cron" '.success==true and ([.result | .. | objects | .cron? | select(type=="string")] | index($cron) != null)' >/dev/null
+          # Only update the existing, explicitly named shadow odds Cron; never allocate another slot.
+          previous_cron=$(curl -fsS --max-time 20 -H "$auth" "$root/$dispatcher/schedules" | jq -er '.success==true as $ok | [.result | .. | objects | .cron? | select(type=="string")] | select($ok and length==1) | .[0]')
+          [[ "$previous_cron" =~ ^\*\ [0-9-]+\ [0-9]+\ [0-9]+\ \*$ ]]
           key=$(openssl rand -hex 32)
           echo "::add-mask::$key"
           cp cloudflare-collector/{phase3-omura-day-live,phase3-omura-scheduled,phase3-omura-capture-worker,phase3-omura-split-pipeline,omura-official-live-probe,national-deadlines}.mjs "$tmp/"
@@ -107,5 +125,25 @@ jobs:
           jq -n --arg date "$date" --arg expires "$expires" --arg key "$key" --arg planner "$planner" --arg odds "$odds" '{main_module:"dispatch.mjs",compatibility_date:"2026-12-15",bindings:[{type:"service",name:"LIVE",service:$planner},{type:"service",name:"ODDS",service:$odds},{type:"plain_text",name:"PROBE_KEY",text:$key},{type:"plain_text",name:"PILOT_DATE",text:$date},{type:"plain_text",name:"PILOT_EXPIRES",text:$expires}]}' > "$tmp/dispatch.json"
           curl -sS --max-time 30 -X PUT -H "$auth" -F "metadata=@$tmp/dispatch.json;type=application/json" -F "dispatch.mjs=@$tmp/dispatch.mjs;type=application/javascript+module" "$root/$dispatcher" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
           curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$root/$dispatcher/subdomain" | jq -e 'if .success == true then true else error(.errors|tostring) end' >/dev/null
+          if [[ "$previous_cron" != "$cron" ]]; then
+            jq -n --arg cron "$cron" '[{cron:$cron}]' > "$tmp/cron.json"
+            curl -fsS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d @"$tmp/cron.json" "$root/$dispatcher/schedules" | jq -e '.success==true' >/dev/null
+          fi
           curl -sS --max-time 20 -H "$auth" "$root/$dispatcher/schedules" | jq -e --arg cron "$cron" '.success==true and ([.result | .. | objects | .cron? | select(type=="string")] | index($cron) != null)' >/dev/null
           echo "Existing shadow odds Cron retained; source-only LIVE and five-slot odds fanout deployed; runtime not yet verified."
+  engine_first:
+    needs: deploy
+    if: needs.deploy.result == 'success' && needs.deploy.outputs.engine_session == 'true'
+    uses: ./.github/workflows/cloudflare-phase3-omura-engine-session.yml
+    with:
+      first: 1
+      last: 6
+    secrets: inherit
+  engine_second:
+    needs: [deploy, engine_first]
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.deploy.outputs.engine_session == 'true' }}
+    uses: ./.github/workflows/cloudflare-phase3-omura-engine-session.yml
+    with:
+      first: 7
+      last: 12
+    secrets: inherit
