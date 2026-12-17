@@ -1,0 +1,90 @@
+name: Phase 3 Omura restore original pre-cutoff slit
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['cloudflare-data/phase3-omura-archive-request.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: omura-archived-slit
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore only existing original artifacts and match verified R2 previews
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          repo="$GITHUB_REPOSITORY"
+          date=$(TZ=Asia/Tokyo date +%F)
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success == true and (.result | length) == 1) | .result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          reader=https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          gh api "repos/$repo/actions/workflows/cloudflare-phase3-omura-scheduled-pilot.yml/runs?branch=cloudflare-auth-test&status=success&per_page=30" > "$tmp/runs.json"
+          count=0
+          for run in $(jq -r '.workflow_runs[].id' "$tmp/runs.json"); do
+            gh api "repos/$repo/actions/runs/$run/artifacts" > "$tmp/artifacts.json"
+            jq -c --arg name "omura-live-engine-diagnostic-$run" '.artifacts[] | select(.name==$name and .expired==false)' "$tmp/artifacts.json" > "$tmp/art.json"
+            [[ -s "$tmp/art.json" ]] || continue
+            artifact=$(jq -er .id "$tmp/art.json")
+            curl -fsSL --max-time 30 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$repo/actions/artifacts/$artifact/zip" -o "$tmp/art.zip"
+            python - "$tmp" "$date" <<'PY'
+          import hashlib,json,pathlib,sys,zipfile
+          p=pathlib.Path(sys.argv[1]); a=json.loads((p/"art.json").read_text())
+          assert a["digest"]=="sha256:"+hashlib.sha256((p/"art.zip").read_bytes()).hexdigest()
+          with zipfile.ZipFile(p/"art.zip") as z:
+              assert z.namelist()==["omura-diagnostic.json"]
+              raw=z.read("omura-diagnostic.json")
+          d=json.loads(raw)
+          (p/"diag.json").write_bytes(raw)
+          PY
+            [[ "$(jq -r .date "$tmp/diag.json")" == "$date" ]] || continue
+            race=$(jq -er '.race|select(type=="number" and .>=1 and .<=12)' "$tmp/diag.json")
+            hash=$(jq -er '.evidence_sha256|strings|select(test("^[a-f0-9]{64}$"))' "$tmp/diag.json")
+            printf -v rr '%02d' "$race"
+            if ! curl -fsS --max-time 10 "$reader/diagnostic/$date/omura/$rr.json?sha256=$hash" -o "$tmp/base.json"; then continue; fi
+            if jq -e '.omuraAttack != null' "$tmp/base.json" >/dev/null; then echo "Race $race already has original slit in normal preview"; continue; fi
+            python - "$tmp" "$run" <<'PY'
+          import json,pathlib,sys
+          from datetime import datetime
+          sys.path.insert(0,"scripts")
+          from phase3_omura_preview import prepare,timestamp
+          p=pathlib.Path(sys.argv[1])
+          d=json.loads((p/"diag.json").read_text()); base=json.loads((p/"base.json").read_text()); a=json.loads((p/"art.json").read_text())
+          created=timestamp(a["created_at"]); cutoff=timestamp(d["date"]+"T"+d["deadline"]+":00+09:00")
+          assert timestamp(d["source_fetched_at"])<=created<cutoff
+          v=prepare(d,timestamp(base["prepared_at"]))
+          attack=v.pop("omuraAttack",None)
+          assert attack is not None and v==base, "original preview mismatch or no actual slit"
+          v.update(omuraAttack=attack,archive_only=True,archive_artifact_created_at=a["created_at"],archive_artifact_digest=a["digest"],archive_run_id=int(sys.argv[2]))
+          (p/"restore.json").write_text(json.dumps(v,ensure_ascii=False,allow_nan=False,separators=(",",":")))
+          PY
+            key="phase3/archived-preview-diagnostics/$date/omura/$rr/$hash.json"
+            curl -fsS --max-time 15 -X PUT -H "$auth" -H 'Content-Type: application/json' --data-binary @"$tmp/restore.json" "$api/accounts/$CF_ACCOUNT/r2/buckets/kyotei-cloudflare-shadow/objects/$key" | jq -e '.success==true' >/dev/null
+            curl -fsS --max-time 10 "$reader/archived-diagnostic/$date/omura/$rr.json?sha256=$hash" -o "$tmp/check.json"
+            jq -S . "$tmp/restore.json" > "$tmp/expected.json"
+            jq -S . "$tmp/check.json" > "$tmp/actual.json"
+            cmp "$tmp/expected.json" "$tmp/actual.json"
+            echo "Race $race original pre-cutoff attack archive verified; old diagnostic untouched"
+            count=$((count+1))
+          done
+          echo "Archive readbacks: $count"
+          [[ "$count" -gt 0 ]]
