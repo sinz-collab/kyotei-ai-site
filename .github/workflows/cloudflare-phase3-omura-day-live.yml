@@ -23,6 +23,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Read explicit deployment mode
+        id: mode
+        run: |
+          scope=$(jq -er .scope cloudflare-data/phase3-omura-day-live-request.json)
+          [[ "$scope" == shadow_first_verified_live_only || "$scope" == tests_only ]]
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
       - name: Validate source-only scheduler
         run: |
           python scripts/phase3_omura_auto_session_test.py
@@ -32,6 +38,7 @@ jobs:
           node cloudflare-collector/phase3-omura-scheduled.test.mjs
           node cloudflare-collector/omura-official-live-probe.test.mjs
       - name: Verify today's morning mirror and candidate schedule
+        if: steps.mode.outputs.scope == 'shadow_first_verified_live_only'
         id: schedule
         run: |
           python - <<'PY'
@@ -72,6 +79,7 @@ jobs:
           pathlib.Path("day-live.tmp.json").write_text(json.dumps(dict(date=date,expires=int(end.timestamp()*1000),start=int(start.timestamp()*1000),schedule=schedule,races=races,cron=cron)))
           PY
       - name: Deploy independent LIVE and odds workers on existing shadow Cron
+        if: steps.mode.outputs.scope == 'shadow_first_verified_live_only'
         shell: bash
         run: |
           set -euo pipefail
