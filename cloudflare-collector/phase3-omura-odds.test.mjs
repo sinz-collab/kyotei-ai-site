@@ -20,7 +20,7 @@ const calls=[];
 for(let i=25;i>=0;i--){
   const time=new Date(Date.parse(date+"T16:25:00+09:00")-i*60000+1000);
   const actual=await tick(scheduleEnv,time,{clock:()=>time,fetcher:async()=>{calls.push(i);return new Response(html.replace("16:01","15:59"));}});
-  if(![25,10,5,1].includes(i))assert.equal(actual.state,"not_due");
+  if(![25,10,5,2,1].includes(i))assert.equal(actual.state,"not_due");
 }
-assert.deepEqual(calls,[25,10,5,1]);
-console.log("exactly four source requests per race, all other minutes and post-cutoff skipped PASS");
+assert.deepEqual(calls,[25,10,5,2,1]);
+console.log("exactly five source requests per race, all other minutes and post-cutoff skipped PASS");
