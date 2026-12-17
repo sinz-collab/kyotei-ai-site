@@ -16,4 +16,5 @@ export async function dayTick(env,now=new Date(),deps={}){
  };
  return runScheduled(env,{...deps,clock:deps.clock??(()=>new Date()),baseline:async()=>candidate,capture,forceOfficial});
 }
-export default {fetch(){return new Response("Not found",{status:404});},async scheduled(event,env){try{console.log("omura-day-live",JSON.stringify(await dayTick(env)));}catch(e){console.log("omura-day-live",JSON.stringify({state:"failed",reason:String(e).slice(0,160)}));throw e;}}};
+export async function dayFetch(request,env){if(request.method!=="POST"||new URL(request.url).pathname!=="/tick"||!env.PROBE_KEY||request.headers.get("x-phase3-key")!==env.PROBE_KEY)return new Response("Not found",{status:404});try{const result=await dayTick(env);console.log("omura-day-live",JSON.stringify(result));return Response.json(result);}catch(e){console.log("omura-day-live",JSON.stringify({state:"failed",reason:String(e).slice(0,160)}));return Response.json({state:"failed"},{status:502});}}
+export default {fetch:dayFetch,async scheduled(event,env){try{console.log("omura-day-live",JSON.stringify(await dayTick(env)));}catch(e){console.log("omura-day-live",JSON.stringify({state:"failed",reason:String(e).slice(0,160)}));throw e;}}};
