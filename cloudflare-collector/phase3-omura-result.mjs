@@ -45,7 +45,9 @@ export async function captureResult(req,env,{clock=()=>new Date(),fetcher=fetch}
    const {date,race,deadline,ids,morning_commit}=await req.json(),now=clock(),today=new Date(now.getTime()+9*3600000).toISOString().slice(0,10),cutoff=Date.parse(date+"T"+deadline+":00+09:00");
    if(date!==today||date!==env.PILOT_DATE||!Number.isFinite(Number(env.PILOT_EXPIRES))||now.getTime()>=Number(env.PILOT_EXPIRES)||!Number.isInteger(race)||race<1||race>12||!/^([01]\d|2[0-3]):[0-5]\d$/.test(deadline)||!Number.isFinite(cutoff)||!ids||Object.keys(ids).sort().join("")!=="123456"||new Set(Object.values(ids)).size!==6||!Object.values(ids).every(x=>Number.isInteger(x)&&x>=1000&&x<=9999)||!/^[a-f0-9]{40}$/.test(morning_commit))return Response.json({error:"invalid_request"},{status:400});
    if(now.getTime()<cutoff+9*60000)return Response.json({state:"outside_result_window"});
-   const url=source(date,race),res=await fetcher(url,{redirect:"error",cache:"no-store",signal:AbortSignal.timeout(12000)});if(!res.ok)return Response.json({state:"source_unavailable",http:res.status},{status:502});
+   const url=source(date,race),opts={redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(12000)};let res=await fetcher(url,opts);
+   if(res.status>=300&&res.status<400){const location=res.headers.get("location");if(!location)throw Error("result_redirect_missing");const dest=new URL(location,url),expected=new URL(url);if(dest.protocol!=="https:"||!["omurakyotei.jp","www.omurakyotei.jp"].includes(dest.hostname)||dest.pathname!==expected.pathname||dest.search!==expected.search)throw Error("result_redirect_identity");res=await fetcher(dest.href,opts);}
+   if(!res.ok)return Response.json({state:"source_unavailable",http:res.status},{status:502});
    const html=await res.text(),fetched=clock();if(html.length>400000||fetched.getTime()>=Number(env.PILOT_EXPIRES))throw Error("source_size_or_expiry");
    const parsed=parseResultPage(html,date,race,ids);
    const payload={schema:1,venue:"omura",date,race,deadline,morning_commit,origin:"official_venue_result",prediction_input:false,...parsed};
