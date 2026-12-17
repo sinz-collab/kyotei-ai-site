@@ -805,7 +805,21 @@ async function loadPhase3OmuraEvidence() {
         const result=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(5000)});
         if(result.ok){
           const preview=await result.json();
-          if(stillCurrent()&&target._phase3OfficialEvidence===d&&window.OmuraPreview?.valid(preview,d,manifest.phase3MorningCommit))target._phase3Preview=preview;
+          if(stillCurrent()&&target._phase3OfficialEvidence===d&&window.OmuraPreview?.valid(preview,d,manifest.phase3MorningCommit)){
+            target._phase3Preview=preview;
+            if(!preview.omuraAttack){
+              try{
+                const archivedUrl=new URL(url);archivedUrl.pathname=archivedUrl.pathname.replace("/diagnostic/","/archived-diagnostic/");
+                const ar=await fetch(archivedUrl,{cache:"no-store",signal:AbortSignal.timeout(5000)});
+                if(ar.ok){
+                  const archive=await ar.json(),created=Date.parse(archive.archive_artifact_created_at);
+                  if(stillCurrent()&&target._phase3Preview===preview&&archive.archive_only===true&&created>=captured&&created<cutoff&&window.OmuraPreview.valid(archive,d,manifest.phase3MorningCommit)&&Object.keys(preview).every(k=>JSON.stringify(preview[k])===JSON.stringify(archive[k]))&&window.OmuraPreview.project(archive).omuraAttack){
+                    target._phase3Preview={...preview,omuraAttack:archive.omuraAttack};
+                  }
+                }
+              }catch(_){}
+            }
+          }
         }
       }catch(_){}
     }
