@@ -32,7 +32,9 @@ jobs:
         with:
           ref: cloudflare-auth-test
       - name: Test shadow startup gate
-        run: python scripts/phase3_shadow_bootstrap_test.py
+        run: |
+          python scripts/phase3_shadow_bootstrap_test.py
+          python scripts/phase3_ashiya_morning_test.py
       - name: Check read-only morning source API during dry run
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)
         run: |
@@ -83,6 +85,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /data/manifest.json
+            /data/venues/ashiya/${{ steps.source.outputs.compact }}.json
             /data/venues/biwako/${{ steps.source.outputs.compact }}.json
             /data/venues/fukuoka/${{ steps.source.outputs.compact }}.json
             /data/venues/omura/${{ steps.source.outputs.compact }}.json
