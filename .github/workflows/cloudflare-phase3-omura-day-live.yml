@@ -4,6 +4,11 @@ on:
     branches: [cloudflare-auth-test]
     paths: ['cloudflare-data/phase3-omura-day-live-request.json']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      shadow_sha:
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
@@ -11,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    if: github.ref == 'refs/heads/cloudflare-auth-test' || (github.ref == 'refs/heads/main' && github.repository == 'sinz-collab/kyotei-ai-site' && github.workflow == 'Phase 3 shadow daily bootstrap' && inputs.shadow_sha != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -22,6 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.shadow_sha || github.sha }}
           persist-credentials: false
       - name: Read explicit deployment mode
         id: mode
@@ -146,6 +152,7 @@ jobs:
     with:
       first: 1
       last: 6
+      shadow_sha: ${{ inputs.shadow_sha || github.sha }}
     secrets: inherit
   engine_second:
     needs: [deploy, engine_first]
@@ -154,4 +161,5 @@ jobs:
     with:
       first: 7
       last: 12
+      shadow_sha: ${{ inputs.shadow_sha || github.sha }}
     secrets: inherit

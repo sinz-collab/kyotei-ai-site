@@ -2,6 +2,10 @@ name: Phase 3 Omura automatic engine session
 on:
   workflow_call:
     inputs:
+      shadow_sha:
+        type: string
+        required: false
+        default: ''
       first:
         type: number
         required: true
@@ -12,12 +16,13 @@ permissions:
   contents: read
 jobs:
   shadow:
-    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    if: github.ref == 'refs/heads/cloudflare-auth-test' || (github.ref == 'refs/heads/main' && github.repository == 'sinz-collab/kyotei-ai-site' && github.workflow == 'Phase 3 shadow daily bootstrap' && inputs.shadow_sha != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.shadow_sha || github.sha }}
           persist-credentials: false
       - run: python scripts/phase3_omura_auto_session_test.py
       - uses: actions/checkout@v4
