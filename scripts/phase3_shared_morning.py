@@ -15,6 +15,29 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 SCOPE={"karatsu","fukuoka","biwako","omura","shimonoseki"}
+OPTIONAL_SCOPE={"ashiya"}
+
+def disable(entry,reason):
+    entry.update(open=False,entryCount=0,firstDeadline="",dataPath="",latestPath="",predictionAvailable=False,prediction_available=False,raceDataAvailable=False,race_data_available=False,predictionStatus="not_running",prediction_status="not_running",predictionReason=reason,availabilityReason=reason)
+
+def mirror_optional(entry,source_root,output,date,stamp):
+    slug=entry["slug"]
+    relative=Path("venues")/slug/(date.replace("-","")+".json")
+    if not entry.get("open"):
+        return {"status":"not_held"}
+    try:
+        if entry.get("predictionAvailable") is not True or entry.get("dataPath")!=str(relative):
+            raise ValueError("invalid_morning_metadata")
+        raw=(source_root/"data"/relative).read_bytes()
+        guard(json.loads(raw),slug,date,stamp)
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        disable(entry,"optional_morning_not_verified")
+        return {"status":"not_ready","reason":type(exc).__name__}
+    target=output/relative;target.parent.mkdir(parents=True,exist_ok=True)
+    target.write_bytes(raw)
+    (target.parent/"latest.json").write_bytes(raw)
+    return {"status":"shared_morning_ready","sha256":hashlib.sha256(raw).hexdigest()}
+
 JST=ZoneInfo("Asia/Tokyo")
 
 def read(path):
@@ -68,8 +91,11 @@ def main():
     report={"origin":"shared_existing_morning","source_commit":head,"source_commit_time":stamp.isoformat(),"date":a.date,"venues":{}}
     for entry in manifest.get("venues",[]):
         slug=entry["slug"]
+        if slug in OPTIONAL_SCOPE:
+            report["venues"][slug]=mirror_optional(entry,a.source,a.output,a.date,stamp)
+            continue
         if slug not in SCOPE:
-            entry.update(open=False,entryCount=0,firstDeadline="",dataPath="",latestPath="",predictionAvailable=False,prediction_available=False,raceDataAvailable=False,race_data_available=False,predictionStatus="not_running",prediction_status="not_running",predictionReason="outside_phase3_five_scope",availabilityReason="outside_phase3_five_scope")
+            disable(entry,"outside_phase3_five_scope")
             continue
         if not entry.get("open"):
             report["venues"][slug]={"status":"not_held"}
