@@ -33,6 +33,13 @@ jobs:
           ref: cloudflare-auth-test
       - name: Test shadow startup gate
         run: python scripts/phase3_shadow_bootstrap_test.py
+      - name: Check read-only morning source API during dry run
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)
+        run: |
+          set -euo pipefail
+          api=https://api.github.com/repos/sinz-collab/kyotei-ai-data
+          curl -fsS --retry 2 --max-time 20 "$api/actions/workflows/morning-data-official.yml/runs?branch=main&per_page=1" | jq -e '.workflow_runs | length==1 and .[0].head_branch=="main"' >/dev/null
+          curl -fsS --retry 2 --max-time 20 "$api/commits?sha=main&per_page=1" | jq -e '.[0].sha | test("^[a-f0-9]{40}$")' >/dev/null
       - name: Check completed existing official morning run
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
         id: source
