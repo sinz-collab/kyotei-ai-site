@@ -1,0 +1,63 @@
+name: Phase 3 shadow morning recovery
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - '.github/workflows/cloudflare-phase3-shadow-morning-recovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: phase3-shadow-morning-recovery
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.ref == 'refs/heads/cloudflare-auth-test' && github.repository == 'sinz-collab/kyotei-ai-site'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      MORNING_DATE: '2026-12-19'
+      MORNING_COMMIT: '3cf9f534af87671147da054faf539856c3bcd8f3'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cloudflare-auth-test
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: '3cf9f534af87671147da054faf539856c3bcd8f3'
+          path: morning
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/manifest.json
+            /data/venues/ashiya/20261219.json
+            /data/venues/biwako/20261219.json
+            /data/venues/fukuoka/20261219.json
+            /data/venues/omura/20261219.json
+            /data/venues/karatsu/20261219.json
+            /data/venues/shimonoseki/20261219.json
+      - name: Validate immutable pre-cutoff morning and publish only to shadow branch
+        run: |
+          set -euo pipefail
+          test "$(TZ=Asia/Tokyo date +%F)" = "$MORNING_DATE"
+          python scripts/phase3_shared_morning.py --source morning --commit "$MORNING_COMMIT" --date "$MORNING_DATE" --output "$RUNNER_TEMP/shared-morning"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          current=json.loads(Path("cloudflare-data/manifest.json").read_text())
+          if current.get("date") == os.environ["MORNING_DATE"]:
+              raise SystemExit("same-day data already present; do not overwrite")
+          report=json.loads((Path(os.environ["RUNNER_TEMP"])/"shared-morning/phase3-morning-provenance.json").read_text())
+          for slug in ("ashiya","omura"):
+              if report["venues"].get(slug,{}).get("status")!="shared_morning_ready":
+                  raise SystemExit(f"{slug}: morning verification failed")
+          PY
+          cp -a "$RUNNER_TEMP/shared-morning/." cloudflare-data/
+          git add cloudflare-data/manifest.json cloudflare-data/phase3-morning-provenance.json cloudflare-data/venues
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          if ! git diff --cached --quiet; then
+            git commit -m "Phase 3: mirror verified December 19 morning forecasts"
+            git push origin HEAD:refs/heads/cloudflare-auth-test
+          fi
