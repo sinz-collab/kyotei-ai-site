@@ -1,0 +1,83 @@
+name: Phase 3 Ashiya official live diagnostic
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-phase3-ashiya-live-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3-ashiya-live-diagnostic
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check current shadow morning and select upcoming race
+        id: select
+        run: |
+          python - <<'PY'
+          import json,hashlib,os
+          from datetime import datetime,timedelta
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          now=datetime.now(ZoneInfo("Asia/Tokyo")); date=now.date().isoformat()
+          p=Path("cloudflare-data")
+          prov=json.loads((p/"phase3-morning-provenance.json").read_text())
+          assert prov["date"]==date
+          raw=(p/"venues/ashiya"/(date.replace("-","")+".json")).read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==prov["venues"]["ashiya"]["sha256"]
+          doc=json.loads(raw); assert doc["date"]==date and doc["venueId"]=="ashiya"
+          for r in doc["races"]:
+              end=datetime.fromisoformat(date+"T"+r["deadline"]+":00+09:00")
+              if timedelta(minutes=1)<end-now<=timedelta(minutes=25):
+                  ids=[int(x["player_id"]) for x in sorted(r["racers"],key=lambda x:int(x["lane"]))]
+                  assert len(ids)==6 and len(set(ids))==6
+                  Path("ashiya-request.json").write_text(json.dumps({"date":date,"race":int(r["race"]),"deadline":r["deadline"],"ids":ids}))
+                  print("eligible race",r["race"],r["deadline"])
+                  with open(os.environ["GITHUB_OUTPUT"],"a") as out: out.write("eligible=true\n")
+                  break
+          else: print("No race in the pre-cutoff collection window.")
+          PY
+      - name: Temporary independent official acquisition diagnostic
+        if: steps.select.outputs.eligible == 'true'
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success and (.result|length)==1)|.result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          worker="kyotei-ashiya-diagnostic-$GITHUB_RUN_ID"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$worker"
+          cleanup(){ curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" >/dev/null || true; }
+          trap cleanup EXIT
+          nonce=$(openssl rand -hex 32)
+          echo "::add-mask::$nonce"
+          jq -n --arg key "$nonce" '{main_module:"phase3-ashiya-diagnostic.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$RUNNER_TEMP/ashiya-meta.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/ashiya-meta.json;type=application/json" -F "phase3-ashiya-diagnostic.mjs=@cloudflare-collector/phase3-ashiya-diagnostic.mjs;type=application/javascript+module" -F "ashiya-karatsu.mjs=@cloudflare-collector/ashiya-karatsu.mjs;type=application/javascript+module" "$root" | jq -e '.success' >/dev/null
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success' >/dev/null
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          for attempt in 1 2 3; do
+            curl -sS --max-time 20 -X POST -H "x-probe-key: $nonce" -H "Content-Type: application/json" --data-binary @ashiya-request.json "https://$worker.$sub.workers.dev/" > ashiya-live-diagnostic.json
+            jq -c . ashiya-live-diagnostic.json | tee -a "$GITHUB_STEP_SUMMARY"
+            state=$(jq -r .state ashiya-live-diagnostic.json)
+            [[ "$state" == pending_or_incomplete ]] || break
+            [[ "$attempt" == 3 ]] || sleep 30
+          done
+      - uses: actions/upload-artifact@v4
+        if: steps.select.outputs.eligible == 'true' && always()
+        with:
+          name: ashiya-live-diagnostic
+          path: ashiya-live-diagnostic.json
+          if-no-files-found: warn
+          retention-days: 3
