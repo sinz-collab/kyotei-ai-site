@@ -1,0 +1,154 @@
+name: Phase 3 shadow daily bootstrap
+on:
+  schedule:
+    # JST 06:07-20:52, retry every 15 minutes without touching production.
+    - cron: '7,22,37,52 0-11,21-23 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cloudflare-phase3-shadow-bootstrap.yml']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run startup unit tests only (no deployment or data writes)'
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: phase3-shadow-daily-bootstrap
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    outputs:
+      arm: ${{ steps.arm.outputs.arm }}
+      shadow_sha: ${{ steps.arm.outputs.shadow_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cloudflare-auth-test
+      - name: Test shadow startup gate
+        run: python scripts/phase3_shadow_bootstrap_test.py
+      - name: Check completed existing official morning run
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          date=$(TZ=Asia/Tokyo date +%F)
+          echo "date=$date" >> "$GITHUB_OUTPUT"
+          if jq -e --arg d "$date" '.date==$d and .origin=="shared_existing_morning"' cloudflare-data/phase3-morning-provenance.json >/dev/null; then
+            echo 'Existing same-day mirror retained.'
+            exit 0
+          fi
+          api=https://api.github.com/repos/sinz-collab/kyotei-ai-data
+          curl -fsS --retry 2 --max-time 20 "$api/actions/workflows/morning-data-official.yml/runs?branch=main&per_page=1" > "$RUNNER_TEMP/morning-run.json"
+          until=$(python - "$date" "$RUNNER_TEMP/morning-run.json" <<'PY'
+          import json,sys,datetime
+          from zoneinfo import ZoneInfo
+          runs=json.load(open(sys.argv[2]))["workflow_runs"]
+          if runs:
+              r=runs[0]
+              d=datetime.datetime.fromisoformat(r["created_at"].replace("Z","+00:00")).astimezone(ZoneInfo("Asia/Tokyo")).date().isoformat()
+              if d==sys.argv[1] and r["head_branch"]=="main" and r["status"]=="completed" and r["conclusion"]=="success":
+                  print(r["updated_at"])
+          PY
+          )
+          if [[ -z "$until" ]]; then
+            echo 'Existing official morning run has not succeeded today; waiting for next schedule.'
+            exit 0
+          fi
+          commit=$(curl -fsS --retry 2 --max-time 20 --get "$api/commits" --data-urlencode "sha=main" --data-urlencode "until=$until" --data-urlencode "per_page=1" | jq -er '.[0].sha')
+          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "compact=${date//-/}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.source.outputs.commit != ''
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: ${{ steps.source.outputs.commit }}
+          path: morning
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/manifest.json
+            /data/venues/biwako/${{ steps.source.outputs.compact }}.json
+            /data/venues/fukuoka/${{ steps.source.outputs.compact }}.json
+            /data/venues/omura/${{ steps.source.outputs.compact }}.json
+            /data/venues/karatsu/${{ steps.source.outputs.compact }}.json
+            /data/venues/shimonoseki/${{ steps.source.outputs.compact }}.json
+      - name: Validate and mirror unchanged morning forecasts
+        if: steps.source.outputs.commit != ''
+        env:
+          MORNING_DATE: ${{ steps.source.outputs.date }}
+          MORNING_COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          set -euo pipefail
+          python scripts/phase3_shared_morning.py --source morning --commit "$MORNING_COMMIT" --date "$MORNING_DATE" --output "$RUNNER_TEMP/shared-morning"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          old=Path("cloudflare-data/manifest.json")
+          if old.exists():
+              doc=json.loads(old.read_text())
+              if doc.get("date")==os.environ["MORNING_DATE"] and (doc.get("phase3Origin")!="independent_official_cards" or any(x.get("predictionAvailable") for x in doc["venues"])):
+                  raise SystemExit("refuse to replace existing same-day forecasts")
+          PY
+          cp -a "$RUNNER_TEMP/shared-morning/." cloudflare-data/
+          git add cloudflare-data/manifest.json cloudflare-data/phase3-morning-provenance.json cloudflare-data/venues
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          if ! git diff --cached --quiet; then
+            git commit -m "Phase 3: auto mirror validated shared morning forecasts"
+            git push origin HEAD:refs/heads/cloudflare-auth-test
+          fi
+      - name: Arm Omura only inside the first race startup window
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+        id: arm
+        run: |
+          set -euo pipefail
+          state=$(python scripts/phase3_shadow_bootstrap.py)
+          echo "Shadow startup state: $state" >> "$GITHUB_STEP_SUMMARY"
+          attempt=1
+          if [[ "$state" == already_armed ]]; then
+            prior=$(jq -r '.bootstrap_run_id // empty' cloudflare-data/phase3-omura-day-live-request.json)
+            count=$(jq -er '.attempt' cloudflare-data/phase3-omura-day-live-request.json)
+            [[ "$prior" =~ ^[0-9]+$ && "$count" == 1 && "$prior" != "$GITHUB_RUN_ID" ]] || exit 0
+            conclusion=$(curl -fsS --max-time 15 "https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/$prior" | jq -r 'select(.status=="completed") | .conclusion')
+            [[ "$conclusion" == failure || "$conclusion" == cancelled ]] || exit 0
+            attempt=2
+          elif [[ "$state" != arm ]]; then
+            exit 0
+          fi
+          date=$(TZ=Asia/Tokyo date +%F)
+          jq -n --arg date "$date" --arg run "$GITHUB_RUN_ID" --argjson attempt "$attempt" '{date:$date,venue:"omura",scope:"shadow_first_verified_live_only",attempt:$attempt,live_start:"00:00",engine_session:true,bootstrap_run_id:$run}' > cloudflare-data/phase3-omura-day-live-request.json
+          jq -n --arg date "$date" '{date:$date,venue:"omura",scope:"shadow_result_only"}' > cloudflare-data/phase3-omura-result-schedule-request.json
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add cloudflare-data/phase3-omura-day-live-request.json cloudflare-data/phase3-omura-result-schedule-request.json
+          git commit -m "Phase 3: auto arm Omura shadow day"
+          git push origin HEAD:refs/heads/cloudflare-auth-test
+          echo "shadow_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo 'arm=true' >> "$GITHUB_OUTPUT"
+  live_and_engine:
+    needs: prepare
+    if: needs.prepare.outputs.arm == 'true'
+    permissions:
+      contents: read
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-omura-day-live.yml@8271cbce0f92a2d94f8671f767dd2d3e41889321
+    with:
+      shadow_sha: ${{ needs.prepare.outputs.shadow_sha }}
+    secrets: inherit
+  results:
+    needs: prepare
+    if: needs.prepare.outputs.arm == 'true'
+    permissions:
+      contents: read
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-omura-result-schedule.yml@8271cbce0f92a2d94f8671f767dd2d3e41889321
+    with:
+      shadow_sha: ${{ needs.prepare.outputs.shadow_sha }}
+    secrets: inherit
