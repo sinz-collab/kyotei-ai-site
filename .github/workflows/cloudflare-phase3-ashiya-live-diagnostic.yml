@@ -1,4 +1,4 @@
-name: Phase 3 Ashiya official live diagnostic
+name: Phase 3 Ashiya official first-race archived diagnostic
 on:
   push:
     branches: [cloudflare-auth-test]
@@ -19,7 +19,7 @@ jobs:
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check current shadow morning and select upcoming race
+      - name: Check current shadow morning and select archived race 1
         id: select
         run: |
           python - <<'PY'
@@ -36,14 +36,14 @@ jobs:
           doc=json.loads(raw); assert doc["date"]==date and doc["venueId"]=="ashiya"
           for r in doc["races"]:
               end=datetime.fromisoformat(date+"T"+r["deadline"]+":00+09:00")
-              if timedelta(minutes=1)<end-now<=timedelta(minutes=25):
+              if int(r["race"])==1 and end<=now:
                   ids=[int(x["player_id"]) for x in sorted(r["racers"],key=lambda x:int(x["lane"]))]
                   assert len(ids)==6 and len(set(ids))==6
-                  Path("ashiya-request.json").write_text(json.dumps({"date":date,"race":int(r["race"]),"deadline":r["deadline"],"ids":ids}))
+                  Path("ashiya-request.json").write_text(json.dumps({"date":date,"race":int(r["race"]),"deadline":r["deadline"],"ids":ids,"mode":"archived_first_race_diagnostic"}))
                   print("eligible race",r["race"],r["deadline"])
                   with open(os.environ["GITHUB_OUTPUT"],"a") as out: out.write("eligible=true\n")
                   break
-          else: print("No race in the pre-cutoff collection window.")
+          else: print("Race 1 is not yet closed; archive diagnostic skipped.")
           PY
       - name: Temporary independent official acquisition diagnostic
         if: steps.select.outputs.eligible == 'true'
@@ -77,7 +77,7 @@ jobs:
             fi
             jq -c . ashiya-live-diagnostic.json | tee -a "$GITHUB_STEP_SUMMARY"
             state=$(jq -r .state ashiya-live-diagnostic.json)
-            [[ "$state" == pending_or_incomplete ]] || break
+            break
             [[ "$attempt" == 3 ]] || sleep 30
           done
       - uses: actions/upload-artifact@v4
