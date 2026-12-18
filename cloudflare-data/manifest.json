@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-18T07:21:48+09:00",
-  "date": "2026-12-18",
-  "dateDir": "20261218",
+  "updatedAt": "2026-12-19T07:29:12+09:00",
+  "date": "2026-12-19",
+  "dateDir": "20261219",
   "venues": [
     {
       "slug": "kiryu",
@@ -11,8 +11,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -37,24 +37,73 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
       "race_data_available": false,
       "predictionAvailable": false,
       "prediction_available": false,
-      "eventLabel": "🔰",
+      "eventLabel": "G3",
       "availabilityReason": "outside_phase3_five_scope",
       "predictionStatus": "not_running",
       "prediction_status": "not_running",
       "predictionReason": "outside_phase3_five_scope",
       "prediction_reason": "",
-      "deadlines": [],
-      "eventDay": 6,
-      "eventDayLabel": "最終日",
-      "eventType": "rookie"
+      "deadlines": [
+        {
+          "race": 1,
+          "deadline": "10:45"
+        },
+        {
+          "race": 2,
+          "deadline": "11:12"
+        },
+        {
+          "race": 3,
+          "deadline": "11:39"
+        },
+        {
+          "race": 4,
+          "deadline": "12:06"
+        },
+        {
+          "race": 5,
+          "deadline": "12:33"
+        },
+        {
+          "race": 6,
+          "deadline": "13:00"
+        },
+        {
+          "race": 7,
+          "deadline": "13:28"
+        },
+        {
+          "race": 8,
+          "deadline": "13:56"
+        },
+        {
+          "race": 9,
+          "deadline": "14:25"
+        },
+        {
+          "race": 10,
+          "deadline": "14:54"
+        },
+        {
+          "race": 11,
+          "deadline": "15:24"
+        },
+        {
+          "race": 12,
+          "deadline": "15:55"
+        }
+      ],
+      "eventDay": 1,
+      "eventDayLabel": "初日",
+      "eventType": "unknown"
     },
     {
       "slug": "edogawa",
@@ -63,8 +112,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -86,8 +135,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -112,8 +161,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -135,8 +184,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -158,8 +207,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -181,8 +230,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -190,56 +239,7 @@
       "predictionAvailable": false,
       "prediction_available": false,
       "eventLabel": "",
-      "deadlines": [
-        {
-          "race": 1,
-          "deadline": "10:19"
-        },
-        {
-          "race": 2,
-          "deadline": "10:45"
-        },
-        {
-          "race": 3,
-          "deadline": "11:14"
-        },
-        {
-          "race": 4,
-          "deadline": "11:43"
-        },
-        {
-          "race": 5,
-          "deadline": "12:12"
-        },
-        {
-          "race": 6,
-          "deadline": "12:41"
-        },
-        {
-          "race": 7,
-          "deadline": "13:12"
-        },
-        {
-          "race": 8,
-          "deadline": "13:42"
-        },
-        {
-          "race": 9,
-          "deadline": "14:08"
-        },
-        {
-          "race": 10,
-          "deadline": "14:40"
-        },
-        {
-          "race": 11,
-          "deadline": "15:10"
-        },
-        {
-          "race": 12,
-          "deadline": "15:51"
-        }
-      ],
+      "deadlines": [],
       "availabilityReason": "outside_phase3_five_scope",
       "predictionStatus": "not_running",
       "prediction_status": "not_running",
@@ -256,8 +256,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -279,8 +279,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -302,8 +302,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -328,8 +328,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -351,8 +351,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -374,8 +374,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -407,15 +407,15 @@
         },
         {
           "race": 5,
-          "deadline": "10:21"
+          "deadline": "10:22"
         },
         {
           "race": 6,
-          "deadline": "10:50"
+          "deadline": "10:52"
         },
         {
           "race": 7,
-          "deadline": "11:21"
+          "deadline": "11:23"
         },
         {
           "race": 8,
@@ -423,23 +423,23 @@
         },
         {
           "race": 9,
-          "deadline": "12:27"
+          "deadline": "12:29"
         },
         {
           "race": 10,
-          "deadline": "12:58"
+          "deadline": "13:04"
         },
         {
           "race": 11,
-          "deadline": "13:31"
+          "deadline": "13:39"
         },
         {
           "race": 12,
-          "deadline": "14:10"
+          "deadline": "14:15"
         }
       ],
-      "eventDay": 4,
-      "eventDayLabel": "4日目",
+      "eventDay": 5,
+      "eventDayLabel": "5日目",
       "eventType": "unknown"
     },
     {
@@ -449,8 +449,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -472,8 +472,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -495,8 +495,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -518,8 +518,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -538,26 +538,75 @@
       "slug": "shimonoseki",
       "venue": "shimonoseki",
       "name": "下関",
-      "open": false,
-      "entryCount": 0,
-      "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
-      "dataPath": "",
-      "latestPath": "",
-      "raceDataAvailable": false,
-      "race_data_available": false,
-      "predictionAvailable": false,
-      "prediction_available": false,
+      "open": true,
+      "entryCount": 12,
+      "firstDeadline": "15:21",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
+      "dataPath": "venues/shimonoseki/20261219.json",
+      "latestPath": "venues/shimonoseki/latest.json",
+      "raceDataAvailable": true,
+      "race_data_available": true,
+      "predictionAvailable": true,
+      "prediction_available": true,
       "eventLabel": "",
-      "availabilityReason": "not_published",
-      "predictionStatus": "not_running",
-      "prediction_status": "not_running",
+      "availabilityReason": "ok",
+      "predictionStatus": "ready",
+      "prediction_status": "ready",
       "predictionReason": "",
       "prediction_reason": "",
-      "deadlines": [],
-      "eventDay": 6,
-      "eventDayLabel": "最終日",
+      "deadlines": [
+        {
+          "race": 1,
+          "deadline": "15:21"
+        },
+        {
+          "race": 2,
+          "deadline": "15:46"
+        },
+        {
+          "race": 3,
+          "deadline": "16:13"
+        },
+        {
+          "race": 4,
+          "deadline": "16:42"
+        },
+        {
+          "race": 5,
+          "deadline": "17:11"
+        },
+        {
+          "race": 6,
+          "deadline": "17:41"
+        },
+        {
+          "race": 7,
+          "deadline": "18:11"
+        },
+        {
+          "race": 8,
+          "deadline": "18:43"
+        },
+        {
+          "race": 9,
+          "deadline": "19:15"
+        },
+        {
+          "race": 10,
+          "deadline": "19:39"
+        },
+        {
+          "race": 11,
+          "deadline": "20:10"
+        },
+        {
+          "race": 12,
+          "deadline": "20:35"
+        }
+      ],
+      "eventDay": 1,
+      "eventDayLabel": "初日",
       "eventType": "unknown"
     },
     {
@@ -567,8 +616,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -590,22 +639,22 @@
       "slug": "ashiya",
       "venue": "ashiya",
       "name": "芦屋",
-      "open": false,
-      "entryCount": 0,
-      "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
-      "dataPath": "",
-      "latestPath": "",
-      "raceDataAvailable": false,
-      "race_data_available": false,
-      "predictionAvailable": false,
-      "prediction_available": false,
+      "open": true,
+      "entryCount": 12,
+      "firstDeadline": "08:43",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
+      "dataPath": "venues/ashiya/20261219.json",
+      "latestPath": "venues/ashiya/latest.json",
+      "raceDataAvailable": true,
+      "race_data_available": true,
+      "predictionAvailable": true,
+      "prediction_available": true,
       "eventLabel": "🔰",
-      "availabilityReason": "outside_phase3_five_scope",
-      "predictionStatus": "not_running",
-      "prediction_status": "not_running",
-      "predictionReason": "outside_phase3_five_scope",
+      "availabilityReason": "ok",
+      "predictionStatus": "ready",
+      "prediction_status": "ready",
+      "predictionReason": "",
       "prediction_reason": "",
       "deadlines": [
         {
@@ -634,104 +683,55 @@
         },
         {
           "race": 7,
-          "deadline": "11:33"
+          "deadline": "11:34"
         },
         {
           "race": 8,
-          "deadline": "12:05"
+          "deadline": "12:03"
         },
         {
           "race": 9,
-          "deadline": "12:35"
+          "deadline": "12:36"
         },
         {
           "race": 10,
-          "deadline": "13:07"
+          "deadline": "13:10"
         },
         {
           "race": 11,
-          "deadline": "13:44"
+          "deadline": "13:42"
         },
         {
           "race": 12,
-          "deadline": "14:21"
+          "deadline": "14:20"
         }
       ],
-      "eventDay": 1,
-      "eventDayLabel": "初日",
+      "eventDay": 2,
+      "eventDayLabel": "2日目",
       "eventType": "rookie"
     },
     {
       "slug": "fukuoka",
       "venue": "fukuoka",
       "name": "福岡",
-      "open": true,
-      "entryCount": 12,
-      "firstDeadline": "10:48",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
-      "dataPath": "venues/fukuoka/20261218.json",
-      "latestPath": "venues/fukuoka/latest.json",
-      "raceDataAvailable": true,
-      "race_data_available": true,
-      "predictionAvailable": true,
-      "prediction_available": true,
+      "open": false,
+      "entryCount": 0,
+      "firstDeadline": "",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
+      "dataPath": "",
+      "latestPath": "",
+      "raceDataAvailable": false,
+      "race_data_available": false,
+      "predictionAvailable": false,
+      "prediction_available": false,
       "eventLabel": "",
-      "availabilityReason": "ok",
-      "predictionStatus": "ready",
-      "prediction_status": "ready",
+      "availabilityReason": "not_published",
+      "predictionStatus": "not_running",
+      "prediction_status": "not_running",
       "predictionReason": "",
       "prediction_reason": "",
-      "deadlines": [
-        {
-          "race": 1,
-          "deadline": "10:48"
-        },
-        {
-          "race": 2,
-          "deadline": "11:23"
-        },
-        {
-          "race": 3,
-          "deadline": "11:59"
-        },
-        {
-          "race": 4,
-          "deadline": "12:30"
-        },
-        {
-          "race": 5,
-          "deadline": "13:02"
-        },
-        {
-          "race": 6,
-          "deadline": "13:27"
-        },
-        {
-          "race": 7,
-          "deadline": "13:55"
-        },
-        {
-          "race": 8,
-          "deadline": "14:23"
-        },
-        {
-          "race": 9,
-          "deadline": "14:51"
-        },
-        {
-          "race": 10,
-          "deadline": "15:23"
-        },
-        {
-          "race": 11,
-          "deadline": "15:53"
-        },
-        {
-          "race": 12,
-          "deadline": "16:30"
-        }
-      ],
+      "deadlines": [],
       "eventDay": 6,
       "eventDayLabel": "最終日",
       "eventType": "unknown"
@@ -743,8 +743,8 @@
       "open": false,
       "entryCount": 0,
       "firstDeadline": "",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
       "dataPath": "",
       "latestPath": "",
       "raceDataAvailable": false,
@@ -768,10 +768,10 @@
       "name": "大村",
       "open": true,
       "entryCount": 12,
-      "firstDeadline": "14:58",
-      "date": "2026-12-18",
-      "dateDir": "20261218",
-      "dataPath": "venues/omura/20261218.json",
+      "firstDeadline": "14:57",
+      "date": "2026-12-19",
+      "dateDir": "20261219",
+      "dataPath": "venues/omura/20261219.json",
       "latestPath": "venues/omura/latest.json",
       "raceDataAvailable": true,
       "race_data_available": true,
@@ -786,39 +786,39 @@
       "deadlines": [
         {
           "race": 1,
-          "deadline": "14:58"
+          "deadline": "14:57"
         },
         {
           "race": 2,
-          "deadline": "15:27"
+          "deadline": "15:25"
         },
         {
           "race": 3,
-          "deadline": "15:56"
+          "deadline": "15:53"
         },
         {
           "race": 4,
-          "deadline": "16:25"
+          "deadline": "16:22"
         },
         {
           "race": 5,
-          "deadline": "16:54"
+          "deadline": "16:51"
         },
         {
           "race": 6,
-          "deadline": "17:24"
+          "deadline": "17:20"
         },
         {
           "race": 7,
-          "deadline": "17:54"
+          "deadline": "17:49"
         },
         {
           "race": 8,
-          "deadline": "18:25"
+          "deadline": "18:22"
         },
         {
           "race": 9,
-          "deadline": "18:56"
+          "deadline": "18:55"
         },
         {
           "race": 10,
@@ -833,12 +833,12 @@
           "deadline": "20:40"
         }
       ],
-      "eventDay": 4,
-      "eventDayLabel": "4日目",
+      "eventDay": 5,
+      "eventDayLabel": "5日目",
       "eventType": "unknown"
     }
   ],
   "phase3Origin": "shared_existing_morning",
-  "phase3MorningCommit": "cbc74045f0f8c4d8cc5db430b7663a2210d95fc5",
-  "phase3MorningCommittedAt": "2026-12-17T22:21:48+00:00"
+  "phase3MorningCommit": "3cf9f534af87671147da054faf539856c3bcd8f3",
+  "phase3MorningCommittedAt": "2026-12-18T22:29:13+00:00"
 }
