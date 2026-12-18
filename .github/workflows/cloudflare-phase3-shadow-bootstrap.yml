@@ -35,46 +35,32 @@ jobs:
         run: |
           python scripts/phase3_shadow_bootstrap_test.py
           python scripts/phase3_ashiya_morning_test.py
-      - name: Check read-only morning source API during dry run
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)
-        run: |
-          set -euo pipefail
-          api=https://api.github.com/repos/sinz-collab/kyotei-ai-data
-          curl -fsS --retry 2 --max-time 20 "$api/actions/workflows/morning-data-official.yml/runs?branch=main&per_page=1" | jq -e '.workflow_runs | length==1 and .[0].head_branch=="main"' >/dev/null
-          curl -fsS --retry 2 --max-time 20 "$api/commits?sha=main&per_page=1" | jq -e '.[0].sha | test("^[a-f0-9]{40}$")' >/dev/null
-      - name: Check completed existing official morning run
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+          python scripts/phase3_morning_source_test.py
+      - name: Find same-day immutable morning publication
         id: source
         shell: bash
+        env:
+          DRY_RUN: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         run: |
           set -euo pipefail
           date=$(TZ=Asia/Tokyo date +%F)
           echo "date=$date" >> "$GITHUB_OUTPUT"
-          if jq -e --arg d "$date" '.date==$d and .origin=="shared_existing_morning"' cloudflare-data/phase3-morning-provenance.json >/dev/null; then
+          if [[ "$DRY_RUN" != true ]] && jq -e --arg d "$date" '.date==$d and .origin=="shared_existing_morning"' cloudflare-data/phase3-morning-provenance.json >/dev/null; then
             echo 'Existing same-day mirror retained.'
             exit 0
           fi
           api=https://api.github.com/repos/sinz-collab/kyotei-ai-data
-          curl -fsS --retry 2 --max-time 20 "$api/actions/workflows/morning-data-official.yml/runs?branch=main&per_page=1" > "$RUNNER_TEMP/morning-run.json"
-          until=$(python - "$date" "$RUNNER_TEMP/morning-run.json" <<'PY'
-          import json,sys,datetime
-          from zoneinfo import ZoneInfo
-          runs=json.load(open(sys.argv[2]))["workflow_runs"]
-          if runs:
-              r=runs[0]
-              d=datetime.datetime.fromisoformat(r["created_at"].replace("Z","+00:00")).astimezone(ZoneInfo("Asia/Tokyo")).date().isoformat()
-              if d==sys.argv[1] and r["head_branch"]=="main" and r["status"]=="completed" and r["conclusion"]=="success":
-                  print(r["updated_at"])
-          PY
-          )
-          if [[ -z "$until" ]]; then
-            echo 'Existing official morning run has not succeeded today; waiting for next schedule.'
+          since=$(date -u -d "$date 00:00:00 +0900" +%FT%TZ)
+          curl -fsS --retry 2 --max-time 20 --get "$api/commits" --data-urlencode 'sha=main' --data-urlencode 'path=data/manifest.json' --data-urlencode "since=$since" --data-urlencode 'per_page=50' > "$RUNNER_TEMP/morning-commits.json"
+          commit=$(python scripts/phase3_morning_source.py "$date" "$RUNNER_TEMP/morning-commits.json")
+          if [[ -z "$commit" ]]; then
+            echo 'No same-day official publication yet; waiting for next schedule.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          commit=$(curl -fsS --retry 2 --max-time 20 --get "$api/commits" --data-urlencode "sha=main" --data-urlencode "until=$until" --data-urlencode "per_page=1" | jq -er '.[0].sha')
           [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "compact=${date//-/}" >> "$GITHUB_OUTPUT"
+          echo "Candidate morning publication: $commit" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
         if: steps.source.outputs.commit != ''
         with:
@@ -96,9 +82,15 @@ jobs:
         env:
           MORNING_DATE: ${{ steps.source.outputs.date }}
           MORNING_COMMIT: ${{ steps.source.outputs.commit }}
+          DRY_RUN: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         run: |
           set -euo pipefail
           python scripts/phase3_shared_morning.py --source morning --commit "$MORNING_COMMIT" --date "$MORNING_DATE" --output "$RUNNER_TEMP/shared-morning"
+          cat "$RUNNER_TEMP/shared-morning/phase3-morning-provenance.json" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$DRY_RUN" == true ]]; then
+            echo "Read-only source replay passed; no deployment or writes."
+            exit 0
+          fi
           python - <<'PY'
           import json,os
           from pathlib import Path
