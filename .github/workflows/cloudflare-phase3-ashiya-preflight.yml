@@ -1,0 +1,56 @@
+name: Phase 3 Ashiya isolated Linux preflight
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-phase3-ashiya-preflight.yml', 'scripts/phase3_ashiya_morning_test.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test morning isolation
+        run: python scripts/phase3_ashiya_morning_test.py
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          lfs: true
+          sparse-checkout: |
+            automation
+            engines/ashiya
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: current-engine/automation/requirements.txt
+      - name: Install existing engine dependencies
+        run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Load existing engine and exercise native LightGBM calls (not a race forecast)
+        working-directory: current-engine
+        env:
+          PYTHONPATH: automation
+        run: |
+          python -X faulthandler - <<'PY'
+          import numpy as np
+          import pandas as pd
+          from run_ashiya_v16 import AshiyaEngine, MODELS_DIR, PLAYER_DB_DIR
+          from ashiya_engine.features import CAT_LEVELS
+          engine = AshiyaEngine(MODELS_DIR, PLAYER_DB_DIR)
+          # Non-race native-library smoke input. No data is saved or published.
+          for target, obj in engine.models.objects.items():
+              cats=set(obj.get("cat_cols", []))
+              X=pd.DataFrame({c: [0.0]*6 for c in obj["feature_cols"]})
+              for c in cats:
+                  levels=CAT_LEVELS.get(c, [])
+                  X[c]=pd.Categorical([levels[0] if levels else None]*6, categories=levels)
+              for model in obj["models"]:
+                  y=model.predict_proba(X)
+                  assert y.shape==(6,2) and np.isfinite(y).all(), target
+              print(target, "native model calls passed", len(obj["models"]))
+          PY
