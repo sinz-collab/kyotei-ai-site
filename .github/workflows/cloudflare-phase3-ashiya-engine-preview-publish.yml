@@ -1,0 +1,72 @@
+name: Ashiya verified 5R validation preview
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-phase3-ashiya-engine-preview-publish.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ashiya-pre-cutoff-engine-diagnostic
+          run-id: 50425108837
+          github-token: ${{ github.token }}
+          path: engine-preview
+      - name: Verify provenance and publish only before official cutoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success and (.result|length)==1)|.result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          key=phase3/ashiya/display-only/2026-12-19/05.json
+          url="$api/accounts/$CF_ACCOUNT/r2/buckets/kyotei-cloudflare-shadow/objects"
+          curl -fsS --max-time 15 -H "$auth" "$url/$key" -o original.json
+          python - <<'PY'
+          import json,hashlib
+          from datetime import datetime
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          date="2026-12-19"; deadline="10:31"; now=datetime.now(ZoneInfo("Asia/Tokyo"))
+          assert now<datetime.fromisoformat(date+"T"+deadline+":00+09:00") and now.date().isoformat()==date
+          raw=Path("original.json").read_bytes()
+          assert hashlib.sha256(raw).hexdigest()=="b9c08e253cc8d41ceb8a036f359c4584b2e0a9a544648e16c1324b8749c511b4"
+          e=json.loads(raw)
+          p=json.loads(Path("engine-preview/ashiya-engine-diagnostic.json").read_bytes())
+          assert p["date"]==date and p["race"]==5 and p["venue"]=="ashiya" and p["engine_commit"]=="9e1629ff437d120aec7a691cad25fad3aa748948" and p["diagnostic_only"] is True and p["publishable"] is False
+          v=p["prediction"]["preds"]
+          assert v["active_prediction_stage"]=="live" and len(v["tickets"])==10 and len(v["flyPrediction"]["tickets"])==10 and v["sab"] in ("S","A","B","見")
+          assert all(set(v[f])==set("123456") for f in ("win","second","third"))
+          p.update(deadline=deadline,morning_commit=e["morning_commit"],source_fetched_at=e["fetched_at"],official_deadline_verified=True,published_at=now.isoformat())
+          Path("preview.json").write_text(json.dumps(p,ensure_ascii=False,allow_nan=False))
+          print("validated normal=10 fly=10 SAB status; diagnostic only")
+          PY
+          worker=kyotei-phase3-ashiya-display
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$worker"
+          node --check cloudflare-collector/phase3-ashiya-read-only.mjs
+          jq -n '{main_module:"phase3-ashiya-read-only.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"}]}' > "$RUNNER_TEMP/meta.json"
+          curl -fsS --max-time 20 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/meta.json;type=application/json" -F "phase3-ashiya-read-only.mjs=@cloudflare-collector/phase3-ashiya-read-only.mjs;type=application/javascript+module" "$root" | jq -e '.success' >/dev/null
+          python - <<'PY'
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          assert datetime.now(ZoneInfo("Asia/Tokyo"))<datetime.fromisoformat("2026-12-19T10:30:55+09:00")
+          PY
+          dest=phase3/ashiya/engine-diagnostic/2026-12-19/05.json
+          curl -fsS --max-time 5 -X PUT -H "$auth" -H 'Content-Type: application/json' --data-binary @preview.json "$url/$dest" | jq -e '.success' >/dev/null
+          curl -fsS --max-time 15 -H "$auth" "$url/$dest" -o readback.json
+          cmp preview.json readback.json
+          echo "Verified preview R2 write and readback"
