@@ -1315,7 +1315,8 @@ function race() {
 
 function pred() {
   const raceData = race();
-  const legacy = (window.KYOTEI_VALIDATION_MODE && currentVenueSlug==="ashiya" ? raceData._phase3AshiyaEngine : null) || currentPayload?.preds?.[String(currentRaceNo)];
+  const verifiedAshiya = window.KYOTEI_VALIDATION_MODE && currentVenueSlug==="ashiya" ? raceData._phase3AshiyaEngine : null;
+  const legacy = verifiedAshiya || currentPayload?.preds?.[String(currentRaceNo)];
   const useFinalPrediction = ["wakamatsu", "karatsu"].includes(currentVenueSlug)
     && hasCompletedFinalPrediction(raceData);
 
@@ -1396,11 +1397,11 @@ function pred() {
 
     return {
       ...legacy,
-      lane1FlyProbability: firstValue(
+      lane1FlyProbability: verifiedAshiya ? firstValue(legacy.lane1FlyProbability, legacy.flyPrediction?.probability) : firstValue(
         raceData?.prediction?.lane1FlyProbability,
         legacy.lane1FlyProbability
       ),
-      lane1FlyLevel: firstValue(
+      lane1FlyLevel: verifiedAshiya ? legacy.lane1FlyLevel : firstValue(
         raceData?.prediction?.lane1FlyLevel,
         legacy.lane1FlyLevel
       ),
@@ -2867,7 +2868,9 @@ function renderPrediction() {
     ? `1号艇飛び買い目<span>${isWakamatsuFly ? wakamatsuFlyTickets.length : dedicatedFlyTickets.length}点</span>`
     : (isBiwakoTickets ? `1号艇飛び予想<span>${(p.aiUpset || []).length}点</span>` : "AI荒れ予想");
   const flow = p.probabilityFlow || {};
-  const isFinalStage = currentVenueSlug === "kiryu"
+  const shadowAshiya = window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "ashiya";
+  const verifiedAshiyaStage = shadowAshiya && Boolean(race()?._phase3AshiyaEngine);
+  const isFinalStage = shadowAshiya ? verifiedAshiyaStage : currentVenueSlug === "kiryu"
     ? isVerifiedKiryuFinalPrediction(p)
     : currentVenueSlug === "naruto"
     ? p.predictionStage === "live"
@@ -2897,7 +2900,7 @@ function renderPrediction() {
     ? (isFinalStage ? "LIVE" : "朝")
     : "";
 
-  const stageLabel = preview ? "LIVE予想（検証）" : (isFinalStage ? "本予想" : "仮予想");
+  const stageLabel = preview ? "LIVE予想（検証）" : verifiedAshiyaStage ? "本予想（検証）" : (isFinalStage ? "本予想" : "仮予想");
   const waitingForPreview = !preview && window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura";
   const stageStatus = preview ? window.OmuraPreview.status(preview) : waitingForPreview ? "LIVE再計算待ち。朝予想を表示中" : isFinalStage
     ? (liveReviewSucceeded
