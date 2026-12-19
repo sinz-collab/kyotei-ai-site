@@ -9,6 +9,6 @@ export default {async fetch(request,env){
  if(!archived&&Date.now()>=end)return json({state:"cutoff_passed"},409);
  const match=d.before_complete&&d.before.every(r=>b.ids[r.lane-1]===r.player_id);
  const weather=d.weather&&["wind_speed","wave_height","air_temperature","water_temperature"].every(k=>Number.isFinite(d.weather[k]));
- return json({state:d.complete&&match&&weather?"exhibition_identity_verified":"pending_or_incomplete",date,race:b.race,fetched_at:new Date().toISOString(),original_count:d.original.length,before_count:d.before.length,original_complete:d.complete,before_complete:d.before_complete,registration_match:match,weather_present:!!weather,mode:archived?"archived_first_race_diagnostic":"pre_cutoff_diagnostic",diagnostic_only:true,publishable:false,structure:d.diagnostics,verified_observation:archived&&match&&d.complete?{before:d.before,original:d.original,weather:d.weather}:null});
+ return json({state:d.complete&&match&&weather?"exhibition_identity_verified":"pending_or_incomplete",date,race:b.race,fetched_at:new Date().toISOString(),original_count:d.original.length,before_count:d.before.length,original_complete:d.complete,before_complete:d.before_complete,registration_match:match,weather_present:!!weather,mode:archived?"archived_first_race_diagnostic":"pre_cutoff_diagnostic",diagnostic_only:true,publishable:false,structure:d.diagnostics,verified_observation:match&&d.complete&&weather?{before:d.before,original:d.original,weather:d.weather}:null});
  }catch(e){return json({state:"source_error",error:String(e)},502);}
 }};
