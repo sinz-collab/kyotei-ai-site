@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Independent Ashiya odds/result shadow session. No forecast input."""
+import hashlib,json,os,re,subprocess,tempfile,time,unicodedata
+from datetime import datetime,timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from bs4 import BeautifulSoup
+JST=ZoneInfo("Asia/Tokyo")
+SLOTS=(25,10,5,2,1)
+def now():return datetime.now(JST)
+def need(ok,msg):
+    if not ok:raise ValueError(msg)
+def norm(s):return re.sub(r"\s+","",unicodedata.normalize("NFKC",s))
+def txt(c):return norm(c.get_text(" ",strip=True))
+def rows(t):return [r.find_all(["td","th"],recursive=False) for r in t.find_all("tr")]
+def table(s,heading):
+    matches=[r for t in s.find_all("table") if (r:=rows(t)) and [txt(c) for c in r[0]]==heading]
+    need(len(matches)==1,"table identity "+str(heading));return matches[0]
+def identity(s,r,deadline,page):
+    a=table(s,["レース"]+[str(i)+"R" for i in range(1,13)])
+    need(len(a)==2 and len(a[1])==13 and txt(a[1][0])=="締切予定時刻" and txt(a[1][r])==deadline,"official schedule mismatch")
+    need(not a[0][r].get("class") and all(a[0][i].get("class") for i in range(1,13) if i!=r),"selected race mismatch")
+    active=[txt(x) for x in s.select("li.is-active")]
+    need(("3連単" if page=="odds3t" else "結果") in active,"page type mismatch")
+def parse_odds(html,date,r,deadline,names):
+    s=BeautifulSoup(html,"html.parser");identity(s,r,deadline,"odds3t")
+    times=s.select("p.tab4_refreshText");need(len(times)==1,"source update missing")
+    m=re.fullmatch(r"オッズ更新時間([0-2]\d:[0-5]\d)",txt(times[0]));need(m is not None,"source update format")
+    updated=datetime.fromisoformat(date+"T"+m[1]+":00+09:00")
+    candidates=[rows(t) for t in s.find_all("table") if len(t.select("td.oddsPoint"))==120]
+    need(len(candidates)==1,"odds table count")
+    t=candidates[0];need(len(t)==21 and len(t[0])==12,"odds table dimensions")
+    for i in range(6):
+        need(txt(t[0][i*2])==str(i+1) and txt(t[0][i*2+1])==norm(names[i+1]),"racer name mismatch")
+    out={};second=[]
+    for n,row in enumerate(t[1:]):
+        group=n%4==0;stride=3 if group else 2
+        need(len(row)==6*stride,"odds row shape")
+        if group:
+            second=[int(txt(row[i*stride])) for i in range(6)]
+            need(all(row[i*stride].get("rowspan")=="4" for i in range(6)),"odds rowspan")
+        for i in range(6):
+            third=int(txt(row[i*stride+stride-2]));cell=row[i*stride+stride-1]
+            combo=(i+1,second[i],third);v=txt(cell)
+            need(len(set(combo))==3 and all(1<=x<=6 for x in combo) and "oddsPoint" in cell.get("class",[]) and re.fullmatch(r"\d{1,5}\.\d",v) and float(v)>=1,"invalid odds")
+            k="-".join(map(str,combo));need(k not in out,"duplicate odds");out[k]=float(v)
+    need(len(out)==120,"odds incomplete")
+    return updated,out
+def parse_result(html,r,deadline,ids):
+    s=BeautifulSoup(html,"html.parser");identity(s,r,deadline,"raceresult")
+    finish=table(s,["着","枠","ボートレーサー","レースタイム"])
+    start=table(s,["スタート情報"])
+    need(len(finish)==len(start)==7,"six finish and start rows required")
+    starts={}
+    for course,row in enumerate(start[1:],1):
+        need(len(row)==1,"start row")
+        m=re.fullmatch(r"([1-6])((?:F|L)?0?\.\d{2})(逃げ|差し|まくり|まくり差し|抜き|恵まれ)?",txt(row[0]))
+        need(m is not None,"start format");lane=int(m[1]);need(lane not in starts,"start duplicate")
+        starts[lane]={"course":course,"start_raw":m[2]}
+    entries=[]
+    for place,row in enumerate(finish[1:],1):
+        need(len(row)==4 and txt(row[0])==str(place),"nonstandard finish")
+        lane=int(txt(row[1]));match=re.match(r"(\d{4})(\D.+)",txt(row[2]));need(match is not None,"racer registration")
+        player=int(match[1]);need(ids.get(lane)==player and lane in starts and lane not in [x["lane"] for x in entries],"racer mismatch")
+        entries.append({"place":place,"lane":lane,"player_id":player,**starts[lane],"race_time":txt(row[3]) or None})
+    order=[x["lane"] for x in entries[:3]]
+    payout=table(s,["勝式","組番","払戻金","人気"])
+    need(len(payout)>=3 and len(payout[1])==4 and txt(payout[1][0])=="3連単" and len(payout[2])==3 and all(not txt(x) for x in payout[2]),"ambiguous trifecta payout")
+    need(txt(payout[1][1])=="-".join(map(str,order)),"payout/order mismatch")
+    money=re.fullmatch(r"[¥￥]([\d,]+)",txt(payout[1][2]));need(money is not None,"payout")
+    amount=int(money[1].replace(",",""));pop=int(txt(payout[1][3]));need(amount>0 and 1<=pop<=120,"payout/popularity")
+    k=table(s,["決まり手"]);need(len(k)==2 and len(k[1])==1,"kimarite table")
+    kimarite=txt(k[1][0]);need(kimarite in ("逃げ","差し","まくり","まくり差し","抜き","恵まれ"),"kimarite")
+    return {"entries":entries,"order":order,"payout3t":amount,"popularity3t":pop,"kimarite":kimarite}
+def encode(d):return json.dumps(d,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
+def call(url,headers,data=None,method="GET",missing=False,timeout=15):
+    with tempfile.TemporaryDirectory() as tmp:
+        response=Path(tmp)/"response";body=Path(tmp)/"body"
+        args=["curl","-sS","--max-time",str(timeout),"-o",str(response),"-w","%{http_code}","-X",method]
+        for k,v in headers.items():args+=["-H",k+": "+v]
+        if data is not None:body.write_bytes(data);args+=["--data-binary","@"+str(body)]
+        p=subprocess.run(args+[url],capture_output=True,text=True)
+        if p.returncode:raise RuntimeError(f"transport error {p.returncode}")
+        code=int(p.stdout)
+        if missing and code==404:return None
+        if not 200<=code<300:raise RuntimeError(f"HTTP {code}")
+        return response.read_bytes()
+def main():
+    date=now().date().isoformat();root=Path("cloudflare-data")
+    prov=json.loads((root/"phase3-morning-provenance.json").read_bytes())
+    need(prov["date"]==date and prov["origin"]=="shared_existing_morning" and prov["venues"]["ashiya"]["status"]=="shared_morning_ready","morning not verified")
+    raw=(root/"venues/ashiya"/(date.replace("-","")+".json")).read_bytes()
+    need(hashlib.sha256(raw).hexdigest()==prov["venues"]["ashiya"]["sha256"],"morning hash")
+    m=json.loads(raw);need(m["date"]==date and m["venueId"]=="ashiya","morning identity")
+    races={int(x["race"]):x for x in m["races"]};need(set(races)==set(range(1,13)),"schedule incomplete")
+    cutoffs={r:datetime.fromisoformat(date+"T"+x["deadline"]+":00+09:00") for r,x in races.items()}
+    base="https://api.cloudflare.com/client/v4/accounts/"+os.environ["CF_ACCOUNT"]+"/r2/buckets/kyotei-cloudflare-shadow/objects/"
+    auth={"Authorization":"Bearer "+os.environ["CF_TOKEN"]}
+    headers={"x-probe-key":os.environ["SOURCE_KEY"],"Content-Type":"application/json"}
+    def source(page,r):
+        b=call(os.environ["SOURCE_URL"],headers,encode({"date":date,"race":r,"page":page}),"POST",timeout=20)
+        need(len(b)<700000,"source too large");return b
+    def get(key):return call(base+key,auth,missing=True)
+    def put(key,d,cutoff=None):
+        payload=encode(d);envelope=encode({"payload":payload.decode(),"sha256":hashlib.sha256(payload).hexdigest()})
+        if cutoff:need(now()<cutoff-timedelta(seconds=6),"save window closed")
+        response=json.loads(call(base+key,{**auth,"Content-Type":"application/json"},envelope,"PUT",timeout=5))
+        need(response["success"] is True,"R2 save")
+        need(get(key)==envelope,"R2 readback")
+    attempts=set();results=set();result_retry={}
+    end=max(cutoffs.values())+timedelta(minutes=30)
+    print("session",date,"end",end.isoformat(),flush=True)
+    while now()<end and now().date().isoformat()==date:
+        n=now()
+        # Odds always prioritized ahead of result backfill.
+        for r,c in cutoffs.items():
+            for slot in SLOTS:
+                due=c-timedelta(minutes=slot);k=(r,slot)
+                if k in attempts or not due<=now()<min(due+timedelta(minutes=1),c-timedelta(seconds=8)):continue
+                attempts.add(k);prefix=f"phase3/ashiya/odds-result/{date}/{r:02d}/"
+                try:
+                    if get(prefix+f"odds-{slot}.json") is not None:continue
+                    html=source("odds3t",r);fetched=now()
+                    updated,odds=parse_odds(html,date,r,races[r]["deadline"],{int(x["lane"]):x["name"] for x in races[r]["racers"]})
+                    need(due<=fetched<min(due+timedelta(minutes=1),c) and updated<=fetched and updated<c and updated>=fetched-timedelta(minutes=60),"odds time mismatch")
+                    d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"official_venue_odds","prediction_input":False,"slot":slot,"source_updated_at":updated.isoformat(),"fetched_at":fetched.isoformat(),"odds":odds}
+                    put(prefix+f"odds-{slot}.json",d,c)
+                    print(f"{r}R odds {slot}min 120 verified",flush=True)
+                except Exception as e:print(f"{r}R odds {slot}min unverified: {type(e).__name__}: {str(e)[:160]}",flush=True)
+        for r,c in cutoffs.items():
+            if r in results or now()<c+timedelta(minutes=9) or now()<result_retry.get(r,c):continue
+            # Do at most one result request each loop, avoiding an imminent odds slot.
+            if any(0<=(cc-timedelta(minutes=slot)-now()).total_seconds()<30 for cc in cutoffs.values() for slot in SLOTS):break
+            result_retry[r]=now()+timedelta(minutes=1)
+            prefix=f"phase3/ashiya/odds-result/{date}/{r:02d}/"
+            try:
+                if get(prefix+"result.json") is not None:results.add(r);continue
+                html=source("raceresult",r);fetched=now()
+                data=parse_result(html,r,races[r]["deadline"],{int(x["lane"]):int(x["player_id"]) for x in races[r]["racers"]})
+                need(fetched>=c+timedelta(minutes=9),"result too early")
+                d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"official_venue_result","prediction_input":False,"fetched_at":fetched.isoformat(),**data}
+                put(prefix+"result.json",d);results.add(r);print(f"{r}R result verified",flush=True)
+            except Exception as e:print(f"{r}R result unverified: {type(e).__name__}: {str(e)[:160]}",flush=True)
+            break
+        if len(results)==12 and now()>=max(cutoffs.values()):break
+        time.sleep(5)
+    print("session ended",len(results),"verified results; odds attempted",len(attempts),flush=True)
+if __name__=="__main__":main()
