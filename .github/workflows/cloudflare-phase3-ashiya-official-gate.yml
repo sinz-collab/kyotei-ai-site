@@ -51,6 +51,7 @@ jobs:
           trap cleanup EXIT
           nonce=$(openssl rand -hex 32); echo "::add-mask::$nonce"
           node --check cloudflare-collector/phase3-ashiya-official-gate-probe.mjs
+          python -m py_compile scripts/phase3_ashiya_engine_adapter.py
           jq -n --arg key "$nonce" '{main_module:"phase3-ashiya-official-gate-probe.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$RUNNER_TEMP/ashiya-meta.json"
           curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/ashiya-meta.json;type=application/json" -F "phase3-ashiya-official-gate-probe.mjs=@cloudflare-collector/phase3-ashiya-official-gate-probe.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@cloudflare-collector/national-deadlines.mjs;type=application/javascript+module" "$root" | jq -e '.success' >/dev/null
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success' >/dev/null
@@ -60,6 +61,7 @@ jobs:
             jq --arg page "$page" '. + {page:$page}' gate-request.json > "$RUNNER_TEMP/gate-body.json"
             code=$(curl -sS --max-time 20 -o "$RUNNER_TEMP/gate-result.json" -w '%{http_code}' -X POST -H "x-probe-key: $nonce" -H "Content-Type: application/json" --data-binary @"$RUNNER_TEMP/gate-body.json" "https://$worker.$sub.workers.dev/")
             echo "worker HTTP $code"
+            if ! jq -e . "$RUNNER_TEMP/gate-result.json" >/dev/null; then echo "Worker returned non-JSON HTTP $code"; exit 1; fi
             jq -c . "$RUNNER_TEMP/gate-result.json" | tee -a "$GITHUB_STEP_SUMMARY"
             if jq -e '.http==403 or .http==429' "$RUNNER_TEMP/gate-result.json" >/dev/null; then break; fi
           done
