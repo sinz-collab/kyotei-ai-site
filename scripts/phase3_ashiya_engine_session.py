@@ -48,6 +48,11 @@ def main():
     def report(race, message):
         if last_status.get(race) != message:
             print(f"{now().isoformat()} {race}R {message}", flush=True); last_status[race]=message
+            # Isolated operational status only, never prediction input.
+            try:
+                key=f"phase3/ashiya/engine-status/{date}/{race:02d}.json"
+                request(base+key,{**auth,"Content-Type":"application/json"},encode({"date":date,"venue":"ashiya","race":race,"status":message.split(":")[0],"updated_at":now().isoformat(),"diagnostic_only":True}),method="PUT",timeout=5)
+            except Exception: pass
     def get(key): return request(base+key, auth, missing=True)
     def gate(body): return decode(request(os.environ["GATE_URL"],gate_headers,encode(body),method="POST",timeout=20))
     def process(race,deadline,cutoff):
