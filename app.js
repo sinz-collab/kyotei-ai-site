@@ -855,7 +855,33 @@ async function loadPhase3OmuraOdds(){
     if(!target._phase3Odds||Date.parse(target._phase3Odds.source_updated_at)<=updated)target._phase3Odds=d;
   }catch(_){}
 }
-function phase3OddsMode(){return window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&currentVenueSlug==="omura";}
+async function loadPhase3AshiyaResult(){
+  const payload=currentPayload,target=race(),date=payload.date,raceNo=Number(currentRaceNo);
+  const cutoff=Date.parse(date+"T"+target.deadline+":00+09:00");
+  if(!Number.isFinite(cutoff)||Date.now()<cutoff+9*60000)return;
+  const stillCurrent=()=>currentPayload===payload&&currentVenueSlug==="ashiya"&&Number(currentRaceNo)===raceNo;
+  try{
+    const base=new URL("https://kyotei-phase3-ashiya-odds-result-reader.sinz1981.workers.dev/");
+    const res=await fetch(new URL("result/"+date+"/ashiya/"+String(raceNo).padStart(2,"0")+".json",base),{cache:"no-store",signal:AbortSignal.timeout(5000)});
+    if(!res.ok||!stillCurrent())return;
+    const d=await res.json(),ids=new Map((target.racers||[]).map(x=>[Number(x.lane),Number(x.player_id)])),fetched=Date.parse(d.fetched_at),actualCutoff=Date.parse(date+"T"+d.deadline+":00+09:00");
+    if(!stillCurrent()||d.schema!==1||d.date!==date||d.venue!=="ashiya"||d.race!==raceNo||d.origin!=="official_venue_result"||d.prediction_input!==false||d.deadline!==target.deadline||d.morning_commit!==manifest.phase3MorningCommit||!Number.isFinite(fetched)||!Number.isFinite(actualCutoff)||fetched<actualCutoff+9*60000||fetched>Date.now()||!Array.isArray(d.entries)||d.entries.length!==6||new Set(d.entries.map(x=>x.lane)).size!==6||new Set(d.entries.map(x=>x.course)).size!==6||!d.entries.every((x,i)=>x.place===i+1&&ids.get(x.lane)===x.player_id&&Number.isInteger(x.course)&&x.course>=1&&x.course<=6)||!Array.isArray(d.order)||d.order.join("-")!==d.entries.slice(0,3).map(x=>x.lane).join("-")||!Number.isInteger(d.payout3t)||d.payout3t<=0||!Number.isInteger(d.popularity3t)||d.popularity3t<1||d.popularity3t>120)return;
+    target._phase3Result={...d,status:"ok",message:"Cloudflare公式結果（検証用）",fetchedAt:new Date(fetched).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"})};
+  }catch(_){}
+}
+async function loadPhase3AshiyaOdds(){
+  const payload=currentPayload,target=race(),date=payload.date,raceNo=Number(currentRaceNo);
+  const stillCurrent=()=>currentPayload===payload&&currentVenueSlug==="ashiya"&&Number(currentRaceNo)===raceNo;
+  try{
+    const base=new URL("https://kyotei-phase3-ashiya-odds-result-reader.sinz1981.workers.dev/");
+    const res=await fetch(new URL("odds/"+date+"/ashiya/"+String(raceNo).padStart(2,"0")+".json",base),{cache:"no-store",signal:AbortSignal.timeout(5000)});
+    if(!res.ok||!stillCurrent())return;
+    const d=await res.json(),fetched=Date.parse(d.fetched_at),updated=Date.parse(d.source_updated_at),cutoff=Date.parse(date+"T"+d.deadline+":00+09:00");
+    if(!stillCurrent()||d.schema!==1||d.date!==date||d.venue!=="ashiya"||d.race!==raceNo||d.origin!=="official_venue_odds"||d.prediction_input!==false||d.deadline!==target.deadline||d.morning_commit!==manifest.phase3MorningCommit||![fetched,updated,cutoff].every(Number.isFinite)||updated>fetched||fetched>=cutoff||fetched>Date.now()||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))return;
+    if(!target._phase3Odds||Date.parse(target._phase3Odds.source_updated_at)<=updated)target._phase3Odds=d;
+  }catch(_){}
+}
+function phase3OddsMode(){return window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&["omura","ashiya"].includes(currentVenueSlug);}
 // Archived race evidence is deliberately isolated from race.live and predictions.
 async function loadPhase3AshiyaArchive(){
   const payload=currentPayload,target=race(),date=payload.date,raceNo=Number(currentRaceNo);
@@ -893,7 +919,7 @@ async function loadPhase3AshiyaEngine(){
 }
 async function loadLiveRace() {
   if (!currentPayload || !currentVenueSlug) return;
-  if(window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin==="shared_existing_morning" && currentVenueSlug==="ashiya")return Promise.all([loadPhase3AshiyaArchive(),loadPhase3AshiyaEngine()]);
+  if(window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin==="shared_existing_morning" && currentVenueSlug==="ashiya")return Promise.all([loadPhase3AshiyaArchive(),loadPhase3AshiyaEngine(),loadPhase3AshiyaResult(),loadPhase3AshiyaOdds()]);
   if (window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura") return Promise.all([loadPhase3OmuraEvidence(),loadPhase3OmuraResult(),loadPhase3OmuraOdds()]);
   const date = currentPayload.date;
   const raceNo = String(currentRaceNo).padStart(2, "0");
@@ -1321,7 +1347,7 @@ function pred() {
     && hasCompletedFinalPrediction(raceData);
 
   if (legacy && !useFinalPrediction) {
-    const oddsMap = raceData?.odds || legacy.odds || {};
+    const oddsMap = phase3OddsMode() && currentVenueSlug==="ashiya" ? (raceData._phase3Odds?.odds || {}) : raceData?.odds || legacy.odds || {};
     const isAshiyaV51 = currentVenueSlug === "ashiya"
       && legacy.ticketSelection?.modelVersion === "ashiya_v51_631";
 
@@ -1342,7 +1368,7 @@ function pred() {
           if (!combo) return null;
 
           const compactCombo = combo.replace(/-/g, "");
-          const existingOdds = isString ? null : item?.odds;
+          const existingOdds = isString || (phase3OddsMode() && currentVenueSlug==="ashiya") ? null : item?.odds;
 
           return {
             ...(isString ? {} : item),
@@ -3048,9 +3074,9 @@ function ticketListHit(tickets, resultCombo) {
 
 function renderResult() {
   const p = pred(), raceData=race();
-  const isolated=window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&currentVenueSlug==="omura";
+  const isolated=window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&["omura","ashiya"].includes(currentVenueSlug);
   const r = isolated ? (raceData._phase3Result || {}) : (raceData.result || p.result || {});
-  const preview=isolated&&window.OmuraPreview?.valid(raceData._phase3Preview,raceData._phase3OfficialEvidence,manifest.phase3MorningCommit)?raceData._phase3Preview:null;
+  const preview=isolated&&currentVenueSlug==="ashiya" ? (raceData._phase3AshiyaEngine ? {normal:raceData._phase3AshiyaEngine.tickets,fly:raceData._phase3AshiyaEngine.flyPrediction.tickets} : null) : isolated&&window.OmuraPreview?.valid(raceData._phase3Preview,raceData._phase3OfficialEvidence,manifest.phase3MorningCommit)?raceData._phase3Preview:null;
   const order = normalizeResultOrder(r.order);
   const resultCombo = validResultOrder(order) ? order.join("-") : "";
   const dedicatedFlyVenue = scoresFlyVenue(currentVenueSlug);
