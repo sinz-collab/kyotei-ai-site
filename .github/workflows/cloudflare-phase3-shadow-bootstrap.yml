@@ -14,19 +14,23 @@ on:
         default: true
 permissions:
   contents: read
-concurrency:
-  group: phase3-shadow-daily-bootstrap
-  cancel-in-progress: false
 jobs:
   prepare:
     if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    # Serialize only the short preparation; an active venue session must not block another venue.
+    concurrency:
+      group: phase3-shadow-daily-prepare
+      cancel-in-progress: false
     permissions:
       contents: write
     outputs:
       arm: ${{ steps.arm.outputs.arm }}
       shadow_sha: ${{ steps.arm.outputs.shadow_sha }}
+      ashiya_first: ${{ steps.ashiya.outputs.first }}
+      ashiya_last: ${{ steps.ashiya.outputs.last }}
+      ashiya_sha: ${{ steps.ashiya.outputs.shadow_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +39,7 @@ jobs:
         run: |
           python scripts/phase3_shadow_bootstrap_test.py
           python scripts/phase3_ashiya_morning_test.py
+          python scripts/phase3_ashiya_bootstrap_test.py
           python scripts/phase3_morning_source_test.py
       - name: Find same-day immutable morning publication
         id: source
@@ -136,12 +141,32 @@ jobs:
           git push origin HEAD:refs/heads/cloudflare-auth-test
           echo "shadow_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo 'arm=true' >> "$GITHUB_OUTPUT"
+      - name: Arm Ashiya independent six-race session
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+        id: ashiya
+        shell: bash
+        run: |
+          set -euo pipefail
+          first=$(python scripts/phase3_ashiya_bootstrap.py)
+          [[ "$first" == 1 || "$first" == 7 ]] || exit 0
+          last=$((first+5))
+          date=$(TZ=Asia/Tokyo date +%F)
+          path="cloudflare-data/phase3-ashiya-auto-$first-request.json"
+          jq -n --arg date "$date" --arg run "$GITHUB_RUN_ID" --argjson first "$first" --argjson last "$last" '{date:$date,venue:"ashiya",scope:"shadow_only",first:$first,last:$last,bootstrap_run_id:$run}' > "$path"
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add "$path"
+          git commit -m "Phase 3: auto arm Ashiya shadow session"
+          git push origin HEAD:refs/heads/cloudflare-auth-test
+          echo "first=$first" >> "$GITHUB_OUTPUT"
+          echo "last=$last" >> "$GITHUB_OUTPUT"
+          echo "shadow_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   live_and_engine:
     needs: prepare
     if: needs.prepare.outputs.arm == 'true'
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-omura-day-live.yml@8271cbce0f92a2d94f8671f767dd2d3e41889321
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-omura-day-live.yml@bd68bd3ed555861f4334f46d22d70ea9e0badbae
     with:
       shadow_sha: ${{ needs.prepare.outputs.shadow_sha }}
     secrets: inherit
@@ -153,4 +178,15 @@ jobs:
     uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-omura-result-schedule.yml@8271cbce0f92a2d94f8671f767dd2d3e41889321
     with:
       shadow_sha: ${{ needs.prepare.outputs.shadow_sha }}
+    secrets: inherit
+  ashiya:
+    needs: prepare
+    if: needs.prepare.outputs.ashiya_first != ''
+    permissions:
+      contents: read
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-ashiya-auto-session.yml@bd68bd3ed555861f4334f46d22d70ea9e0badbae
+    with:
+      shadow_sha: ${{ needs.prepare.outputs.ashiya_sha }}
+      first: ${{ fromJSON(needs.prepare.outputs.ashiya_first || '1') }}
+      last: ${{ fromJSON(needs.prepare.outputs.ashiya_last || '6') }}
     secrets: inherit
