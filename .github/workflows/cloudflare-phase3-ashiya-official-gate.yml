@@ -1,4 +1,4 @@
-name: Ashiya official prediction admission probe
+name: Ashiya official admission and unchanged engine diagnostic
 on:
   push:
     branches: [cloudflare-auth-test]
@@ -10,7 +10,7 @@ jobs:
   probe:
     if: github.ref == 'refs/heads/cloudflare-auth-test'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     env:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -37,6 +37,7 @@ jobs:
           else: print("no eligible race")
           PY
       - name: Probe official sources independently
+        id: gate
         run: |
           set -euo pipefail
           test -f gate-request.json || exit 0
@@ -57,11 +58,49 @@ jobs:
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success' >/dev/null
           sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
           sleep 5
+          date=$(jq -er .date gate-request.json); race=$(jq -er .race gate-request.json)
+          deadline=$(jq -er .morning_deadline gate-request.json)
+          printf -v rr '%02d' "$race"
+          key="phase3/ashiya/display-only/$date/$rr.json"
+          curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/r2/buckets/kyotei-cloudflare-shadow/objects/$key" -o "$RUNNER_TEMP/ashiya-evidence.json" || exit 0
+          jq -e '.archive_only==false and .diagnostic_only==true and .prediction_input==false' "$RUNNER_TEMP/ashiya-evidence.json" >/dev/null
+          hash=$(sha256sum "$RUNNER_TEMP/ashiya-evidence.json" | cut -d ' ' -f1)
           for page in racelist beforeinfo; do
-            jq --arg page "$page" '. + {page:$page}' gate-request.json > "$RUNNER_TEMP/gate-body.json"
+            jq --arg page "$page" --arg deadline "$deadline" --arg hash "$hash" --slurpfile e "$RUNNER_TEMP/ashiya-evidence.json" '. + {page:$page,deadline:$deadline,display_sha256:$hash,admit:true,starts:($e[0].before|sort_by(.exhibition_course)|map([.exhibition_course,.start_raw]))}' gate-request.json > "$RUNNER_TEMP/gate-body.json"
             code=$(curl -sS --max-time 20 -o "$RUNNER_TEMP/gate-result.json" -w '%{http_code}' -X POST -H "x-probe-key: $nonce" -H "Content-Type: application/json" --data-binary @"$RUNNER_TEMP/gate-body.json" "https://$worker.$sub.workers.dev/")
             echo "worker HTTP $code"
-            if ! jq -e . "$RUNNER_TEMP/gate-result.json" >/dev/null; then echo "Worker returned non-JSON HTTP $code"; exit 1; fi
             jq -c . "$RUNNER_TEMP/gate-result.json" | tee -a "$GITHUB_STEP_SUMMARY"
-            if jq -e '.http==403 or .http==429' "$RUNNER_TEMP/gate-result.json" >/dev/null; then break; fi
+            if [[ "$page" == racelist ]]; then
+              jq -e --arg deadline "$deadline" '.state=="schedule_verified" and .deadline==$deadline' "$RUNNER_TEMP/gate-result.json" >/dev/null || exit 0
+            else
+              jq -e '.status=="verified_official_race_conditions"' "$RUNNER_TEMP/gate-result.json" >/dev/null || exit 0
+            fi
           done
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.eligible == 'true'
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/ashiya
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.eligible == 'true'
+        with:
+          python-version: '3.12'
+      - name: Install unchanged engine requirements
+        if: steps.gate.outputs.eligible == 'true'
+        run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Run cutoff-guarded isolated engine diagnostic
+        if: steps.gate.outputs.eligible == 'true'
+        run: |
+          python scripts/phase3_ashiya_engine_adapter.py --engine-root current-engine --evidence "$RUNNER_TEMP/ashiya-evidence.json" --gate "$RUNNER_TEMP/gate-result.json" --output "$RUNNER_TEMP/ashiya-engine-diagnostic.json"
+      - uses: actions/upload-artifact@v4
+        if: steps.gate.outputs.eligible == 'true'
+        with:
+          name: ashiya-pre-cutoff-engine-diagnostic
+          path: ${{ runner.temp }}/ashiya-engine-diagnostic.json
+          retention-days: 3
