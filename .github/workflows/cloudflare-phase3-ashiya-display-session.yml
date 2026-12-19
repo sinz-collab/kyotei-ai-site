@@ -8,9 +8,10 @@ permissions:
   contents: read
 concurrency:
   group: phase3-ashiya-display-session
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   capture:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -41,6 +42,7 @@ jobs:
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success' >/dev/null
           sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
           test "$sub" = sinz1981
+          export CF_ACCOUNT
           export ASHIYA_API="https://$worker.$sub.workers.dev" ASHIYA_KEY="$nonce"
           sleep 5
           python -u scripts/phase3_ashiya_display_session.py
