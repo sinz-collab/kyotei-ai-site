@@ -1,0 +1,90 @@
+name: Phase 3 Ashiya 2R-3R archive check
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-phase3-ashiya-archive-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3-ashiya-archive-check
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check current shadow morning and select archived races 2 and 3
+        id: select
+        run: |
+          python - <<'PY'
+          import json,hashlib,os
+          from datetime import datetime,timedelta
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          now=datetime.now(ZoneInfo("Asia/Tokyo")); date=now.date().isoformat()
+          p=Path("cloudflare-data")
+          prov=json.loads((p/"phase3-morning-provenance.json").read_text())
+          assert prov["date"]==date
+          raw=(p/"venues/ashiya"/(date.replace("-","")+".json")).read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==prov["venues"]["ashiya"]["sha256"]
+          doc=json.loads(raw); assert doc["date"]==date and doc["venueId"]=="ashiya"
+          for r in doc["races"]:
+              end=datetime.fromisoformat(date+"T"+r["deadline"]+":00+09:00")
+              if int(r["race"]) in (2,3) and end<=now:
+                  ids=[int(x["player_id"]) for x in sorted(r["racers"],key=lambda x:int(x["lane"]))]
+                  assert len(ids)==6 and len(set(ids))==6
+                  Path(f"ashiya-request-{r['race']}.json").write_text(json.dumps({"date":date,"race":int(r["race"]),"deadline":r["deadline"],"ids":ids,"mode":"archived_first_race_diagnostic"}))
+                  print("eligible race",r["race"],r["deadline"])
+                  with open(os.environ["GITHUB_OUTPUT"],"a") as out: out.write("eligible=true\n")
+          if not list(Path(".").glob("ashiya-request-*.json")): print("No eligible archived race.")
+          PY
+      - name: Temporary independent official acquisition diagnostic
+        if: steps.select.outputs.eligible == 'true'
+        run: |
+          set -euo pipefail
+          set +x
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then
+            CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success and (.result|length)==1)|.result[0].id')
+          fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          worker="kyotei-ashiya-diagnostic-$GITHUB_RUN_ID"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$worker"
+          cleanup(){ curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" >/dev/null || true; }
+          trap cleanup EXIT
+          nonce=$(openssl rand -hex 32)
+          echo "::add-mask::$nonce"
+          jq -n --arg key "$nonce" '{main_module:"phase3-ashiya-archive-check.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$RUNNER_TEMP/ashiya-meta.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/ashiya-meta.json;type=application/json" -F "phase3-ashiya-archive-check.mjs=@cloudflare-collector/phase3-ashiya-archive-check.mjs;type=application/javascript+module" -F "ashiya-karatsu.mjs=@cloudflare-collector/ashiya-karatsu.mjs;type=application/javascript+module" "$root" | jq -e '.success' >/dev/null
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success' >/dev/null
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          sleep 5
+          for file in ashiya-request-*.json; do
+            n="${file%.json}"; n="${n##*-}"
+            for attempt in 1 2; do
+            http=$(curl -sS --max-time 20 -o ashiya-live-diagnostic-$n.json -w "%{http_code}" -X POST -H "x-probe-key: $nonce" -H "Content-Type: application/json" --data-binary "@$file" "https://$worker.$sub.workers.dev/")
+            if ! jq -e . ashiya-live-diagnostic-$n.json >/dev/null 2>&1; then
+              echo "Temporary worker HTTP $http returned non-JSON"
+              if [[ "$attempt" == 1 && ( "$http" == 404 || "$http" == 503 ) ]]; then sleep 5; continue; fi
+              jq -n --arg http "$http" '{state:"worker_non_json",http:$http}' > ashiya-live-diagnostic-$n.json
+            fi
+            jq -c . ashiya-live-diagnostic-$n.json | tee -a "$GITHUB_STEP_SUMMARY"
+            state=$(jq -r .state ashiya-live-diagnostic-$n.json)
+            break
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: steps.select.outputs.eligible == 'true' && always()
+        with:
+          name: ashiya-live-diagnostic
+          path: ashiya-live-diagnostic-*.json
+          if-no-files-found: warn
+          retention-days: 3
