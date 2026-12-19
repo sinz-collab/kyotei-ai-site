@@ -1,0 +1,126 @@
+{
+  "schema": 1,
+  "venue": "ashiya",
+  "date": "2026-12-19",
+  "race_no": 1,
+  "deadline": "08:43",
+  "fetched_at": "2026-12-18T23:54:26.897Z",
+  "origin": "official_venue_archived_exhibition",
+  "prediction_input": false,
+  "publishable": false,
+  "diagnostic_only": true,
+  "morning_commit": "3cf9f534af87671147da054faf539856c3bcd8f3",
+  "source": "https://www.boatrace-ashiya.com/sp/ajax/ajax_yosou.php?targetday=20261219&race=1&req=cyokuzen&run=0",
+  "before": [
+    {
+      "lane": 1,
+      "player_id": 5009,
+      "exhibition_course": 1,
+      "start_time": 0.18,
+      "start_raw": ".18",
+      "series_avg_st": 0.1
+    },
+    {
+      "lane": 2,
+      "player_id": 5407,
+      "exhibition_course": 2,
+      "start_time": -0.05,
+      "start_raw": "F.05",
+      "series_avg_st": 0.38
+    },
+    {
+      "lane": 3,
+      "player_id": 5172,
+      "exhibition_course": 3,
+      "start_time": -0.06,
+      "start_raw": "F.06",
+      "series_avg_st": 0.11
+    },
+    {
+      "lane": 4,
+      "player_id": 5244,
+      "exhibition_course": 4,
+      "start_time": 0.13,
+      "start_raw": ".13",
+      "series_avg_st": 0.24
+    },
+    {
+      "lane": 5,
+      "player_id": 5315,
+      "exhibition_course": 5,
+      "start_time": 0.23,
+      "start_raw": ".23",
+      "series_avg_st": 0.25
+    },
+    {
+      "lane": 6,
+      "player_id": 5206,
+      "exhibition_course": 6,
+      "start_time": 0.12,
+      "start_raw": ".12",
+      "series_avg_st": 0.31
+    }
+  ],
+  "original": [
+    {
+      "lane": 1,
+      "tilt": -0.5,
+      "exhibition_time": 6.7,
+      "lap_time": 35.54,
+      "turn_time": 7.5,
+      "straight_time": 7.55
+    },
+    {
+      "lane": 2,
+      "tilt": 0,
+      "exhibition_time": 6.75,
+      "lap_time": 36.37,
+      "turn_time": 7.86,
+      "straight_time": 7.6
+    },
+    {
+      "lane": 3,
+      "tilt": -0.5,
+      "exhibition_time": 6.75,
+      "lap_time": 36.37,
+      "turn_time": 7.92,
+      "straight_time": 7.58
+    },
+    {
+      "lane": 4,
+      "tilt": -0.5,
+      "exhibition_time": 6.73,
+      "lap_time": 36.38,
+      "turn_time": 7.86,
+      "straight_time": 7.6
+    },
+    {
+      "lane": 5,
+      "tilt": -0.5,
+      "exhibition_time": 6.75,
+      "lap_time": 36.42,
+      "turn_time": 7.98,
+      "straight_time": 7.59
+    },
+    {
+      "lane": 6,
+      "tilt": -0.5,
+      "exhibition_time": 6.67,
+      "lap_time": 36.53,
+      "turn_time": 7.92,
+      "straight_time": 7.56
+    }
+  ],
+  "weather": {
+    "observation_label": "07:55現在",
+    "observation_phase": "current",
+    "weather": "くもり",
+    "wind_direction_text": "東",
+    "wind_relative": "向い風",
+    "wind_speed": 1,
+    "wave_height": 1,
+    "air_temperature": 9.4,
+    "water_temperature": 12.3,
+    "observation_date_verified": false
+  }
+}
