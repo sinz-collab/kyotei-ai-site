@@ -99,6 +99,10 @@ def main():
     m=json.loads(raw);need(m["date"]==date and m["venueId"]=="ashiya","morning identity")
     races={int(x["race"]):x for x in m["races"]};need(set(races)==set(range(1,13)),"schedule incomplete")
     cutoffs={r:datetime.fromisoformat(date+"T"+x["deadline"]+":00+09:00") for r,x in races.items()}
+    first=int(os.environ.get("ASHIYA_FIRST","1"));last=int(os.environ.get("ASHIYA_LAST","12"))
+    need(1<=first<=last<=12,"invalid race range")
+    races={r:x for r,x in races.items() if first<=r<=last}
+    cutoffs={r:c for r,c in cutoffs.items() if first<=r<=last}
     base="https://api.cloudflare.com/client/v4/accounts/"+os.environ["CF_ACCOUNT"]+"/r2/buckets/kyotei-cloudflare-shadow/objects/"
     auth={"Authorization":"Bearer "+os.environ["CF_TOKEN"]}
     headers={"x-probe-key":os.environ["SOURCE_KEY"],"Content-Type":"application/json"}
@@ -118,7 +122,7 @@ def main():
     def result_loop():
         # Own execution lane: never waits for odds, rotate pending races like Omura.
         last_race=0
-        while now()<end and now().date().isoformat()==date and len(results)<12:
+        while now()<end and now().date().isoformat()==date and len(results)<len(cutoffs):
             next_race=choose_result(cutoffs,results,result_retry,now(),last_race)
             if next_race is None:
                 time.sleep(5);continue
@@ -158,4 +162,5 @@ def main():
         time.sleep(5)
     result_thread.join()
     print("session ended",len(results),"verified results; odds attempted",len(attempts),flush=True)
+    if len(results)!=len(cutoffs): raise SystemExit(1)
 if __name__=="__main__":main()
