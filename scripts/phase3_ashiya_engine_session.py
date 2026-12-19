@@ -49,10 +49,13 @@ def main():
     need(morning["date"] == date and morning["venueId"] == "ashiya", "morning identity")
     races = {int(r["race"]): (r["deadline"], datetime.fromisoformat(date+"T"+r["deadline"]+":00+09:00")) for r in morning["races"]}
     need(set(races) == set(range(1, 13)), "incomplete race schedule")
+    first=int(os.environ.get("ASHIYA_FIRST","1"));last=int(os.environ.get("ASHIYA_LAST","12"))
+    need(1<=first<=last<=12,"invalid race range")
+    races={r:v for r,v in races.items() if first<=r<=last}
     base = "https://api.cloudflare.com/client/v4/accounts/"+os.environ["CF_ACCOUNT"]+"/r2/buckets/kyotei-cloudflare-shadow/objects/"
     auth = {"Authorization":"Bearer "+os.environ["CF_TOKEN"]}
     gate_headers = {"x-probe-key":os.environ["GATE_KEY"], "Content-Type":"application/json"}
-    done=set(); attempts={}; last_status={}
+    done=set(); attempts={}; last_status={}; failed=set()
     def report(race, message):
         if last_status.get(race) != message:
             print(f"{now().isoformat()} {race}R {message}", flush=True); last_status[race]=message
@@ -113,10 +116,12 @@ def main():
         for r in pending:
             d,c=races[r]
             if now()>=c or now()<c-timedelta(minutes=25): continue
-            if attempts.get(r,0)>=3: report(r,"engine retries exhausted");done.add(r);continue
+            if attempts.get(r,0)>=3: report(r,"engine retries exhausted");failed.add(r);done.add(r);continue
             try: process(r,d,c)
             except Exception as exc: report(r,f"retryable failure: {type(exc).__name__}: {str(exc)[:180]}")
         if not any(r not in done and now()<c for r,(d,c) in races.items()): break
         time.sleep(15)
-    print("Session ended; no waiting after final cutoff",flush=True)
+    missing=sorted(set(races)-done|failed)
+    print("Session ended; no waiting after final cutoff; missing",missing,flush=True)
+    if missing: raise SystemExit(1)
 if __name__=="__main__": main()
