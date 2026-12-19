@@ -3,8 +3,6 @@
 import hashlib, json, os, subprocess, sys, tempfile, time
 from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.request import Request, urlopen
-from urllib.error import HTTPError
 from zoneinfo import ZoneInfo
 from phase3_ashiya_engine_adapter import PIN, need
 
@@ -14,12 +12,22 @@ def sha(b): return hashlib.sha256(b).hexdigest()
 def decode(b): return json.loads(b)
 def encode(d): return json.dumps(d, ensure_ascii=False, allow_nan=False).encode()
 def request(url, headers, data=None, method=None, missing=False, timeout=15):
-    req = Request(url, data=data, headers=headers, method=method)
-    try:
-        with urlopen(req, timeout=timeout) as res: return res.read()
-    except HTTPError as exc:
-        if missing and exc.code == 404: return None
-        raise RuntimeError(f"HTTP {exc.code}") from None
+    # Use the same authenticated curl transport validated by the working gate/publisher.
+    # Do not log credential-bearing command arguments or raw response bodies.
+    kind = "official gate" if url == os.environ.get("GATE_URL") else "R2 " + (method or "GET")
+    with tempfile.TemporaryDirectory() as tmp:
+        response = Path(tmp)/"response"; body = Path(tmp)/"body"
+        args = ["curl","--silent","--show-error","--max-time",str(timeout),"-o",str(response),"-w","%{http_code}","-X",method or "GET"]
+        for k,v in headers.items(): args += ["-H",k+": "+v]
+        if data is not None:
+            body.write_bytes(data); args += ["--data-binary","@"+str(body)]
+        args.append(url)
+        proc = subprocess.run(args,check=False,capture_output=True,text=True)
+        if proc.returncode: raise RuntimeError(f"{kind}: transport error {proc.returncode}")
+        code = int(proc.stdout)
+        if missing and code == 404: return None
+        if not 200 <= code < 300: raise RuntimeError(f"{kind}: HTTP {code}")
+        return response.read_bytes()
 
 def validate(p, date, race, e):
     need(p["date"] == date and p["venue"] == "ashiya" and p["race"] == race and p["engine_commit"] == PIN
@@ -51,7 +59,7 @@ def main():
             # Isolated operational status only, never prediction input.
             try:
                 key=f"phase3/ashiya/engine-status/{date}/{race:02d}.json"
-                request(base+key,{**auth,"Content-Type":"application/json"},encode({"date":date,"venue":"ashiya","race":race,"status":message.split(":")[0],"updated_at":now().isoformat(),"diagnostic_only":True}),method="PUT",timeout=5)
+                request(base+key,{**auth,"Content-Type":"application/json"},encode({"date":date,"venue":"ashiya","race":race,"status":message[:160],"updated_at":now().isoformat(),"diagnostic_only":True}),method="PUT",timeout=5)
             except Exception: pass
     def get(key): return request(base+key, auth, missing=True)
     def gate(body): return decode(request(os.environ["GATE_URL"],gate_headers,encode(body),method="POST",timeout=20))
