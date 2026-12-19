@@ -26,6 +26,21 @@ if now()>=races[-1][0]+timedelta(minutes=2):
     raise SystemExit("開催終了後は起動しない")
 api=os.environ["ASHIYA_API"].rstrip("/")
 key=os.environ["ASHIYA_KEY"]
+cf_token=os.environ["CF_TOKEN"]
+cf_account=os.environ["CF_ACCOUNT"]
+def put_record(b,record):
+    assert record["schema"]==1 and record["date"]==b["date"] and record["race_no"]==b["race"] and record["venue"]=="ashiya"
+    assert record["morning_commit"]==b["morning_commit"] and record["deadline"]==b["deadline"]
+    assert record["diagnostic_only"] is True and record["prediction_input"] is False and record["publishable"] is False
+    assert sorted((x["lane"],x["player_id"]) for x in record["before"])==list(enumerate(b["ids"],1))
+    assert sorted(x["lane"] for x in record["original"])==list(range(1,7))
+    object_key=f'phase3/ashiya/display-only/{b["date"]}/{b["race"]:02d}.json'
+    url=f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/r2/buckets/kyotei-cloudflare-shadow/objects/{object_key}"
+    req=urllib.request.Request(url,data=json.dumps(record,ensure_ascii=False).encode(),headers={"Authorization":"Bearer "+cf_token,"Content-Type":"application/json"},method="PUT")
+    with urllib.request.urlopen(req,timeout=20) as response:
+        assert json.loads(response.read())["success"] is True
+    print("stored",b["race"],record["fetched_at"],flush=True)
+
 while now().date().isoformat()==date and now()<races[-1][0]+timedelta(minutes=2) and len(done)<12:
     for cutoff,b in races:
         race=b["race"]; t=now()
@@ -34,15 +49,28 @@ while now().date().isoformat()==date and now()<races[-1][0]+timedelta(minutes=2)
             post_attempts[race]=post_attempts.get(race,0)+1
             if post_attempts[race]>3:
                 done.add(race);continue
+        try:
+            with urllib.request.urlopen(f"{api}/display/{date}/ashiya/{race:02d}.json",timeout=10) as response:
+                existing=json.loads(response.read())
+            if existing.get("morning_commit")==b["morning_commit"] and existing.get("race_no")==race:
+                done.add(race);continue
+            raise SystemExit("Existing R2 record conflict")
+        except urllib.error.HTTPError as exc:
+            if exc.code!=404:
+                print("R2 read HTTP",exc.code,flush=True);continue
+        except (OSError,ValueError) as exc:
+            print("R2 read error",type(exc).__name__,flush=True);continue
         req=urllib.request.Request(api+"/capture",data=json.dumps(b).encode(),headers={"Content-Type":"application/json","x-probe-key":key},method="POST")
         try:
             try: response=urllib.request.urlopen(req,timeout=20)
             except urllib.error.HTTPError as exc: response=exc
             with response: result=json.loads(response.read())
-            print(json.dumps(result,ensure_ascii=False),flush=True)
+            print(json.dumps({k:v for k,v in result.items() if k!="record"},ensure_ascii=False),flush=True)
+            if result.get("state")=="verified":
+                put_record(b,result["record"]);done.add(race)
             if result.get("state") in {"stored","already_stored","conflict"}:done.add(race)
             if result.get("state")=="source_error" and any(x in result.get("error","") for x in ("HTTP 403","HTTP 429")):
                 raise SystemExit("Official source denied access; stop collection.")
-        except (OSError,ValueError) as exc: print(f"race={race} temporary request error {type(exc).__name__}",flush=True)
+        except (OSError,ValueError,AssertionError,KeyError) as exc: print(f"race={race} temporary request/store error {type(exc).__name__}",flush=True)
     if len(done)<12 and now()<races[-1][0]+timedelta(minutes=2):time.sleep(30)
 print("Ashiya session finished; processed",sorted(done),flush=True)
