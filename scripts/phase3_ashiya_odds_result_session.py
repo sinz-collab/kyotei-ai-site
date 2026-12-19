@@ -3,6 +3,7 @@
 import hashlib,json,os,re,subprocess,tempfile,time,unicodedata
 from datetime import datetime,timedelta
 from pathlib import Path
+from threading import Thread, Event
 from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 JST=ZoneInfo("Asia/Tokyo")
@@ -85,6 +86,10 @@ def call(url,headers,data=None,method="GET",missing=False,timeout=15):
         if missing and code==404:return None
         if not 200<=code<300:raise RuntimeError(f"HTTP {code}")
         return response.read_bytes()
+def choose_result(cutoffs,saved,retry,t,last):
+    """Round robin over eligible unresolved races, independently of odds timing."""
+    eligible=sorted(r for r,c in cutoffs.items() if r not in saved and t>=c+timedelta(minutes=9) and t>=retry.get(r,c))
+    return next((r for r in eligible if r>last),eligible[0] if eligible else None)
 def main():
     date=now().date().isoformat();root=Path("cloudflare-data")
     prov=json.loads((root/"phase3-morning-provenance.json").read_bytes())
@@ -109,10 +114,32 @@ def main():
         need(get(key)==envelope,"R2 readback")
     attempts=set();results=set();result_retry={}
     end=max(cutoffs.values())+timedelta(minutes=30)
+    results_done=Event()
+    def result_loop():
+        # Own execution lane: never waits for odds, rotate pending races like Omura.
+        last_race=0
+        while now()<end and now().date().isoformat()==date and len(results)<12:
+            next_race=choose_result(cutoffs,results,result_retry,now(),last_race)
+            if next_race is None:
+                time.sleep(5);continue
+            r=next_race;c=cutoffs[r];last_race=r
+            result_retry[r]=now()+timedelta(minutes=1)
+            prefix=f"phase3/ashiya/odds-result/{date}/{r:02d}/"
+            try:
+                if get(prefix+"result.json") is not None:results.add(r);continue
+                html=source("raceresult",r);fetched=now()
+                data=parse_result(html,r,races[r]["deadline"],{int(x["lane"]):int(x["player_id"]) for x in races[r]["racers"]})
+                need(fetched>=c+timedelta(minutes=9),"result too early")
+                d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"official_venue_result","prediction_input":False,"fetched_at":fetched.isoformat(),**data}
+                put(prefix+"result.json",d);results.add(r);print(f"{r}R result verified",flush=True)
+            except Exception as e:print(f"{r}R result unverified: {type(e).__name__}: {str(e)[:160]}",flush=True)
+        results_done.set()
+    result_thread=Thread(target=result_loop,name="ashiya-results")
+    result_thread.start()
     print("session",date,"end",end.isoformat(),flush=True)
     while now()<end and now().date().isoformat()==date:
         n=now()
-        # Odds always prioritized ahead of result backfill.
+        # Odds timing runs independently of the dedicated result loop.
         for r,c in cutoffs.items():
             for slot in SLOTS:
                 due=c-timedelta(minutes=slot);k=(r,slot)
@@ -127,22 +154,8 @@ def main():
                     put(prefix+f"odds-{slot}.json",d,c)
                     print(f"{r}R odds {slot}min 120 verified",flush=True)
                 except Exception as e:print(f"{r}R odds {slot}min unverified: {type(e).__name__}: {str(e)[:160]}",flush=True)
-        for r,c in cutoffs.items():
-            if r in results or now()<c+timedelta(minutes=9) or now()<result_retry.get(r,c):continue
-            # Do at most one result request each loop, avoiding an imminent odds slot.
-            if any(0<=(cc-timedelta(minutes=slot)-now()).total_seconds()<30 for cc in cutoffs.values() for slot in SLOTS):break
-            result_retry[r]=now()+timedelta(minutes=1)
-            prefix=f"phase3/ashiya/odds-result/{date}/{r:02d}/"
-            try:
-                if get(prefix+"result.json") is not None:results.add(r);continue
-                html=source("raceresult",r);fetched=now()
-                data=parse_result(html,r,races[r]["deadline"],{int(x["lane"]):int(x["player_id"]) for x in races[r]["racers"]})
-                need(fetched>=c+timedelta(minutes=9),"result too early")
-                d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"official_venue_result","prediction_input":False,"fetched_at":fetched.isoformat(),**data}
-                put(prefix+"result.json",d);results.add(r);print(f"{r}R result verified",flush=True)
-            except Exception as e:print(f"{r}R result unverified: {type(e).__name__}: {str(e)[:160]}",flush=True)
-            break
-        if len(results)==12 and now()>=max(cutoffs.values()):break
+        if results_done.is_set() and now()>=max(cutoffs.values()):break
         time.sleep(5)
+    result_thread.join()
     print("session ended",len(results),"verified results; odds attempted",len(attempts),flush=True)
 if __name__=="__main__":main()
