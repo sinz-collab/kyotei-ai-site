@@ -2902,7 +2902,7 @@ function renderPrediction() {
 
   const stageLabel = preview ? "LIVE予想（検証）" : verifiedAshiyaStage ? "本予想（検証）" : (isFinalStage ? "本予想" : "仮予想");
   const waitingForPreview = !preview && window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura";
-  const stageStatus = preview ? window.OmuraPreview.status(preview) : waitingForPreview ? "LIVE再計算待ち。朝予想を表示中" : isFinalStage
+  const stageStatus = preview ? window.OmuraPreview.status(preview) : shadowAshiya && !verifiedAshiyaStage ? "検証用LIVE予想の生成待ち。共有データを表示中" : waitingForPreview ? "LIVE再計算待ち。朝予想を表示中" : isFinalStage
     ? (liveReviewSucceeded
       ? (s.statusText || "展示・スリット・直前情報を反映して再精査済み")
       : "本予想データを表示中（再精査成功情報は未確認）")
