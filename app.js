@@ -880,9 +880,20 @@ async function loadPhase3AshiyaArchive(){
     target._phase3AshiyaArchive={fetched_at:d.fetched_at,archive_only:captured>=cutoff,display:{last,original,originalExhibitionAvailable:true,exhibitionStatus:"complete",phase3OfficialEvidence:true,weather:{weather:w.weather,air:w.air_temperature,water:w.water_temperature,windDirection:w.wind_direction_text,wind:w.wind_speed,wave:w.wave_height}}};
   }catch(_){}
 }
+async function loadPhase3AshiyaEngine(){
+  const payload=currentPayload,target=race(),date=payload.date,raceNo=Number(currentRaceNo);
+  try{
+    const p=await fetch("https://kyotei-phase3-ashiya-display.sinz1981.workers.dev/diagnostic/"+date+"/ashiya/"+String(raceNo).padStart(2,"0")+".json",{cache:"no-store",signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)throw Error("diagnostic");return r.json()});
+    const cutoff=Date.parse(date+"T"+target.deadline+":00+09:00");
+    const completed=Date.parse(p.published_at), captured=Date.parse(p.source_fetched_at);
+    const v=p.prediction?.preds;
+    if(currentPayload!==payload||currentVenueSlug!=="ashiya"||Number(currentRaceNo)!==raceNo||p.date!==date||p.venue!=="ashiya"||p.race!==raceNo||p.deadline!==target.deadline||p.morning_commit!==manifest.phase3MorningCommit||p.engine_commit!=="9e1629ff437d120aec7a691cad25fad3aa748948"||p.diagnostic_only!==true||p.publishable!==false||p.official_deadline_verified!==true||!Number.isFinite(cutoff)||!Number.isFinite(captured)||!Number.isFinite(completed)||!(captured<=completed&&completed<cutoff&&completed<=Date.now())||v?.active_prediction_stage!=="live"||v.tickets?.length!==10||v.flyPrediction?.tickets?.length!==10||!["S","A","B","見"].includes(v.sab))return;
+    target._phase3AshiyaEngine={...v,predictionStage:{...v.predictionStage,label:"本予想（検証）",badge:"本予想（検証）"}};
+  }catch(_){}
+}
 async function loadLiveRace() {
   if (!currentPayload || !currentVenueSlug) return;
-  if(window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin==="shared_existing_morning" && currentVenueSlug==="ashiya")return loadPhase3AshiyaArchive();
+  if(window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin==="shared_existing_morning" && currentVenueSlug==="ashiya")return Promise.all([loadPhase3AshiyaArchive(),loadPhase3AshiyaEngine()]);
   if (window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura") return Promise.all([loadPhase3OmuraEvidence(),loadPhase3OmuraResult(),loadPhase3OmuraOdds()]);
   const date = currentPayload.date;
   const raceNo = String(currentRaceNo).padStart(2, "0");
@@ -1304,7 +1315,7 @@ function race() {
 
 function pred() {
   const raceData = race();
-  const legacy = currentPayload?.preds?.[String(currentRaceNo)];
+  const legacy = (window.KYOTEI_VALIDATION_MODE && currentVenueSlug==="ashiya" ? raceData._phase3AshiyaEngine : null) || currentPayload?.preds?.[String(currentRaceNo)];
   const useFinalPrediction = ["wakamatsu", "karatsu"].includes(currentVenueSlug)
     && hasCompletedFinalPrediction(raceData);
 
