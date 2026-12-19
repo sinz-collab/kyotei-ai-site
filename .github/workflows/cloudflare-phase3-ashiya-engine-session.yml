@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: phase3-ashiya-engine-session
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   session:
     if: github.ref == 'refs/heads/cloudflare-auth-test'
@@ -56,5 +56,8 @@ jobs:
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success' >/dev/null
           sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
           sleep 5
+          node --check cloudflare-collector/phase3-ashiya-read-only.mjs
+          jq -n '{main_module:"phase3-ashiya-read-only.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"}]}' > "$RUNNER_TEMP/status-meta.json"
+          curl -fsS --max-time 20 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/status-meta.json;type=application/json" -F "phase3-ashiya-read-only.mjs=@cloudflare-collector/phase3-ashiya-read-only.mjs;type=application/javascript+module" "$api/accounts/$CF_ACCOUNT/workers/scripts/kyotei-phase3-ashiya-display" | jq -e '.success' >/dev/null
           export CF_ACCOUNT GATE_URL="https://$worker.$sub.workers.dev/" GATE_KEY="$nonce"
           python -u scripts/phase3_ashiya_engine_session.py
