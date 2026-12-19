@@ -1,0 +1,57 @@
+name: Ashiya official odds and result structure inspection
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-phase3-ashiya-odds-result-probe.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect official HTML structures through private source worker
+        run: |
+          set -euo pipefail
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success and (.result|length)==1)|.result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          worker="kyotei-ashiya-or-probe-$GITHUB_RUN_ID"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$worker"
+          trap 'curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" >/dev/null || true' EXIT
+          key=$(openssl rand -hex 32); echo "::add-mask::$key"
+          jq -n --arg key "$key" '{main_module:"phase3-ashiya-odds-result-source.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > meta.json
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@meta.json;type=application/json" -F "phase3-ashiya-odds-result-source.mjs=@cloudflare-collector/phase3-ashiya-odds-result-source.mjs;type=application/javascript+module" "$root" | jq -e '.success'
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success'
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          date=$(TZ=Asia/Tokyo date +%F)
+          sleep 4
+          for item in odds3t:8 raceresult:6; do
+            page=${item%:*}; race=${item#*:}
+            jq -n --arg date "$date" --arg page "$page" --argjson race "$race" '{date:$date,page:$page,race:$race}' > body.json
+            curl -fsS --max-time 25 -H "x-probe-key: $key" -H 'Content-Type: application/json' --data-binary @body.json "https://$worker.$sub.workers.dev/" -o "$page.html"
+          done
+          python -m pip install beautifulsoup4 -q
+          python - <<'PY'
+          from bs4 import BeautifulSoup
+          for f in ("odds3t","raceresult"):
+              s=BeautifulSoup(open(f+".html").read(),"html.parser")
+              print("PAGE",f)
+              print("SELECTED",[(x.name,x.get("class"),x.get_text(" ",strip=True)[:150]) for x in s.select(".is-active,.is-current,.is-selected")][:25])
+              print("HEADINGS",[(x.name,x.get_text(" ",strip=True)) for x in s.select("h1,h2,h3,h4")][:20])
+              for t in s.select("table"):
+                  rows=t.find_all("tr")
+                  print("TABLE",t.get("class"),len(rows))
+                  for row in rows[:8]:
+                      print([(x.name,x.get("class"),x.get("rowspan"),x.get("colspan"),x.get_text(" ",strip=True)[:100]) for x in row.find_all(["td","th"],recursive=False)])
+              print("TIME",[(x.name,x.get("class"),x.get_text(" ",strip=True)[:100]) for x in s.find_all(string=lambda x:x and ("更新" in x or "現在" in x))[:10] for x in [x.parent]])
+          PY
