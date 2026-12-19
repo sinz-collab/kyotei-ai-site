@@ -856,8 +856,27 @@ async function loadPhase3OmuraOdds(){
   }catch(_){}
 }
 function phase3OddsMode(){return window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&currentVenueSlug==="omura";}
+// Archived race evidence is deliberately isolated from race.live and predictions.
+async function loadPhase3AshiyaArchive(){
+  const payload=currentPayload,target=race(),date=payload.date,raceNo=Number(currentRaceNo);
+  const stillCurrent=()=>currentPayload===payload&&currentVenueSlug==="ashiya"&&Number(currentRaceNo)===raceNo;
+  try{
+    const d=await fetch("./cloudflare-data/archived-evidence/"+date+"/ashiya/"+String(raceNo).padStart(2,"0")+".json",{cache:"no-store",signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)throw Error("archive");return r.json()});
+    const cutoff=Date.parse(date+"T"+target.deadline+":00+09:00"),captured=Date.parse(d.fetched_at);
+    const ids=new Map((target.racers||[]).map(r=>[Number(r.lane),Number(r.player_id)]));
+    const six=xs=>Array.isArray(xs)&&xs.length===6&&xs.map(Number).sort((a,b)=>a-b).join(",")==="1,2,3,4,5,6";
+    if(!stillCurrent()||d.schema!==1||d.venue!=="ashiya"||d.date!==date||d.race_no!==raceNo||d.deadline!==target.deadline||d.morning_commit!==manifest.phase3MorningCommit||d.origin!=="official_venue_archived_exhibition"||d.prediction_input!==false||d.publishable!==false||d.diagnostic_only!==true||!Number.isFinite(cutoff)||!Number.isFinite(captured)||captured<cutoff||captured>Date.now()||!Array.isArray(d.before)||!Array.isArray(d.original)||!six(d.before.map(x=>x.lane))||!six(d.before.map(x=>x.exhibition_course))||!six(d.original.map(x=>x.lane))||!d.before.every(x=>ids.get(x.lane)===x.player_id&&/^(?:F|L)?(?:0?\.\d{2})$/.test(x.start_raw))||!d.original.every(x=>Number.isFinite(x.tilt)&&["exhibition_time","lap_time","turn_time","straight_time"].every(k=>Number.isFinite(x[k])&&x[k]>0)))return;
+    const w=d.weather;
+    if(!w||!["wind_speed","wave_height","air_temperature","water_temperature"].every(k=>Number.isFinite(w[k]))||!w.weather||!w.wind_direction_text)return;
+    const entries=d.before.map(x=>({...d.original.find(o=>o.lane===x.lane),...x}));
+    const last=Object.fromEntries(entries.map(x=>[String(x.lane),{time:x.exhibition_time,st_raw:x.start_raw,start_course:x.exhibition_course,tilt:x.tilt}]));
+    const original=mergeOriginalExhibitionRows({},entries,entries);
+    target._phase3AshiyaArchive={fetched_at:d.fetched_at,display:{last,original,originalExhibitionAvailable:true,exhibitionStatus:"complete",phase3OfficialEvidence:true,weather:{weather:w.weather,air:w.air_temperature,water:w.water_temperature,windDirection:w.wind_direction_text,wind:w.wind_speed,wave:w.wave_height}}};
+  }catch(_){}
+}
 async function loadLiveRace() {
   if (!currentPayload || !currentVenueSlug) return;
+  if(window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin==="shared_existing_morning" && currentVenueSlug==="ashiya" && currentPayload.date==="2026-12-19" && Number(currentRaceNo)===1)return loadPhase3AshiyaArchive();
   if (window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin === "shared_existing_morning" && currentVenueSlug === "omura") return Promise.all([loadPhase3OmuraEvidence(),loadPhase3OmuraResult(),loadPhase3OmuraOdds()]);
   const date = currentPayload.date;
   const raceNo = String(currentRaceNo).padStart(2, "0");
@@ -2492,7 +2511,8 @@ function renderRealtime() {
   const p = pred();
   const officialEvidence = window.KYOTEI_VALIDATION_MODE && currentVenueSlug === "omura" ? race()._phase3OfficialEvidence : null;
   const officialState = window.KYOTEI_VALIDATION_MODE && currentVenueSlug === "omura" ? race()._phase3EvidenceState : null;
-  const rt = race().live || p.realtime || {};
+  const archived = window.KYOTEI_VALIDATION_MODE && currentVenueSlug==="ashiya" ? race()._phase3AshiyaArchive : null;
+  const rt = archived?.display || race().live || p.realtime || {};
   const racerNames = Object.fromEntries((race().racers || []).map((racer) => [Number(racer.lane), racer.name]));
   const embeddedExhibition = currentVenueSlug === "karatsu" ? rt.exhibition?.entries : null;
   const last = rowMap(rt.last || rt.lastMinute || rt.before || rt.direct || embeddedExhibition);
@@ -2512,6 +2532,7 @@ function renderRealtime() {
   return `<div class="card"><h2>直前情報</h2>
       <div class="refresh-row"><button class="refresh-btn" onclick="refreshCurrentVenue()">最新データを再読み込み</button></div>
       ${officialEvidence ? `<div class="note">Cloudflare公式LIVE取得済み（検証用）／取得 ${esc(new Date(officialEvidence.fetched_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}))} ／ 公式締切 ${esc(officialEvidence.deadline)}</div><div class="note">安定板：${officialEvidence.stabilizer===true?"使用あり":officialEvidence.stabilizer===false?"使用なし":"未確認"} ／ 周回：${officialEvidence.shortened_laps===true?"短縮":officialEvidence.shortened_laps===false?"通常":"未確認"}</div>` : officialState ? `<div class="note">${officialState==="error"?"公式LIVE取得情報の照合・読み込み未確認":"公式LIVE原票は未保存"}</div>` : ""}
+      ${archived ? `<div class="note">公式展示記録（締切後取得・予想には未使用）／取得 ${esc(new Date(archived.fetched_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}))} ／ 安定板・周回短縮：未確認</div>` : ""}
       ${weather.stabilizer === true ? '<div class="note stabilizer-notice">🟠 安定板使用</div>' : ''}
       <div class="note">天候 ${safe(weather.weather)} / 風向 ${windDirectionDisplay} / 風速 ${safe(windSpeed)}m / 波 ${safe(waveHeight)}cm / 水温 ${safe(weather.water || weather.waterTemp)}℃</div>
       ${hasLast ? `<table><tr><th>枠</th><th>展示</th><th>ST</th><th>チルト</th><th>部品</th></tr>
