@@ -68,11 +68,8 @@ jobs:
           if engine_session:
               assert cutoffs[0]-datetime.timedelta(minutes=45)<=now<cutoffs[0], "start the full-day engine within 45 minutes before 1R"
               assert cutoffs[5]-now<datetime.timedelta(hours=5) and cutoffs[11]-cutoffs[5]<datetime.timedelta(hours=5), "session exceeds bounded runner budget"
-          utc_start=(cutoffs[0]-datetime.timedelta(minutes=25)).astimezone(datetime.timezone.utc)
-          utc_end=end.astimezone(datetime.timezone.utc)
-          assert utc_start.date()==utc_end.date(), "single Cron UTC date required"
-          hours=str(utc_start.hour) if utc_start.hour==utc_end.hour else f"{utc_start.hour}-{utc_end.hour}"
-          cron=f"* {hours} {utc_start.day} {utc_start.month} *"
+          # Permanently retain one minute Cron; Workers enforce JST date and race windows.
+          cron="* * * * *"
           with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("engine_session="+str(engine_session).lower()+"\n")
           schedule=dict(venue="omura",date=date,verified=True,deadlines=deadlines,source="shared_morning_candidate")
           races=[]
@@ -81,6 +78,7 @@ jobs:
               assert set(names)==set("123456") and len(set(names.values()))==6
               races.append(dict(date=date,race=int(race["race"]),deadline=race["deadline"],names=names,morning_commit=p["source_commit"]))
           start=datetime.datetime.fromisoformat(date+"T"+req.get("live_start","00:00")+":00+09:00")
+          start=max(start,cutoffs[0]-datetime.timedelta(minutes=25))
           assert start<end
           pathlib.Path("day-live.tmp.json").write_text(json.dumps(dict(date=date,expires=int(end.timestamp()*1000),start=int(start.timestamp()*1000),schedule=schedule,races=races,cron=cron)))
           PY
@@ -112,7 +110,7 @@ jobs:
           odds=kyotei-phase3-omura-odds-capture
           # Only update the existing, explicitly named shadow odds Cron; never allocate another slot.
           previous_cron=$(curl -fsS --max-time 20 -H "$auth" "$root/$dispatcher/schedules" | jq -er '(.success==true) as $ok | [.result | .. | objects | .cron? | select(type=="string")] | select($ok and length==1) | .[0]')
-          [[ "$previous_cron" =~ ^\*\ [0-9-]+\ [0-9]+\ [0-9]+\ \*$ ]]
+          [[ "$previous_cron" == "* * * * *" || "$previous_cron" =~ ^\*\ [0-9-]+\ [0-9]+\ [0-9]+\ \*$ ]]
           key=$(openssl rand -hex 32)
           echo "::add-mask::$key"
           cp cloudflare-collector/{phase3-omura-day-live,phase3-omura-scheduled,phase3-omura-capture-worker,phase3-omura-split-pipeline,omura-official-live-probe,national-deadlines}.mjs "$tmp/"
