@@ -21,6 +21,10 @@ for r in doc["races"]:
     races.append((datetime.fromisoformat(date+"T"+deadline+":00+09:00"),{"date":date,"race":race,"deadline":deadline,"ids":ids,"morning_commit":prov["source_commit"]}))
 assert [x[1]["race"] for x in races]==list(range(1,13))
 assert all(a[0]<b[0] for a,b in zip(races,races[1:]))
+first=int(os.environ.get("ASHIYA_FIRST","1"));last=int(os.environ.get("ASHIYA_LAST","12"))
+assert 1<=first<=last<=12
+races=[x for x in races if first<=x[1]["race"]<=last]
+strict=os.environ.get("ASHIYA_PRE_CUTOFF_ONLY")=="1"
 done=set();failed=set();post_attempts={}
 if now()>=races[-1][0]+timedelta(minutes=2):
     raise SystemExit("開催終了後は起動しない")
@@ -58,18 +62,21 @@ def url_for(b):
 auth=("Authorization: Bearer "+cf_token,"Content-Type: application/json")
 def put_record(b,record):
     validate(b,record)
+    if strict and now()>=datetime.fromisoformat(b['date']+'T'+b['deadline']+':00+09:00'): raise ValueError('cutoff passed before save')
     print("VERIFIED_RECORD "+json.dumps(record,ensure_ascii=False),flush=True)
     status,response=request(url_for(b),"PUT",record,auth)
     if status not in (200,201) or response.get("success") is not True:raise ValueError(f"R2 PUT HTTP {status}")
     status,actual=request(url_for(b),headers=auth)
     if status!=200 or actual!=record:raise ValueError(f"R2 readback HTTP {status}")
     print("stored and readback verified",b["race"],record["fetched_at"],flush=True)
-while now().date().isoformat()==date and now()<races[-1][0]+timedelta(minutes=2) and len(done|failed)<12:
+while now().date().isoformat()==date and now()<races[-1][0]+timedelta(minutes=2) and len(done|failed)<len(races):
     for cutoff,b in races:
         race=b["race"]; t=now()
         if race in done|failed or t<cutoff-timedelta(minutes=25):continue
+        if strict and t>=cutoff:
+            failed.add(race);continue
         archive=root/"archived-evidence"/date/"ashiya"/f"{race:02d}.json"
-        if archive.exists():
+        if not strict and archive.exists():
             validate(b,json.loads(archive.read_text()));done.add(race);continue
         if t>=cutoff:
             post_attempts[race]=post_attempts.get(race,0)+1
@@ -78,7 +85,9 @@ while now().date().isoformat()==date and now()<races[-1][0]+timedelta(minutes=2)
         try:
             status,existing=request(url_for(b),headers=auth)
             if status==200:
-                validate(b,existing);done.add(race);continue
+                validate(b,existing)
+                if strict and existing.get("archive_only") is not False: raise ValueError("archive excluded")
+                done.add(race);continue
             if status in (403,429):raise SystemExit("R2 access denied")
             if status!=404:raise ValueError(f"R2 GET HTTP {status}")
             mode="archived_first_race_diagnostic" if t>=cutoff else "pre_cutoff_diagnostic"
@@ -89,8 +98,10 @@ while now().date().isoformat()==date and now()<races[-1][0]+timedelta(minutes=2)
                 captured=datetime.fromisoformat(result["fetched_at"].replace("Z","+00:00"))
                 assert result["date"]==date and result["race"]==race and result["registration_match"] and result["weather_present"]
                 record={"schema":1,"venue":"ashiya","date":date,"race_no":race,"deadline":b["deadline"],"morning_commit":b["morning_commit"],"fetched_at":result["fetched_at"],"origin":"official_venue_display_exhibition","prediction_input":False,"publishable":False,"diagnostic_only":True,"archive_only":captured>=cutoff,"official_deadline_verified":False,**result["verified_observation"]}
+                if strict and captured>=cutoff: raise ValueError("cutoff passed")
                 put_record(b,record);done.add(race)
         except (OSError,ValueError,AssertionError,KeyError) as exc: print(f"race={race} error: {type(exc).__name__}: {exc}",flush=True)
     if once:break
-    if len(done|failed)<12 and now()<races[-1][0]+timedelta(minutes=2):time.sleep(30)
+    if len(done|failed)<len(races) and now()<races[-1][0]+timedelta(minutes=2):time.sleep(15 if strict else 30)
 print("Ashiya session finished; saved/available",sorted(done),"failed",sorted(failed),flush=True)
+if strict and len(done)!=len(races): raise SystemExit(1)
