@@ -27,12 +27,10 @@ def plan(root, now):
     cutoffs = [datetime.fromisoformat(date+"T"+r["deadline"]+":00+09:00") for r in rows]
     if not all(a < b for a,b in zip(cutoffs,cutoffs[1:])):
         raise ValueError("unordered deadlines")
-    if now >= cutoffs[0]:
+    if now >= cutoffs[-1]:
         return "start_window_closed"
     if now < cutoffs[0]-timedelta(minutes=45):
         return "waiting_for_start_window"
-    if now >= cutoffs[0]-timedelta(minutes=5):
-        return "start_window_too_late"
     req = json.loads((root / "phase3-omura-day-live-request.json").read_text())
     if req.get("date")==date and req.get("engine_session") is True and req.get("scope")=="shadow_first_verified_live_only":
         return "already_armed"
