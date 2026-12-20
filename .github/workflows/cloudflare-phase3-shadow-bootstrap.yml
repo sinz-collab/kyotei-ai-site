@@ -184,11 +184,11 @@ jobs:
           echo "first=$first" >> "$GITHUB_OUTPUT"
           echo "last=$last" >> "$GITHUB_OUTPUT"
           echo "shadow_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Plan independent wake-ups after direct morning notification
+      - name: Plan independent wake-ups after morning validation (notification or schedule)
         id: wake
-        if: github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.wake_target != 'none'
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.wake_target != 'none')
         env:
-          TARGET: ${{ inputs.wake_target }}
+          TARGET: ${{ github.event_name == 'schedule' && 'all' || inputs.wake_target }}
         run: |
           python - <<'PY'
           import hashlib,json,os
@@ -199,7 +199,12 @@ jobs:
           root=Path("cloudflare-data")
           p=json.loads((root/"phase3-morning-provenance.json").read_text())
           targets=[]
-          if p.get("date")==date and p.get("origin")=="shared_existing_morning":
+          morning_ready=p.get("date")==date and p.get("origin")=="shared_existing_morning"
+          if not morning_ready and os.environ["TARGET"]=="all" and now.hour<11:
+              # Keep a bounded morning retry chain even when GitHub cron is delayed.
+              next_check=max(now+timedelta(minutes=5),now.replace(hour=6,minute=5,second=0,microsecond=0))
+              targets.append(dict(target="morning",wake=int(next_check.timestamp()),date=date))
+          if morning_ready:
               for name,venue,first in (("omura","omura",1),("ashiya1","ashiya",1),("ashiya7","ashiya",7)):
                   if os.environ["TARGET"] not in ("all",name):continue
                   v=p.get("venues",{}).get(venue,{})
@@ -241,6 +246,8 @@ jobs:
           if ((delay>14400)); then delay=14400; fi
           if ((delay>0)); then sleep "$delay"; fi
           [[ "$(TZ=Asia/Tokyo date +%F)" == "$DAY" ]] || exit 0
+          [[ "$TARGET" != morning ]] || TARGET=all
+          # Same-repository workflow_dispatch is allowed with GITHUB_TOKEN; keep the direct notification independent.
           gh workflow run cloudflare-phase3-shadow-bootstrap.yml --repo sinz-collab/kyotei-ai-site --ref main -f dry_run=false -f wake_target="$TARGET"
   live_and_engine:
     needs: prepare
