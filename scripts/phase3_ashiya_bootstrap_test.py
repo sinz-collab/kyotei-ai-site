@@ -12,9 +12,9 @@ class Tests(unittest.TestCase):
             p={"date":date,"origin":"shared_existing_morning","venues":{"ashiya":{"status":"shared_morning_ready","sha256":hashlib.sha256(raw).hexdigest()}}}
             (root/"phase3-morning-provenance.json").write_text(json.dumps(p))
             t=lambda s:plan(root,datetime.fromisoformat(date+"T"+s+":00+09:00"))
-            self.assertEqual(t("07:30"),0);self.assertEqual(t("07:50"),1);self.assertEqual(t("08:26"),0)
+            self.assertEqual(t("07:30"),0);self.assertEqual(t("07:50"),1);self.assertEqual(t("08:26"),1);self.assertEqual(t("09:10"),1)
             (root/"phase3-ashiya-auto-1-request.json").write_text(json.dumps({"date":date}))
-            self.assertEqual(t("08:00"),0);self.assertEqual(t("10:50"),7);self.assertEqual(t("14:30"),0)
+            self.assertEqual(t("08:00"),0);self.assertEqual(plan(root,datetime.fromisoformat(date+"T09:00:00+09:00"),{1}),1);self.assertEqual(t("10:50"),7);self.assertEqual(t("11:40"),7);self.assertEqual(t("14:30"),0)
             p["venues"]["ashiya"]["status"]="not_held";(root/"phase3-morning-provenance.json").write_text(json.dumps(p))
             self.assertEqual(t("10:50"),0)
 if __name__=="__main__":unittest.main()
