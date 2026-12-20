@@ -1,10 +1,10 @@
 """Select a bounded Ashiya session from verified morning data; no source calls."""
-import hashlib,json
+import hashlib,json,sys
 from pathlib import Path
 from datetime import datetime,timedelta
 from zoneinfo import ZoneInfo
 JST=ZoneInfo("Asia/Tokyo")
-def plan(root,now):
+def plan(root,now,retry=()):
     date=now.astimezone(JST).date().isoformat()
     p=json.loads((root/"phase3-morning-provenance.json").read_text())
     if p.get("date")!=date or p.get("origin")!="shared_existing_morning":return 0
@@ -20,9 +20,9 @@ def plan(root,now):
     if not all(a<b for a,b in zip(times,times[1:])):raise ValueError("Ashiya deadlines")
     for first in (1,7):
         c=times[first-1]
-        if c-timedelta(minutes=45)<=now<c-timedelta(minutes=5):
+        if c-timedelta(minutes=45)<=now<times[first+4]:
             marker=root/f"phase3-ashiya-auto-{first}-request.json"
-            if marker.exists() and json.loads(marker.read_text()).get("date")==date:return 0
+            if marker.exists() and json.loads(marker.read_text()).get("date")==date and first not in retry:continue
             return first
     return 0
-if __name__=="__main__":print(plan(Path("cloudflare-data"),datetime.now(JST)))
+if __name__=="__main__":print(plan(Path("cloudflare-data"),datetime.now(JST),{int(x) for x in sys.argv[1:]}))
