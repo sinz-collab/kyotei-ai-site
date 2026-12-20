@@ -29,6 +29,9 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
     outputs:
       arm: ${{ steps.arm.outputs.arm }}
       shadow_sha: ${{ steps.arm.outputs.shadow_sha }}
@@ -67,7 +70,7 @@ jobs:
           fi
           api=https://api.github.com/repos/sinz-collab/kyotei-ai-data
           since=$(date -u -d "$date 00:00:00 +0900" +%FT%TZ)
-          curl -fsS --retry 2 --max-time 20 --get "$api/commits" --data-urlencode 'sha=main' --data-urlencode 'path=data/manifest.json' --data-urlencode "since=$since" --data-urlencode 'per_page=50' > "$RUNNER_TEMP/morning-commits.json"
+          curl -fsS --retry 2 --max-time 20 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" --get "$api/commits" --data-urlencode 'sha=main' --data-urlencode 'path=data/manifest.json' --data-urlencode "since=$since" --data-urlencode 'per_page=50' > "$RUNNER_TEMP/morning-commits.json"
           commit=$(python scripts/phase3_morning_source.py "$date" "$RUNNER_TEMP/morning-commits.json")
           if [[ -z "$commit" ]]; then
             echo 'No same-day official publication yet; waiting for next schedule.' >> "$GITHUB_STEP_SUMMARY"
@@ -136,7 +139,7 @@ jobs:
             prior=$(jq -r '.bootstrap_run_id // empty' cloudflare-data/phase3-omura-day-live-request.json)
             count=$(jq -er '.attempt' cloudflare-data/phase3-omura-day-live-request.json)
             [[ "$prior" =~ ^[0-9]+$ && "$count" == 1 && "$prior" != "$GITHUB_RUN_ID" ]] || exit 0
-            conclusion=$(curl -fsS --max-time 15 "https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/$prior" | jq -r 'select(.status=="completed") | .conclusion')
+            conclusion=$(curl -fsS --retry 2 --max-time 15 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/$prior" | jq -r 'select(.status=="completed") | .conclusion')
             [[ "$conclusion" == failure || "$conclusion" == cancelled ]] || exit 0
             attempt=2
           elif [[ "$state" != arm ]]; then
@@ -165,7 +168,7 @@ jobs:
             [[ -f "$marker" ]] || continue
             prior=$(jq -r --arg d "$date" 'select(.date==$d and (.attempt // 1)==1) | .bootstrap_run_id // empty' "$marker")
             [[ "$prior" =~ ^[0-9]+$ && "$prior" != "$GITHUB_RUN_ID" ]] || continue
-            conclusion=$(curl -fsS --max-time 15 "https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/$prior" | jq -r 'select(.status=="completed") | .conclusion')
+            conclusion=$(curl -fsS --retry 2 --max-time 15 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/$prior" | jq -r 'select(.status=="completed") | .conclusion')
             if [[ "$conclusion" == failure || "$conclusion" == cancelled || "$conclusion" == timed_out ]]; then retry+=("$n"); fi
           done
           first=$(python scripts/phase3_ashiya_bootstrap.py "${retry[@]}")
