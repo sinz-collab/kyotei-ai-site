@@ -66,7 +66,7 @@ jobs:
           assert now<end
           engine_session=req.get("engine_session") is True
           if engine_session:
-              assert cutoffs[0]-datetime.timedelta(minutes=45)<=now<cutoffs[0], "start the full-day engine within 45 minutes before 1R"
+              assert cutoffs[0]-datetime.timedelta(minutes=45)<=now<cutoffs[-1], "start within the race day; skip expired prediction windows"
               assert cutoffs[5]-now<datetime.timedelta(hours=5) and cutoffs[11]-cutoffs[5]<datetime.timedelta(hours=5), "session exceeds bounded runner budget"
           # Permanently retain one minute Cron; Workers enforce JST date and race windows.
           cron="* * * * *"
