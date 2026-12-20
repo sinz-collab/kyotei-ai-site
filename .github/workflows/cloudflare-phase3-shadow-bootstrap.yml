@@ -55,8 +55,14 @@ jobs:
           set -euo pipefail
           date=$(TZ=Asia/Tokyo date +%F)
           echo "date=$date" >> "$GITHUB_OUTPUT"
-          if [[ "$DRY_RUN" != true ]] && jq -e --arg d "$date" '.date==$d and .origin=="shared_existing_morning"' cloudflare-data/phase3-morning-provenance.json >/dev/null; then
+          if jq -e --arg d "$date" '.date==$d and .origin=="shared_existing_morning"' cloudflare-data/phase3-morning-provenance.json >/dev/null; then
             echo 'Existing same-day mirror retained.'
+            if [[ "$DRY_RUN" == true ]]; then
+              commit=$(jq -er '.source_commit' cloudflare-data/phase3-morning-provenance.json)
+              [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+              echo "commit=$commit" >> "$GITHUB_OUTPUT"
+              echo "compact=${date//-/}" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           api=https://api.github.com/repos/sinz-collab/kyotei-ai-data
