@@ -12,6 +12,10 @@ on:
         description: 'Run startup unit tests only (no deployment or data writes)'
         type: boolean
         default: true
+      wake_target:
+        description: 'Morning event: all, omura, ashiya1, ashiya7, or none'
+        type: string
+        default: none
 permissions:
   contents: read
 jobs:
@@ -31,6 +35,7 @@ jobs:
       ashiya_first: ${{ steps.ashiya.outputs.first }}
       ashiya_last: ${{ steps.ashiya.outputs.last }}
       ashiya_sha: ${{ steps.ashiya.outputs.shadow_sha }}
+      wake: ${{ steps.wake.outputs.targets }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -113,7 +118,7 @@ jobs:
             git commit -m "Phase 3: auto mirror validated shared morning forecasts"
             git push origin HEAD:refs/heads/cloudflare-auth-test
           fi
-      - name: Arm Omura only inside the first race startup window
+      - name: Arm Omura for remaining races in the verified day
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
         id: arm
         run: |
@@ -147,12 +152,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          first=$(python scripts/phase3_ashiya_bootstrap.py)
+          retry=()
+          date=$(TZ=Asia/Tokyo date +%F)
+          for n in 1 7; do
+            marker="cloudflare-data/phase3-ashiya-auto-$n-request.json"
+            [[ -f "$marker" ]] || continue
+            prior=$(jq -r --arg d "$date" 'select(.date==$d and (.attempt // 1)==1) | .bootstrap_run_id // empty' "$marker")
+            [[ "$prior" =~ ^[0-9]+$ && "$prior" != "$GITHUB_RUN_ID" ]] || continue
+            conclusion=$(curl -fsS --max-time 15 "https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/$prior" | jq -r 'select(.status=="completed") | .conclusion')
+            if [[ "$conclusion" == failure || "$conclusion" == cancelled || "$conclusion" == timed_out ]]; then retry+=("$n"); fi
+          done
+          first=$(python scripts/phase3_ashiya_bootstrap.py "${retry[@]}")
           [[ "$first" == 1 || "$first" == 7 ]] || exit 0
           last=$((first+5))
           date=$(TZ=Asia/Tokyo date +%F)
           path="cloudflare-data/phase3-ashiya-auto-$first-request.json"
-          jq -n --arg date "$date" --arg run "$GITHUB_RUN_ID" --argjson first "$first" --argjson last "$last" '{date:$date,venue:"ashiya",scope:"shadow_only",first:$first,last:$last,bootstrap_run_id:$run}' > "$path"
+          attempt=1
+          if [[ -f "$path" ]] && jq -e --arg d "$date" '.date==$d' "$path" >/dev/null; then attempt=2; fi
+          jq -n --arg date "$date" --arg run "$GITHUB_RUN_ID" --argjson first "$first" --argjson last "$last" --argjson attempt "$attempt" '{date:$date,venue:"ashiya",scope:"shadow_only",first:$first,last:$last,attempt:$attempt,bootstrap_run_id:$run}' > "$path"
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add "$path"
@@ -161,12 +178,70 @@ jobs:
           echo "first=$first" >> "$GITHUB_OUTPUT"
           echo "last=$last" >> "$GITHUB_OUTPUT"
           echo "shadow_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Plan independent wake-ups after direct morning notification
+        id: wake
+        if: github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.wake_target != 'none'
+        env:
+          TARGET: ${{ inputs.wake_target }}
+        run: |
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          from datetime import datetime,timedelta
+          from zoneinfo import ZoneInfo
+          now=datetime.now(ZoneInfo("Asia/Tokyo"));date=now.date().isoformat()
+          root=Path("cloudflare-data")
+          p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          targets=[]
+          if p.get("date")==date and p.get("origin")=="shared_existing_morning":
+              for name,venue,first in (("omura","omura",1),("ashiya1","ashiya",1),("ashiya7","ashiya",7)):
+                  if os.environ["TARGET"] not in ("all",name):continue
+                  v=p.get("venues",{}).get(venue,{})
+                  if v.get("status")!="shared_morning_ready":continue
+                  raw=(root/"venues"/venue/(date.replace("-","")+".json")).read_bytes()
+                  if hashlib.sha256(raw).hexdigest()!=v["sha256"]:raise ValueError("wake morning hash mismatch")
+                  races=json.loads(raw)["races"]
+                  if [int(r["race"]) for r in races]!=list(range(1,13)):raise ValueError("wake race identity")
+                  cutoff=datetime.fromisoformat(date+"T"+races[first-1]["deadline"]+":00+09:00")
+                  wake=cutoff-timedelta(minutes=40)
+                  if now<cutoff-timedelta(minutes=45):
+                      targets.append(dict(target=name,wake=int(wake.timestamp()),date=date))
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("targets="+json.dumps(targets,separators=(",",":"))+"\n")
+          PY
+  wake:
+    needs: prepare
+    if: needs.prepare.outputs.wake != '' && needs.prepare.outputs.wake != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        planned: ${{ fromJSON(needs.prepare.outputs.wake || '[]') }}
+    concurrency:
+      group: phase3-shadow-wake-${{ matrix.planned.target }}-${{ matrix.planned.date }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 250
+    permissions:
+      actions: write
+    steps:
+      - name: Wait only until the verified startup window, then dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.planned.target }}
+          WAKE: ${{ matrix.planned.wake }}
+          DAY: ${{ matrix.planned.date }}
+        run: |
+          set -euo pipefail
+          delay=$((WAKE-$(date +%s)))
+          if ((delay>14400)); then delay=14400; fi
+          if ((delay>0)); then sleep "$delay"; fi
+          [[ "$(TZ=Asia/Tokyo date +%F)" == "$DAY" ]] || exit 0
+          gh workflow run cloudflare-phase3-shadow-bootstrap.yml --repo sinz-collab/kyotei-ai-site --ref main -f dry_run=false -f wake_target="$TARGET"
   live_and_engine:
     needs: prepare
     if: needs.prepare.outputs.arm == 'true'
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-omura-day-live.yml@bd68bd3ed555861f4334f46d22d70ea9e0badbae
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-omura-day-live.yml@c7ce5506908a31f7ff761f2c9e22e212dd5caa47
     with:
       shadow_sha: ${{ needs.prepare.outputs.shadow_sha }}
     secrets: inherit
