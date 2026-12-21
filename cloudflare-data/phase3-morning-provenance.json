@@ -1,27 +1,27 @@
 {
   "origin": "shared_existing_morning",
-  "source_commit": "3a85ab76493bd36371a405e5db1a389b256b9e8d",
-  "source_commit_time": "2026-12-20T22:30:22+00:00",
-  "date": "2026-12-21",
+  "source_commit": "a65cda85b2a034bd4f1a5f5d04d660d373cae55b",
+  "source_commit_time": "2026-12-21T22:45:23+00:00",
+  "date": "2026-12-22",
   "venues": {
     "biwako": {
       "status": "shared_morning_ready",
-      "sha256": "003d21894f2b2490faca955978ffc9f488b4d50ce1f629cf0856bd177a3c2be4"
+      "sha256": "35d15c6fb17a10cd5936bbd2a0725b3c3c59643a0cf7e85dfba7db90f8b4e02f"
     },
     "shimonoseki": {
       "status": "shared_morning_ready",
-      "sha256": "0b73d9d70e2c604f3246abff0c022178ca2dd728a8e52843e4a4270485a0925b"
+      "sha256": "0db4fe2f324fbb4da3ed672b8da12ecc8c53e9ee25b3dd27639a952f6965b3ff"
     },
     "ashiya": {
       "status": "shared_morning_ready",
-      "sha256": "530d715ed0a5c95ee733327693cc7c4ecc054abbe9f7c4570780ef11044c1da3"
+      "sha256": "af247ad293a09c45525d4d6d2dcad078e97663c3a53c9b5fb4e74ec658905ab4"
     },
     "fukuoka": {
       "status": "not_held"
     },
     "karatsu": {
       "status": "shared_morning_ready",
-      "sha256": "13b20a4b2f5ac7ade6aab480984b5fb7788e81d0de325d1108ba21f571be7693"
+      "sha256": "144ac2b54e7ef639983e3e38551177d0675018ee3e7370eac0be54078072fc40"
     },
     "omura": {
       "status": "not_held"
