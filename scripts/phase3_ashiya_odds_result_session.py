@@ -26,8 +26,8 @@ def identity(s,r,deadline,page):
 def parse_odds(html,date,r,deadline,names):
     s=BeautifulSoup(html,"html.parser");identity(s,r,deadline,"odds3t")
     times=s.select("p.tab4_refreshText");need(len(times)==1,"source update missing")
-    m=re.fullmatch(r"オッズ更新時間([0-2]\d:[0-5]\d)",txt(times[0]));need(m is not None,"source update format")
-    updated=datetime.fromisoformat(date+"T"+m[1]+":00+09:00")
+    m=re.fullmatch(r"オッズ更新時間(\d{1,2}):([0-5]\d)",txt(times[0]));need(m is not None and int(m[1])<=23,"source update format")
+    updated=datetime.fromisoformat(f"{date}T{int(m[1]):02d}:{m[2]}:00+09:00")
     candidates=[rows(t) for t in s.find_all("table") if len(t.select("td.oddsPoint"))==120]
     need(len(candidates)==1,"odds table count")
     t=candidates[0];need(len(t)==21 and len(t[0])==12,"odds table dimensions")
@@ -43,7 +43,7 @@ def parse_odds(html,date,r,deadline,names):
         for i in range(6):
             third=int(txt(row[i*stride+stride-2]));cell=row[i*stride+stride-1]
             combo=(i+1,second[i],third);v=txt(cell)
-            need(len(set(combo))==3 and all(1<=x<=6 for x in combo) and "oddsPoint" in cell.get("class",[]) and re.fullmatch(r"\d{1,5}\.\d",v) and float(v)>=1,"invalid odds")
+            need(len(set(combo))==3 and all(1<=x<=6 for x in combo) and "oddsPoint" in cell.get("class",[]) and (re.fullmatch(r"\d{1,5}\.\d",v) or re.fullmatch(r"[1-9]\d{3,5}",v)) and float(v)>=1,"invalid odds")
             k="-".join(map(str,combo));need(k not in out,"duplicate odds");out[k]=float(v)
     need(len(out)==120,"odds incomplete")
     return updated,out

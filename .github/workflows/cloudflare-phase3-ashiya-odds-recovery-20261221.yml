@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: phase3-ashiya-odds-recovery-20261221
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   odds_results:
     if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
