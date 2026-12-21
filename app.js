@@ -877,8 +877,9 @@ async function loadPhase3AshiyaOdds(){
     const res=await fetch(new URL("odds/"+date+"/ashiya/"+String(raceNo).padStart(2,"0")+".json",base),{cache:"no-store",signal:AbortSignal.timeout(5000)});
     if(!res.ok||!stillCurrent())return;
     const d=await res.json(),fetched=Date.parse(d.fetched_at),updated=Date.parse(d.source_updated_at),cutoff=Date.parse(date+"T"+d.deadline+":00+09:00");
-    if(!stillCurrent()||d.schema!==1||d.date!==date||d.venue!=="ashiya"||d.race!==raceNo||d.origin!=="official_venue_odds"||d.prediction_input!==false||d.deadline!==target.deadline||d.morning_commit!==manifest.phase3MorningCommit||![fetched,updated,cutoff].every(Number.isFinite)||updated>fetched||fetched>=cutoff||fetched>Date.now()||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))return;
-    if(!target._phase3Odds||Date.parse(target._phase3Odds.source_updated_at)<=updated)target._phase3Odds=d;
+    const sourceTimeOK=(d.origin==="ashiya_official_display_odds"&&d.source_updated_at===null)||(d.origin==="official_venue_odds"&&Number.isFinite(updated)&&updated<=fetched&&updated>=fetched-60*60000);
+    if(!stillCurrent()||d.schema!==1||d.date!==date||d.venue!=="ashiya"||d.race!==raceNo||!sourceTimeOK||d.prediction_input!==false||d.deadline!==target.deadline||d.morning_commit!==manifest.phase3MorningCommit||![fetched,cutoff].every(Number.isFinite)||fetched<cutoff-25*60000||fetched>=cutoff||fetched>Date.now()||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))return;
+    if(!target._phase3Odds||Date.parse(target._phase3Odds.fetched_at)<=fetched)target._phase3Odds=d;
   }catch(_){}
 }
 function phase3OddsMode(){return window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&["omura","ashiya"].includes(currentVenueSlug);}
@@ -3312,7 +3313,7 @@ function renderBetBuilder() {
 function renderOdds() {
   const prediction = pred();
   const odds = phase3OddsMode() ? (race()._phase3Odds?.odds || {}) : (race().odds || prediction.odds || {});
-  const meta = phase3OddsMode() ? (race()._phase3Odds ? {count:120,complete:true,fetchedAt:new Date(race()._phase3Odds.source_updated_at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+'（公式更新時刻・締切前）'} : {}) : (prediction.oddsMeta || {});
+  const meta = phase3OddsMode() ? (race()._phase3Odds ? {count:120,complete:true,fetchedAt:new Date(race()._phase3Odds.source_updated_at??race()._phase3Odds.fetched_at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+(race()._phase3Odds.source_updated_at===null?'（公式サイト取得時刻・更新時刻不明・締切前）':'（公式更新時刻・締切前）')} : {}) : (prediction.oddsMeta || {});
   const entries = Object.entries(odds)
     .map(([key, value]) => ({ key, value, parts: String(key).split("-").map(Number) }))
     .filter((x) => x.parts.length === 3 && x.parts.every((n) => n >= 1 && n <= 6));

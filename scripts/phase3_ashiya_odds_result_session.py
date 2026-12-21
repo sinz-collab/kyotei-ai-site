@@ -6,6 +6,7 @@ from pathlib import Path
 from threading import Thread, Event, Lock
 from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
+from urllib.parse import urlparse, parse_qs
 JST=ZoneInfo("Asia/Tokyo")
 SLOTS=(25,10,5,2,1)
 class SourceDenied(RuntimeError):pass
@@ -50,6 +51,32 @@ def parse_odds(html,date,r,deadline,names):
             k="-".join(map(str,combo));need(k not in out,"duplicate odds");out[k]=float(v)
     need(len(out)==120,"odds incomplete")
     return updated,out
+def parse_venue_odds(html,date,r,names):
+    """Venue's public odds table; no source publication time is provided."""
+    s=BeautifulSoup(html,"html.parser")
+    links=[a for a in s.find_all("a",href=True) if txt(a)=="3連単"]
+    need(len(links)==1,"venue trifecta identity")
+    q=parse_qs(urlparse(links[0]["href"]).query)
+    need(q.get("day")==[date.replace("-","")] and q.get("race")==[str(r)] and q.get("kind")==["Odds1"],"venue date/race identity")
+    tables=s.select("table.odds3Tan")
+    need(len(tables)==6,"six venue odds tables required")
+    out={}
+    for i,t in enumerate(tables,1):
+        data=rows(t);need(len(data)==21 and len(data[0])==1 and txt(data[0][0])==norm(names[i]),"venue racer/table identity")
+        second=None
+        for n,row in enumerate(data[1:]):
+            group=n%4==0
+            need(len(row)==(4 if n==0 else 3 if group else 2),"venue odds row shape")
+            if n==0:need(txt(row[0])==str(i) and row[0].get("rowspan")=="20" and "chaku_1" in row[0].get("class",[]),"venue first identity")
+            if group:
+                cell=row[-3];second=int(txt(cell))
+                need(cell.get("rowspan")=="4" and "chaku_2" in cell.get("class",[]),"venue second identity")
+            third=int(txt(row[-2]));v=txt(row[-1])
+            need("chaku_3" in row[-2].get("class",[]) and "odds" in row[-1].get("class",[]) and len({i,second,third})==3 and 1<=second<=6 and 1<=third<=6,"venue combination")
+            need((re.fullmatch(r"\d{1,5}\.\d",v) or re.fullmatch(r"[1-9]\d{3,5}",v)) and float(v)>=1,"venue odds value")
+            k=f"{i}-{second}-{third}";need(k not in out,"venue odds duplicate");out[k]=float(v)
+    need(len(out)==120,"venue odds incomplete")
+    return out
 def parse_result(html,r,deadline,ids):
     s=BeautifulSoup(html,"html.parser");identity(s,r,deadline,"raceresult")
     finish=table(s,["着","枠","ボートレーサー","レースタイム"])
@@ -130,10 +157,14 @@ def main():
         need(get(key)==envelope,"R2 readback")
     # One daily circuit breaker for this upstream, shared by both threads
     # and subsequent shadow sessions. No changes to LIVE or engine jobs.
-    guard_key=f"phase3/ashiya/odds-result/{date}/national-source-denied.json"
-    source_stop=Event()
+    odds_stop=Event()
+    result_stop=Event()
     source_lock=Lock()
     def source(page,r):
+        venue=page=="odds3t"
+        source_stop=odds_stop if venue else result_stop
+        source_name="ashiya-venue" if venue else "national"
+        guard_key=f"phase3/ashiya/odds-result/{date}/{source_name}-source-denied.json"
         with source_lock:
             if source_stop.is_set():raise SourceDenied("source stopped")
             # Fail closed if the persisted guard cannot be read.
@@ -145,7 +176,7 @@ def main():
                 if access_denied(e):
                     source_stop.set()
                     try:
-                        put(guard_key,{"schema":1,"date":date,"venue":"ashiya","source":"boatrace.jp","reason":str(e)[:120],"at":now().isoformat()})
+                        put(guard_key,{"schema":1,"date":date,"venue":"ashiya","source":"boatrace-ashiya.com" if venue else "boatrace.jp","reason":str(e)[:120],"at":now().isoformat()})
                     except Exception as guard_error:
                         print("source guard persistence failed:",str(guard_error)[:160],flush=True)
                     raise SourceDenied(str(e)) from e
@@ -164,7 +195,7 @@ def main():
     def result_loop():
         # Own execution lane: never waits for odds, rotate pending races like Omura.
         last_race=0
-        while not source_stop.is_set() and now()<end and now().date().isoformat()==date and len(results)<len(cutoffs):
+        while not result_stop.is_set() and now()<end and now().date().isoformat()==date and len(results)<len(cutoffs):
             next_race=choose_result(cutoffs,results,result_retry,now(),last_race)
             if next_race is None:
                 time.sleep(5);continue
@@ -186,10 +217,10 @@ def main():
     if recovery:results_done.set()
     else:result_thread.start()
     print("session",date,"end",end.isoformat(),flush=True)
-    while not source_stop.is_set() and now()<end and now().date().isoformat()==date:
+    while not odds_stop.is_set() and now()<end and now().date().isoformat()==date:
         # Each race runs only in its pre-cutoff window; retry failures with bounded backoff.
         for r,c in cutoffs.items():
-            if source_stop.is_set():break
+            if odds_stop.is_set():break
             t=now();slot=odds_window(c,t)
             if slot is None:continue
             k=(r,slot);due=c-timedelta(minutes=slot)
@@ -201,9 +232,9 @@ def main():
                 if recovery and get(prefix+f"odds-{slot}.json") is not None:
                     odds_saved.add(k);continue
                 html=source("odds3t",r);fetched=now()
-                updated,odds=parse_odds(html,date,r,races[r]["deadline"],{int(x["lane"]):x["name"] for x in races[r]["racers"]})
-                need(due<=fetched<c and updated<=fetched and updated<c and updated>=fetched-timedelta(minutes=60),"odds time mismatch")
-                d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"official_venue_odds","prediction_input":False,"slot":slot,"source_updated_at":updated.isoformat(),"fetched_at":fetched.isoformat(),"odds":odds}
+                odds=parse_venue_odds(html,date,r,{int(x["lane"]):x["name"] for x in races[r]["racers"]})
+                need(due<=fetched<c,"odds time mismatch")
+                d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"ashiya_official_display_odds","prediction_input":False,"slot":slot,"source_updated_at":None,"fetched_at":fetched.isoformat(),"odds":odds}
                 # A late capture is published as latest, never as a missed historical snapshot.
                 if not recovery and due<=fetched<min(due+timedelta(minutes=1),c):
                     if get(prefix+f"odds-{slot}.json") is None:put(prefix+f"odds-{slot}.json",d,c)
@@ -218,11 +249,11 @@ def main():
         time.sleep(5)
     if not recovery:result_thread.join()
     print("session ended",len(results),"verified results; odds attempted",len(attempts),flush=True)
-    if source_stop.is_set():
+    if odds_stop.is_set():
         for r,c in cutoffs.items():
             if now()<c and r not in verified_races:
                 report_odds(r,"source denied; no further requests today")
-        raise SystemExit("national source denied; odds/results stopped, LIVE/engine unaffected")
+        raise SystemExit("venue odds source denied; odds stopped, LIVE/engine unaffected")
     # An odds job must never report success when a race has no verified odds.
     # A previous valid snapshot may already exist (e.g. isolated recovery).
     def valid_latest(raw,r):
@@ -231,9 +262,10 @@ def main():
             envelope=json.loads(raw);payload=envelope["payload"]
             if hashlib.sha256(payload.encode()).hexdigest()!=envelope["sha256"]:return False
             d=json.loads(payload);c=cutoffs[r]
-            f=datetime.fromisoformat(d["fetched_at"]);u=datetime.fromisoformat(d["source_updated_at"])
+            f=datetime.fromisoformat(d["fetched_at"]);u=d["source_updated_at"]
+            time_ok=(d["origin"]=="ashiya_official_display_odds" and u is None) or (d["origin"]=="official_venue_odds" and isinstance(u,str) and f-timedelta(minutes=60)<=datetime.fromisoformat(u)<=f)
             expected={f"{a}-{b}-{k}" for a in range(1,7) for b in range(1,7) for k in range(1,7) if len({a,b,k})==3}
-            return (d["schema"]==1 and d["venue"]=="ashiya" and d["date"]==date and d["race"]==r and d["deadline"]==races[r]["deadline"] and d["morning_commit"]==prov["source_commit"] and d["origin"]=="official_venue_odds" and d["prediction_input"] is False and d["slot"] is None and c-timedelta(minutes=25)<=f<c and f-timedelta(minutes=60)<=u<=f and set(d["odds"])==expected and all(type(v) in (int,float) and 1<=v<=1000000 for v in d["odds"].values()))
+            return (d["schema"]==1 and d["venue"]=="ashiya" and d["date"]==date and d["race"]==r and d["deadline"]==races[r]["deadline"] and d["morning_commit"]==prov["source_commit"] and time_ok and d["prediction_input"] is False and d["slot"] is None and c-timedelta(minutes=25)<=f<c and set(d["odds"])==expected and all(type(v) in (int,float) and 1<=v<=1000000 for v in d["odds"].values()))
         except (ValueError,KeyError,TypeError,AttributeError):return False
     missing=[]
     for r in cutoffs:

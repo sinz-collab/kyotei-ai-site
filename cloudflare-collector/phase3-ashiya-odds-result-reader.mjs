@@ -26,7 +26,8 @@ export default {async fetch(req,env){
  if(kind==="odds"){
   const updated=Date.parse(d.source_updated_at),latest=key.endsWith("/latest.json"),slot=latest?null:Number(key.match(/odds-(\d+)/)[1]);
   const timeOK=latest?f>=c-25*60000&&f<c:f>=c-slot*60000&&f<Math.min(c,c-(slot-1)*60000);
-  if(d.origin!=="official_venue_odds"||d.slot!==slot||!Number.isFinite(updated)||updated>f||!timeOK||updated<f-60*60000||stored>=c||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))throw Error("odds");
+  const sourceTimeOK=(d.origin==="ashiya_official_display_odds"&&d.source_updated_at===null)||(d.origin==="official_venue_odds"&&Number.isFinite(updated)&&updated<=f&&updated>=f-60*60000);
+  if(!sourceTimeOK||d.slot!==slot||!timeOK||stored>=c||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))throw Error("odds");
  }else{
   if(d.origin!=="official_venue_result"||f<c+9*60000||!six(d.entries?.map(x=>x.lane))||!six(d.entries?.map(x=>x.course))||d.entries.some((x,i)=>x.place!==i+1||!Number.isInteger(x.player_id)||!/^(?:F|L)?0?\.\d{2}$/.test(x.start_raw))||d.order?.join(",")!==d.entries.slice(0,3).map(x=>x.lane).join(",")||!Number.isSafeInteger(d.payout3t)||d.payout3t<1||!Number.isInteger(d.popularity3t)||d.popularity3t<1||d.popularity3t>120||!["逃げ","差し","まくり","まくり差し","抜き","恵まれ"].includes(d.kimarite))throw Error("result");
  }
