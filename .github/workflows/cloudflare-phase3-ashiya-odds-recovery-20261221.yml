@@ -1,0 +1,55 @@
+name: Phase 3 Ashiya isolated odds recovery (2026-12-21)
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/cloudflare-phase3-ashiya-odds-recovery-20261221.yml']
+permissions:
+  contents: read
+concurrency:
+  group: phase3-ashiya-odds-recovery-20261221
+  cancel-in-progress: false
+jobs:
+  odds_results:
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 155
+    env:
+      ASHIYA_FIRST: '2'
+      ASHIYA_LAST: '6'
+      ASHIYA_RECOVERY_LATEST_ONLY: '1'
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install parser dependency
+        run: python -m pip install beautifulsoup4
+      - name: Deploy private source and read-only reader, then run session
+        run: |
+          set -euo pipefail
+          [[ "$(TZ=Asia/Tokyo date +%F)" == 2026-12-21 ]] || exit 0
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success and (.result|length)==1)|.result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          worker="kyotei-ashiya-or-recovery-$GITHUB_RUN_ID"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$worker"
+          trap 'curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" >/dev/null || true' EXIT
+          key=$(openssl rand -hex 32); echo "::add-mask::$key"
+          jq -n --arg key "$key" '{main_module:"phase3-ashiya-odds-result-source.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > meta.json
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@meta.json;type=application/json" -F "phase3-ashiya-odds-result-source.mjs=@cloudflare-collector/phase3-ashiya-odds-result-source.mjs;type=application/javascript+module" "$root" | jq -e '.success'
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success'
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          node --check cloudflare-collector/phase3-ashiya-odds-result-reader.mjs
+          node --check cloudflare-collector/phase3-ashiya-odds-result-source.mjs
+          python -m py_compile scripts/phase3_ashiya_odds_result_session.py
+          reader=kyotei-phase3-ashiya-odds-result-reader
+          readroot="$api/accounts/$CF_ACCOUNT/workers/scripts/$reader"
+          jq -n '{main_module:"phase3-ashiya-odds-result-reader.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"}]}' > reader-meta.json
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@reader-meta.json;type=application/json" -F "phase3-ashiya-odds-result-reader.mjs=@cloudflare-collector/phase3-ashiya-odds-result-reader.mjs;type=application/javascript+module" "$readroot" | jq -e '.success'
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$readroot/subdomain" | jq -e '.success'
+          export CF_ACCOUNT SOURCE_URL="https://$worker.$sub.workers.dev/" SOURCE_KEY="$key"
+          python -u scripts/phase3_ashiya_odds_result_session.py

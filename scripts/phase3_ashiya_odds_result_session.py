@@ -133,7 +133,8 @@ def main():
         try:put(f"phase3/ashiya/odds-result/{date}/{r:02d}/status.json",{"schema":1,"venue":"ashiya","date":date,"race":r,"status":message[:160],"updated_at":now().isoformat(),"diagnostic_only":True})
         except Exception:pass
     attempts={};odds_retry={};odds_saved=set();results=set();result_retry={}
-    end=max(cutoffs.values())+timedelta(minutes=30)
+    recovery=os.environ.get("ASHIYA_RECOVERY_LATEST_ONLY")=="1"
+    end=max(cutoffs.values())+(timedelta(0) if recovery else timedelta(minutes=30))
     results_done=Event()
     def result_loop():
         # Own execution lane: never waits for odds, rotate pending races like Omura.
@@ -155,7 +156,8 @@ def main():
             except Exception as e:print(f"{r}R result unverified: {type(e).__name__}: {str(e)[:160]}",flush=True)
         results_done.set()
     result_thread=Thread(target=result_loop,name="ashiya-results")
-    result_thread.start()
+    if recovery:results_done.set()
+    else:result_thread.start()
     print("session",date,"end",end.isoformat(),flush=True)
     while now()<end and now().date().isoformat()==date:
         # Each race runs only in its pre-cutoff window; retry failures with bounded backoff.
@@ -168,12 +170,14 @@ def main():
             odds_retry[k]=t+timedelta(seconds=12)
             prefix=f"phase3/ashiya/odds-result/{date}/{r:02d}/"
             try:
+                if recovery and get(prefix+f"odds-{slot}.json") is not None:
+                    odds_saved.add(k);continue
                 html=source("odds3t",r);fetched=now()
                 updated,odds=parse_odds(html,date,r,races[r]["deadline"],{int(x["lane"]):x["name"] for x in races[r]["racers"]})
                 need(due<=fetched<c and updated<=fetched and updated<c and updated>=fetched-timedelta(minutes=60),"odds time mismatch")
                 d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"official_venue_odds","prediction_input":False,"slot":slot,"source_updated_at":updated.isoformat(),"fetched_at":fetched.isoformat(),"odds":odds}
                 # A late capture is published as latest, never as a missed historical snapshot.
-                if due<=fetched<min(due+timedelta(minutes=1),c):
+                if not recovery and due<=fetched<min(due+timedelta(minutes=1),c):
                     if get(prefix+f"odds-{slot}.json") is None:put(prefix+f"odds-{slot}.json",d,c)
                 latest={**d,"slot":None}
                 put(prefix+"latest.json",latest,c)
@@ -181,9 +185,10 @@ def main():
                 report_odds(r,f"{slot}min latest verified; attempt {attempts[k]}")
             except Exception as e:
                 report_odds(r,f"{slot}min attempt {attempts[k]} unverified: {type(e).__name__}: {str(e)[:120]}")
+                if any(x in str(e) for x in ("upstream=403","upstream=429","HTTP 403","HTTP 429")):raise SystemExit("access denied; stop odds retrieval")
         if results_done.is_set() and now()>=max(cutoffs.values()):break
         time.sleep(5)
-    result_thread.join()
+    if not recovery:result_thread.join()
     print("session ended",len(results),"verified results; odds attempted",len(attempts),flush=True)
-    if len(results)!=len(cutoffs): raise SystemExit(1)
+    if not recovery and len(results)!=len(cutoffs): raise SystemExit(1)
 if __name__=="__main__":main()
