@@ -1,4 +1,5 @@
 name: Phase 3 shadow daily bootstrap
+run-name: Phase 3 shadow daily bootstrap [${{ inputs.request_id || github.run_id }}]
 on:
   schedule:
     # JST 06:07-20:52, retry every 15 minutes without touching production.
@@ -16,6 +17,10 @@ on:
         description: 'Morning event: all, omura, ashiya1, ashiya7, or none'
         type: string
         default: none
+      request_id:
+        description: 'Correlation ID for the shared morning Cloudflare button'
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -127,6 +132,37 @@ jobs:
             git commit -m "Phase 3: auto mirror validated shared morning forecasts"
             git push origin HEAD:refs/heads/cloudflare-auth-test
           fi
+      - name: Require an actual source for direct read-only verification
+        if: github.event_name == 'workflow_dispatch' && inputs.request_id != '' && inputs.dry_run && steps.source.outputs.commit == ''
+        run: |
+          echo '::error::No validated same-day morning publication was found.'
+          exit 1
+      - name: Verify same-day morning before acknowledging direct notification
+        if: github.event_name == 'workflow_dispatch' && inputs.request_id != '' && !inputs.dry_run
+        run: |
+          python - <<'PY'
+          import hashlib,json,os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from pathlib import Path
+          root=Path("cloudflare-data")
+          date=datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+          p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          m=json.loads((root/"manifest.json").read_text())
+          if p.get("date")!=date or p.get("origin")!="shared_existing_morning" or m.get("date")!=date or m.get("phase3MorningCommit")!=p.get("source_commit"):
+              raise SystemExit("Same-day official morning is not mirrored yet; scheduled backup will retry.")
+          for venue in ("ashiya","omura"):
+              v=p.get("venues",{}).get(venue,{})
+              status=v.get("status")
+              if status=="not_held":
+                  continue
+              if status!="shared_morning_ready":
+                  raise SystemExit(f"{venue}: morning is not verified")
+              raw=(root/"venues"/venue/(date.replace("-","")+".json")).read_bytes()
+              if hashlib.sha256(raw).hexdigest()!=v["sha256"]:
+                  raise SystemExit(f"{venue}: morning hash mismatch")
+          print("Same-day shadow morning, active venue hashes, and non-held venue status verified.")
+          PY
       - name: Arm Omura for remaining races in the verified day
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
         id: arm
