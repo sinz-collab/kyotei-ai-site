@@ -1,7 +1,17 @@
+async function noticeMatches(b){
+ if(!b.morning_deadline||b.morning_deadline===b.deadline)return true;
+ if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(b.deadline))return false;
+ const response=await fetch("https://www.boatrace-ashiya.com/",{redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(10000)});
+ if(!response.ok)return false;
+ const h=(await response.text()).replace(/<[^>]+>/g," ").normalize("NFKC").replace(/\s+/g,"");
+ const [,month,day]=b.date.split("-").map(Number);
+ return h.includes("本日"+month+"月"+day+"日")&&new RegExp("第"+b.race+"Rのスタート展示は\\d{1,2}:\\d{2}[、,]発売締切予定時刻は"+b.deadline+"となっております").test(h);
+}
 export default {async fetch(req,env){
  if(req.method!=="POST"||req.headers.get("x-probe-key")!==env.PROBE_KEY)return new Response("Not found",{status:404});
  const b=await req.json(),date=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
  if(b.date!==date||!Number.isInteger(b.race)||b.race<1||b.race>12||!["odds3t","raceresult","racelist"].includes(b.page))return new Response("Bad request",{status:400});
+ if(b.page==="odds3t"){try{if(!await noticeMatches(b))return Response.json({state:"deadline_notice_unverified"},{status:409});}catch{return Response.json({state:"deadline_notice_unverified"},{status:409});}}
  const url=b.page==="odds3t"?"https://www.boatrace-ashiya.com/modules/yosou/group-odds-result.php?day="+date.replaceAll("-","")+"&race="+b.race+"&if=1":"https://www.boatrace.jp/owpc/pc/race/"+b.page+"?rno="+b.race+"&jcd=21&hd="+date.replaceAll("-","");
  let r;try{r=await fetch(url,{redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(12000)});}catch{return Response.json({state:"official_fetch_error"},{status:502});}
  if(!r.ok)return Response.json({state:"source_http",http:r.status},{status:502});

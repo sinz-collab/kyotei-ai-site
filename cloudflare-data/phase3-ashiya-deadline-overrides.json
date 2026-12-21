@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "date": "2026-12-22",
+  "venue": "ashiya",
+  "morning_commit": "a65cda85b2a034bd4f1a5f5d04d660d373cae55b",
+  "source": "https://www.boatrace-ashiya.com/",
+  "races": [
+    {
+      "race": 1,
+      "morning_deadline": "08:47",
+      "deadline": "09:22",
+      "exhibition": "09:02",
+      "reason": "霧による公式告知"
+    }
+  ]
+}

@@ -267,6 +267,17 @@ function boatColor(n) {
   }[Number(n)] || "#64748b";
 }
 
+async function applyAshiyaScheduleCorrection(payload){
+  if(!window.KYOTEI_VALIDATION_MODE||payload?.venueId!=="ashiya"||manifest?.phase3Origin!=="shared_existing_morning")return;
+  try{
+    const d=await fetchJsonOnce("phase3-ashiya-deadline-overrides.json");
+    if(d.schema!==1||d.date!==payload.date||d.venue!=="ashiya"||d.morning_commit!==manifest.phase3MorningCommit||d.source!=="https://www.boatrace-ashiya.com/"||!Array.isArray(d.races))return;
+    for(const x of d.races){
+      const row=payload.races?.find(r=>Number(r.race)===x.race);
+      if(row&&row.deadline===x.morning_deadline&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x.deadline))row.deadline=x.deadline;
+    }
+  }catch(_){}
+}
 async function fetchJsonOnce(path) {
   let lastError = null;
   for (const url of dataUrls(path)) {
@@ -1047,6 +1058,7 @@ async function refreshWakamatsuVenuePayload() {
   if (!venue?.dataPath) return false;
 
   const latestPayload = await fetchJson(venue.dataPath);
+  await applyAshiyaScheduleCorrection(latestPayload);
   const races = Array.isArray(latestPayload.races) ? latestPayload.races : [];
   const complete = races.length === 12 && races.every((raceData) =>
     Array.isArray(raceData.racers) && raceData.racers.length === 6
@@ -1259,6 +1271,7 @@ async function openVenue(slug, route = {}) {
   }
   $("syncState").textContent = "FETCH";
   const payload = await fetchJson(v.dataPath);
+  await applyAshiyaScheduleCorrection(payload);
   const races = Array.isArray(payload.races) ? payload.races : [];
   const complete = races.length === 12 && races.every((race) =>
     Array.isArray(race.racers) && race.racers.length === 6

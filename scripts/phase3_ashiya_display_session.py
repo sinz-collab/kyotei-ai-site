@@ -3,6 +3,7 @@
 import hashlib,json,os,time,subprocess,tempfile
 from datetime import datetime,timedelta
 from pathlib import Path
+from phase3_ashiya_schedule import effective_deadline
 from zoneinfo import ZoneInfo
 JST=ZoneInfo("Asia/Tokyo")
 now=lambda:datetime.now(JST)
@@ -15,10 +16,10 @@ assert hashlib.sha256(raw).hexdigest()==prov["venues"]["ashiya"]["sha256"]
 doc=json.loads(raw);assert doc["date"]==date and doc["venueId"]=="ashiya"
 races=[]
 for r in doc["races"]:
-    race=int(r["race"]);deadline=r["deadline"]
+    race=int(r["race"]);deadline=effective_deadline(date,race,r["deadline"],prov,root)
     ids=[int(x["player_id"]) for x in sorted(r["racers"],key=lambda x:int(x["lane"]))]
     assert len(ids)==6 and len(set(ids))==6
-    races.append((datetime.fromisoformat(date+"T"+deadline+":00+09:00"),{"date":date,"race":race,"deadline":deadline,"ids":ids,"morning_commit":prov["source_commit"]}))
+    races.append((datetime.fromisoformat(date+"T"+deadline+":00+09:00"),{"date":date,"race":race,"deadline":deadline,"morning_deadline":r["deadline"],"ids":ids,"morning_commit":prov["source_commit"]}))
 assert [x[1]["race"] for x in races]==list(range(1,13))
 assert all(a[0]<b[0] for a,b in zip(races,races[1:]))
 first=int(os.environ.get("ASHIYA_FIRST","1"));last=int(os.environ.get("ASHIYA_LAST","12"))

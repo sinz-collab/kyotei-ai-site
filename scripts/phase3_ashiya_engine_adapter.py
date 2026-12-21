@@ -5,6 +5,7 @@ No public output; diagnostic artifact only. The gate producer must certify the o
 import argparse, hashlib, json, math, re, subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
+from phase3_ashiya_schedule import effective_deadline
 from zoneinfo import ZoneInfo
 
 JST=ZoneInfo("Asia/Tokyo")
@@ -31,7 +32,7 @@ def documents(e,gate,morning,prov,now,source_sha):
     need(e.get("schema")==1 and e.get("venue")=="ashiya" and e.get("origin")=="official_venue_display_exhibition" and e.get("diagnostic_only") is True and e.get("prediction_input") is False and e.get("publishable") is False and e.get("archive_only") is False,"display source not eligible")
     need(morning.get("date")==date and morning.get("venueId")=="ashiya" and prov.get("date")==date and prov.get("origin")=="shared_existing_morning" and prov["venues"]["ashiya"]["status"]=="shared_morning_ready" and e["morning_commit"]==prov["source_commit"],"morning identity")
     row=next(x for x in morning["races"] if int(x["race"])==race)
-    need(row["deadline"]==e["deadline"],"morning deadline mismatch")
+    need(effective_deadline(date,race,row["deadline"],prov)==e["deadline"],"verified schedule correction mismatch")
     cutoff=stamp(date+"T"+e["deadline"]+":00+09:00")
     fetched=stamp(e["fetched_at"])
     need(stamp(prov["source_commit_time"])<=fetched<=now<cutoff and fetched>=cutoff-timedelta(minutes=25),"cutoff or provenance")
@@ -79,6 +80,8 @@ def main():
     cutoff=stamp(e["date"]+"T"+e["deadline"]+":00+09:00")
     budget=min(30,int((cutoff-datetime.now(JST)).total_seconds()/2))
     need(budget>=2,"not enough time before cutoff")
+    # Adjust only the isolated runtime copy after immutable morning validation and official gate.
+    next(r for r in m["races"] if int(r["race"])==e["race_no"])["deadline"]=e["deadline"]
     actual,metrics=execute_adopted(a.engine_root.resolve(),"ashiya",e["date"],e["race_no"],m,m,raw_docs,budget)
     need(datetime.now(JST)<cutoff,"engine finished after cutoff")
     need(len(metrics)==2 and all(x["exit_code"]==0 for x in metrics),"unchanged engine failed")

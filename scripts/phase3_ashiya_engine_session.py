@@ -3,6 +3,7 @@
 import hashlib, json, os, subprocess, sys, tempfile, time
 from datetime import datetime, timedelta
 from pathlib import Path
+from phase3_ashiya_schedule import effective_deadline
 from zoneinfo import ZoneInfo
 from phase3_ashiya_engine_adapter import PIN, need
 
@@ -55,7 +56,7 @@ def main():
     need(sha(raw) == prov["venues"]["ashiya"]["sha256"], "morning hash mismatch")
     morning = decode(raw)
     need(morning["date"] == date and morning["venueId"] == "ashiya", "morning identity")
-    races = {int(r["race"]): (r["deadline"], datetime.fromisoformat(date+"T"+r["deadline"]+":00+09:00")) for r in morning["races"]}
+    races = {int(r["race"]): (d, datetime.fromisoformat(date+"T"+d+":00+09:00")) for r in morning["races"] for d in [effective_deadline(date,int(r["race"]),r["deadline"],prov,root)]}
     need(set(races) == set(range(1, 13)), "incomplete race schedule")
     first=int(os.environ.get("ASHIYA_FIRST","1"));last=int(os.environ.get("ASHIYA_LAST","12"))
     need(1<=first<=last<=12,"invalid race range")

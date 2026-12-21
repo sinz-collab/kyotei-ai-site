@@ -3,6 +3,7 @@
 import hashlib,json,os,re,subprocess,tempfile,time,unicodedata
 from datetime import datetime,timedelta
 from pathlib import Path
+from phase3_ashiya_schedule import effective_deadline
 from threading import Thread, Event, Lock
 from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
@@ -140,6 +141,8 @@ def main():
     need(hashlib.sha256(raw).hexdigest()==prov["venues"]["ashiya"]["sha256"],"morning hash")
     m=json.loads(raw);need(m["date"]==date and m["venueId"]=="ashiya","morning identity")
     races={int(x["race"]):x for x in m["races"]};need(set(races)==set(range(1,13)),"schedule incomplete")
+    for r,x in races.items():
+        x["morning_deadline"]=x["deadline"];x["deadline"]=effective_deadline(date,r,x["deadline"],prov,root)
     cutoffs={r:datetime.fromisoformat(date+"T"+x["deadline"]+":00+09:00") for r,x in races.items()}
     first=int(os.environ.get("ASHIYA_FIRST","1"));last=int(os.environ.get("ASHIYA_LAST","12"))
     need(1<=first<=last<=12,"invalid race range")
@@ -171,7 +174,7 @@ def main():
             if get(guard_key) is not None:
                 source_stop.set();raise SourceDenied("source denied earlier today")
             try:
-                b=call(os.environ["SOURCE_URL"],headers,encode({"date":date,"race":r,"page":page}),"POST",timeout=20)
+                b=call(os.environ["SOURCE_URL"],headers,encode({"date":date,"race":r,"page":page,"deadline":races[r]["deadline"],"morning_deadline":races[r]["morning_deadline"]}),"POST",timeout=20)
             except RuntimeError as e:
                 if access_denied(e):
                     source_stop.set()
