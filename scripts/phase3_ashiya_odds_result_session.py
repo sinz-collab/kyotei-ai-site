@@ -3,11 +3,14 @@
 import hashlib,json,os,re,subprocess,tempfile,time,unicodedata
 from datetime import datetime,timedelta
 from pathlib import Path
-from threading import Thread, Event
+from threading import Thread, Event, Lock
 from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 JST=ZoneInfo("Asia/Tokyo")
 SLOTS=(25,10,5,2,1)
+class SourceDenied(RuntimeError):pass
+def access_denied(exc):
+    return re.search(r"(?:upstream=|HTTP )(403|429)\b",str(exc)) is not None
 def now():return datetime.now(JST)
 def need(ok,msg):
     if not ok:raise ValueError(msg)
@@ -118,9 +121,6 @@ def main():
     base="https://api.cloudflare.com/client/v4/accounts/"+os.environ["CF_ACCOUNT"]+"/r2/buckets/kyotei-cloudflare-shadow/objects/"
     auth={"Authorization":"Bearer "+os.environ["CF_TOKEN"]}
     headers={"x-probe-key":os.environ["SOURCE_KEY"],"Content-Type":"application/json"}
-    def source(page,r):
-        b=call(os.environ["SOURCE_URL"],headers,encode({"date":date,"race":r,"page":page}),"POST",timeout=20)
-        need(len(b)<700000,"source too large");return b
     def get(key):return call(base+key,auth,missing=True)
     def put(key,d,cutoff=None):
         payload=encode(d);envelope=encode({"payload":payload.decode(),"sha256":hashlib.sha256(payload).hexdigest()})
@@ -128,18 +128,43 @@ def main():
         response=json.loads(call(base+key,{**auth,"Content-Type":"application/json"},envelope,"PUT",timeout=5))
         need(response["success"] is True,"R2 save")
         need(get(key)==envelope,"R2 readback")
+    # One daily circuit breaker for this upstream, shared by both threads
+    # and subsequent shadow sessions. No changes to LIVE or engine jobs.
+    guard_key=f"phase3/ashiya/odds-result/{date}/national-source-denied.json"
+    source_stop=Event()
+    source_lock=Lock()
+    def source(page,r):
+        with source_lock:
+            if source_stop.is_set():raise SourceDenied("source stopped")
+            # Fail closed if the persisted guard cannot be read.
+            if get(guard_key) is not None:
+                source_stop.set();raise SourceDenied("source denied earlier today")
+            try:
+                b=call(os.environ["SOURCE_URL"],headers,encode({"date":date,"race":r,"page":page}),"POST",timeout=20)
+            except RuntimeError as e:
+                if access_denied(e):
+                    source_stop.set()
+                    try:
+                        put(guard_key,{"schema":1,"date":date,"venue":"ashiya","source":"boatrace.jp","reason":str(e)[:120],"at":now().isoformat()})
+                    except Exception as guard_error:
+                        print("source guard persistence failed:",str(guard_error)[:160],flush=True)
+                    raise SourceDenied(str(e)) from e
+                raise
+            need(len(b)<700000,"source too large");return b
     def report_odds(r,message):
         print(f"{r}R odds {message}",flush=True)
         try:put(f"phase3/ashiya/odds-result/{date}/{r:02d}/status.json",{"schema":1,"venue":"ashiya","date":date,"race":r,"status":message[:160],"updated_at":now().isoformat(),"diagnostic_only":True})
         except Exception:pass
     attempts={};odds_retry={};odds_saved=set();results=set();result_retry={}
+    # Track actual readback-verified latest values, not merely attempted slots.
+    verified_races=set()
     recovery=os.environ.get("ASHIYA_RECOVERY_LATEST_ONLY")=="1"
     end=max(cutoffs.values())+(timedelta(0) if recovery else timedelta(minutes=30))
     results_done=Event()
     def result_loop():
         # Own execution lane: never waits for odds, rotate pending races like Omura.
         last_race=0
-        while now()<end and now().date().isoformat()==date and len(results)<len(cutoffs):
+        while not source_stop.is_set() and now()<end and now().date().isoformat()==date and len(results)<len(cutoffs):
             next_race=choose_result(cutoffs,results,result_retry,now(),last_race)
             if next_race is None:
                 time.sleep(5);continue
@@ -153,15 +178,18 @@ def main():
                 need(fetched>=c+timedelta(minutes=9),"result too early")
                 d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"official_venue_result","prediction_input":False,"fetched_at":fetched.isoformat(),**data}
                 put(prefix+"result.json",d);results.add(r);print(f"{r}R result verified",flush=True)
+            except SourceDenied as e:
+                print(f"{r}R result stopped: {e}",flush=True);break
             except Exception as e:print(f"{r}R result unverified: {type(e).__name__}: {str(e)[:160]}",flush=True)
         results_done.set()
     result_thread=Thread(target=result_loop,name="ashiya-results")
     if recovery:results_done.set()
     else:result_thread.start()
     print("session",date,"end",end.isoformat(),flush=True)
-    while now()<end and now().date().isoformat()==date:
+    while not source_stop.is_set() and now()<end and now().date().isoformat()==date:
         # Each race runs only in its pre-cutoff window; retry failures with bounded backoff.
         for r,c in cutoffs.items():
+            if source_stop.is_set():break
             t=now();slot=odds_window(c,t)
             if slot is None:continue
             k=(r,slot);due=c-timedelta(minutes=slot)
@@ -181,14 +209,42 @@ def main():
                     if get(prefix+f"odds-{slot}.json") is None:put(prefix+f"odds-{slot}.json",d,c)
                 latest={**d,"slot":None}
                 put(prefix+"latest.json",latest,c)
-                odds_saved.add(k)
+                odds_saved.add(k);verified_races.add(r)
                 report_odds(r,f"{slot}min latest verified; attempt {attempts[k]}")
             except Exception as e:
                 report_odds(r,f"{slot}min attempt {attempts[k]} unverified: {type(e).__name__}: {str(e)[:120]}")
-                if any(x in str(e) for x in ("upstream=403","upstream=429","HTTP 403","HTTP 429")):raise SystemExit("access denied; stop odds retrieval")
+                if isinstance(e,SourceDenied):break
         if results_done.is_set() and now()>=max(cutoffs.values()):break
         time.sleep(5)
     if not recovery:result_thread.join()
     print("session ended",len(results),"verified results; odds attempted",len(attempts),flush=True)
+    if source_stop.is_set():
+        for r,c in cutoffs.items():
+            if now()<c and r not in verified_races:
+                report_odds(r,"source denied; no further requests today")
+        raise SystemExit("national source denied; odds/results stopped, LIVE/engine unaffected")
+    # An odds job must never report success when a race has no verified odds.
+    # A previous valid snapshot may already exist (e.g. isolated recovery).
+    def valid_latest(raw,r):
+        if raw is None:return False
+        try:
+            envelope=json.loads(raw);payload=envelope["payload"]
+            if hashlib.sha256(payload.encode()).hexdigest()!=envelope["sha256"]:return False
+            d=json.loads(payload);c=cutoffs[r]
+            f=datetime.fromisoformat(d["fetched_at"]);u=datetime.fromisoformat(d["source_updated_at"])
+            expected={f"{a}-{b}-{k}" for a in range(1,7) for b in range(1,7) for k in range(1,7) if len({a,b,k})==3}
+            return (d["schema"]==1 and d["venue"]=="ashiya" and d["date"]==date and d["race"]==r and d["deadline"]==races[r]["deadline"] and d["morning_commit"]==prov["source_commit"] and d["origin"]=="official_venue_odds" and d["prediction_input"] is False and d["slot"] is None and c-timedelta(minutes=25)<=f<c and f-timedelta(minutes=60)<=u<=f and set(d["odds"])==expected and all(type(v) in (int,float) and 1<=v<=1000000 for v in d["odds"].values()))
+        except (ValueError,KeyError,TypeError,AttributeError):return False
+    missing=[]
+    for r in cutoffs:
+        prefix=f"phase3/ashiya/odds-result/{date}/{r:02d}/"
+        if r not in verified_races:
+            try:
+                if valid_latest(get(prefix+"latest.json"),r):continue
+            except Exception:pass
+            missing.append(r)
+    if missing:
+        print("races without verified latest odds:",missing,flush=True)
+        raise SystemExit(1)
     if not recovery and len(results)!=len(cutoffs): raise SystemExit(1)
 if __name__=="__main__":main()
