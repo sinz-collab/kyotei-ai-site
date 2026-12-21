@@ -21,10 +21,10 @@ for r in doc["races"]:
     assert len(ids)==6 and len(set(ids))==6
     races.append((datetime.fromisoformat(date+"T"+deadline+":00+09:00"),{"date":date,"race":race,"deadline":deadline,"morning_deadline":r["deadline"],"ids":ids,"morning_commit":prov["source_commit"]}))
 assert [x[1]["race"] for x in races]==list(range(1,13))
-assert all(a[0]<b[0] for a,b in zip(races,races[1:]))
 first=int(os.environ.get("ASHIYA_FIRST","1"));last=int(os.environ.get("ASHIYA_LAST","12"))
 assert 1<=first<=last<=12
 races=[x for x in races if first<=x[1]["race"]<=last]
+assert all(a[0]<b[0] for a,b in zip(races,races[1:]))
 strict=os.environ.get("ASHIYA_PRE_CUTOFF_ONLY")=="1"
 done=set();failed=set();post_attempts={}
 if now()>=races[-1][0]+timedelta(minutes=2):
