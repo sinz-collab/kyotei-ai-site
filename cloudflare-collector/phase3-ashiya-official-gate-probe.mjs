@@ -33,7 +33,7 @@ export default {async fetch(req,env){
   const labelText=[...h.matchAll(/(?:alt|title)=["']([^"']*(?:安定板|周回短縮)[^"']*)["']/g)].map(m=>m[1]).join(" ");
   const flagText=visible+" "+labelText;
   const stabilizer=/安定板/.test(flagText)?(/安定板\s*(?:を\s*)?(?:使用|装着)/.test(flagText)&&!/安定板\s*(?:非使用|不使用|使用なし|なし|使用しない)/.test(flagText)?true:null):false;
-  const lap=/周回短縮|2\s*周(?:レース|回)/.test(flagText)?null:distance[0].includes("1800m")?false:null;
+  const lap=distance[0].includes("1200m")?true:/周回短縮|2\s*周(?:レース|回)/.test(flagText)?null:distance[0].includes("1800m")?false:null;
   if(stabilizer===null||lap===null)return Response.json({state:"ambiguous_conditions",terms,distance});
   const sha=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(h))),x=>x.toString(16).padStart(2,"0")).join("");
   return Response.json({status:"verified_official_race_conditions",venue:"ashiya",date:b.date,race_no:b.race,deadline:b.deadline,official_deadline_verified:true,display_sha256:b.display_sha256,conditions_sha256:sha,stabilizer,lap_shortened:lap,fetched_at:new Date(checked).toISOString(),source:url});

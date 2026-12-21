@@ -26,7 +26,15 @@ def request(url, headers, data=None, method=None, missing=False, timeout=15):
         if proc.returncode: raise RuntimeError(f"{kind}: transport error {proc.returncode}")
         code = int(proc.stdout)
         if missing and code == 404: return None
-        if not 200 <= code < 300: raise RuntimeError(f"{kind}: HTTP {code}")
+        if not 200 <= code < 300:
+            detail=""
+            if kind=="official gate":
+                try:
+                    d=decode(response.read_bytes())
+                    if d.get("state") in ("official_fetch_error","source_http","official_redirect_identity_unverified","too_large"):
+                        detail=" "+d["state"]+(" upstream="+str(d["http"]) if isinstance(d.get("http"),int) else "")+(" page="+d["page"] if d.get("page") in ("racelist","beforeinfo") else "")
+                except (ValueError,OSError,TypeError,AttributeError):pass
+            raise RuntimeError(f"{kind}: HTTP {code}{detail}")
         return response.read_bytes()
 
 def validate(p, date, race, e):
@@ -85,10 +93,10 @@ def main():
         if (cutoff-now()).total_seconds()<45: report(race,"insufficient safe time");return
         schedule=gate(dict(body,page="racelist"))
         if schedule.get("state")!="schedule_verified" or schedule.get("deadline")!=deadline:
-            report(race,"official deadline not verified; retry");return
+            report(race,"official deadline not verified; "+str(schedule.get("state","unknown"))[:60]+"; retry");return
         admitted=gate(dict(body,page="beforeinfo"))
         if admitted.get("status")!="verified_official_race_conditions":
-            report(race,"official conditions not verified; retry");return
+            report(race,"official conditions not verified; "+str(admitted.get("state","unknown"))[:60]+"; retry");return
         if (cutoff-now()).total_seconds()<15: report(race,"insufficient safe execution time");return
         attempts[race]=attempts.get(race,0)+1
         with tempfile.TemporaryDirectory() as td:
@@ -105,8 +113,8 @@ def main():
             payload=encode(p)
             result=decode(request(base+dest,{**auth,"Content-Type":"application/json"},payload,method="PUT",timeout=5))
             need(result.get("success") is True,"R2 write not confirmed")
-            done.add(race)
             need(get(dest)==payload,"R2 readback mismatch")
+            done.add(race)
             report(race,"verified engine + R2 readback; normal=10 fly=10 SAB; diagnostic only")
     print("Session schedule",date,[(r,d) for r,(d,_) in races.items()],flush=True)
     while now().date().isoformat()==date:

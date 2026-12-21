@@ -3,26 +3,30 @@ const json=(x,status=200)=>Response.json(x,{status,headers:{"access-control-allo
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,"0")).join("");
 const six=a=>Array.isArray(a)&&a.length===6&&a.slice().sort((x,y)=>x-y).join(",")==="1,2,3,4,5,6";
 export default {async fetch(req,env){
- const u=new URL(req.url),m=u.pathname.match(/^\/(odds|result)\/(\d{4}-\d{2}-\d{2})\/ashiya\/(0[1-9]|1[0-2])\.json$/);
+ const u=new URL(req.url),m=u.pathname.match(/^\/(odds|result|status)\/(\d{4}-\d{2}-\d{2})\/ashiya\/(0[1-9]|1[0-2])\.json$/);
  if(req.method!=="GET"||!m||u.search)return json({error:"not_found"},404);
  const [,kind,date,race]=m,prefix="phase3/ashiya/odds-result/"+date+"/"+race+"/";
  if(date!==new Date(Date.now()+9*3600000).toISOString().slice(0,10))return json({error:"not_found"},404);
  try{
- let key=prefix+"result.json";
+ let key=prefix+(kind==="status"?"status.json":"result.json");
  if(kind==="odds"){
   const page=await env.SHADOW.list({prefix:prefix+"odds-",limit:10});
   if(page.truncated)throw Error("limit");
   const candidates=page.objects.filter(x=>/^odds-(25|10|5|2|1)\.json$/.test(x.key.slice(prefix.length))).sort((a,b)=>Number(a.key.match(/odds-(\d+)/)[1])-Number(b.key.match(/odds-(\d+)/)[1]));
-  if(!candidates.length)return json({error:"not_found"},404);key=candidates[0].key;
+  const latest=await env.SHADOW.get(prefix+"latest.json");
+  if(latest&&(!candidates.length||new Date(latest.uploaded)>=new Date(candidates[0].uploaded)))key=prefix+"latest.json";else if(candidates.length)key=candidates[0].key;else return json({error:"not_found"},404);
  }
  const o=await env.SHADOW.get(key);if(!o)return json({error:"not_found"},404);
  if(o.size>20000)throw Error("size");
  const e=await o.json();if(typeof e.payload!=="string"||await hash(e.payload)!==e.sha256)throw Error("hash");
- const d=JSON.parse(e.payload),c=Date.parse(date+"T"+d.deadline+":00+09:00"),f=Date.parse(d.fetched_at),stored=new Date(o.uploaded).getTime();
+ const d=JSON.parse(e.payload);
+ if(kind==="status"){if(d.schema!==1||d.date!==date||d.race!==Number(race)||d.venue!=="ashiya"||d.diagnostic_only!==true||typeof d.status!=="string"||d.status.length>160||!Number.isFinite(Date.parse(d.updated_at)))throw Error("status");return json(d);}
+ const c=Date.parse(date+"T"+d.deadline+":00+09:00"),f=Date.parse(d.fetched_at),stored=new Date(o.uploaded).getTime();
  if(d.schema!==1||d.venue!=="ashiya"||d.date!==date||d.race!==Number(race)||d.prediction_input!==false||! /^[a-f0-9]{40}$/.test(d.morning_commit)||![c,f,stored].every(Number.isFinite)||f>stored||stored>Date.now())throw Error("identity");
  if(kind==="odds"){
-  const updated=Date.parse(d.source_updated_at),slot=Number(key.match(/odds-(\d+)/)[1]);
-  if(d.origin!=="official_venue_odds"||d.slot!==slot||!Number.isFinite(updated)||updated>f||f<c-slot*60000||f>=Math.min(c,c-(slot-1)*60000)||stored>=c||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))throw Error("odds");
+  const updated=Date.parse(d.source_updated_at),latest=key.endsWith("/latest.json"),slot=latest?null:Number(key.match(/odds-(\d+)/)[1]);
+  const timeOK=latest?f>=c-25*60000&&f<c:f>=c-slot*60000&&f<Math.min(c,c-(slot-1)*60000);
+  if(d.origin!=="official_venue_odds"||d.slot!==slot||!Number.isFinite(updated)||updated>f||!timeOK||updated<f-60*60000||stored>=c||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))throw Error("odds");
  }else{
   if(d.origin!=="official_venue_result"||f<c+9*60000||!six(d.entries?.map(x=>x.lane))||!six(d.entries?.map(x=>x.course))||d.entries.some((x,i)=>x.place!==i+1||!Number.isInteger(x.player_id)||!/^(?:F|L)?0?\.\d{2}$/.test(x.start_raw))||d.order?.join(",")!==d.entries.slice(0,3).map(x=>x.lane).join(",")||!Number.isSafeInteger(d.payout3t)||d.payout3t<1||!Number.isInteger(d.popularity3t)||d.popularity3t<1||d.popularity3t>120||!["逃げ","差し","まくり","まくり差し","抜き","恵まれ"].includes(d.kimarite))throw Error("result");
  }

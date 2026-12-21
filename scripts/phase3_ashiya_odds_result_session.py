@@ -84,12 +84,24 @@ def call(url,headers,data=None,method="GET",missing=False,timeout=15):
         if p.returncode:raise RuntimeError(f"transport error {p.returncode}")
         code=int(p.stdout)
         if missing and code==404:return None
-        if not 200<=code<300:raise RuntimeError(f"HTTP {code}")
+        if not 200<=code<300:
+            detail=""
+            if method=="POST":
+                try:
+                    d=json.loads(response.read_bytes())
+                    if d.get("state") in ("official_fetch_error","source_http","official_redirect_identity_unverified"):
+                        detail=" "+d["state"]+(" upstream="+str(d["http"]) if isinstance(d.get("http"),int) else "")
+                except (ValueError,OSError,TypeError,AttributeError):pass
+            raise RuntimeError(f"HTTP {code}{detail}")
         return response.read_bytes()
 def choose_result(cutoffs,saved,retry,t,last):
     """Round robin over eligible unresolved races, independently of odds timing."""
     eligible=sorted(r for r,c in cutoffs.items() if r not in saved and t>=c+timedelta(minutes=9) and t>=retry.get(r,c))
     return next((r for r in eligible if r>last),eligible[0] if eligible else None)
+def odds_window(cutoff,t):
+    """Most recent due slot; late retries get their actual timestamp."""
+    if not cutoff-timedelta(minutes=25)<=t<cutoff-timedelta(seconds=15):return None
+    return min(slot for slot in SLOTS if t>=cutoff-timedelta(minutes=slot))
 def main():
     date=now().date().isoformat();root=Path("cloudflare-data")
     prov=json.loads((root/"phase3-morning-provenance.json").read_bytes())
@@ -116,7 +128,11 @@ def main():
         response=json.loads(call(base+key,{**auth,"Content-Type":"application/json"},envelope,"PUT",timeout=5))
         need(response["success"] is True,"R2 save")
         need(get(key)==envelope,"R2 readback")
-    attempts=set();results=set();result_retry={}
+    def report_odds(r,message):
+        print(f"{r}R odds {message}",flush=True)
+        try:put(f"phase3/ashiya/odds-result/{date}/{r:02d}/status.json",{"schema":1,"venue":"ashiya","date":date,"race":r,"status":message[:160],"updated_at":now().isoformat(),"diagnostic_only":True})
+        except Exception:pass
+    attempts={};odds_retry={};odds_saved=set();results=set();result_retry={}
     end=max(cutoffs.values())+timedelta(minutes=30)
     results_done=Event()
     def result_loop():
@@ -142,22 +158,29 @@ def main():
     result_thread.start()
     print("session",date,"end",end.isoformat(),flush=True)
     while now()<end and now().date().isoformat()==date:
-        n=now()
-        # Odds timing runs independently of the dedicated result loop.
+        # Each race runs only in its pre-cutoff window; retry failures with bounded backoff.
         for r,c in cutoffs.items():
-            for slot in SLOTS:
-                due=c-timedelta(minutes=slot);k=(r,slot)
-                if k in attempts or not due<=now()<min(due+timedelta(minutes=1),c-timedelta(seconds=8)):continue
-                attempts.add(k);prefix=f"phase3/ashiya/odds-result/{date}/{r:02d}/"
-                try:
-                    if get(prefix+f"odds-{slot}.json") is not None:continue
-                    html=source("odds3t",r);fetched=now()
-                    updated,odds=parse_odds(html,date,r,races[r]["deadline"],{int(x["lane"]):x["name"] for x in races[r]["racers"]})
-                    need(due<=fetched<min(due+timedelta(minutes=1),c) and updated<=fetched and updated<c and updated>=fetched-timedelta(minutes=60),"odds time mismatch")
-                    d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"official_venue_odds","prediction_input":False,"slot":slot,"source_updated_at":updated.isoformat(),"fetched_at":fetched.isoformat(),"odds":odds}
-                    put(prefix+f"odds-{slot}.json",d,c)
-                    print(f"{r}R odds {slot}min 120 verified",flush=True)
-                except Exception as e:print(f"{r}R odds {slot}min unverified: {type(e).__name__}: {str(e)[:160]}",flush=True)
+            t=now();slot=odds_window(c,t)
+            if slot is None:continue
+            k=(r,slot);due=c-timedelta(minutes=slot)
+            if k in odds_saved or attempts.get(k,0)>=4 or t<odds_retry.get(k,due):continue
+            attempts[k]=attempts.get(k,0)+1
+            odds_retry[k]=t+timedelta(seconds=12)
+            prefix=f"phase3/ashiya/odds-result/{date}/{r:02d}/"
+            try:
+                html=source("odds3t",r);fetched=now()
+                updated,odds=parse_odds(html,date,r,races[r]["deadline"],{int(x["lane"]):x["name"] for x in races[r]["racers"]})
+                need(due<=fetched<c and updated<=fetched and updated<c and updated>=fetched-timedelta(minutes=60),"odds time mismatch")
+                d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"official_venue_odds","prediction_input":False,"slot":slot,"source_updated_at":updated.isoformat(),"fetched_at":fetched.isoformat(),"odds":odds}
+                # A late capture is published as latest, never as a missed historical snapshot.
+                if due<=fetched<min(due+timedelta(minutes=1),c):
+                    if get(prefix+f"odds-{slot}.json") is None:put(prefix+f"odds-{slot}.json",d,c)
+                latest={**d,"slot":None}
+                put(prefix+"latest.json",latest,c)
+                odds_saved.add(k)
+                report_odds(r,f"{slot}min latest verified; attempt {attempts[k]}")
+            except Exception as e:
+                report_odds(r,f"{slot}min attempt {attempts[k]} unverified: {type(e).__name__}: {str(e)[:120]}")
         if results_done.is_set() and now()>=max(cutoffs.values()):break
         time.sleep(5)
     result_thread.join()
