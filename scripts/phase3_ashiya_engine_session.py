@@ -91,7 +91,10 @@ def main():
         if e.get("archive_only") is not False: report(race,"archive excluded");return
         body={"date":date,"race":race,"deadline":deadline,"display_sha256":sha(evidence),"admit":True,
               "starts":[[x["exhibition_course"],x["start_raw"]] for x in sorted(e["before"],key=lambda x:x["exhibition_course"])]}
-        if (cutoff-now()).total_seconds()<45: report(race,"insufficient safe time");return
+        if (cutoff-now()).total_seconds()<45:
+            previous=last_status.get(race,"")
+            if not previous.startswith("insufficient safe time"):report(race,"insufficient safe time; prior: "+previous[:110])
+            return
         schedule=gate(dict(body,page="racelist"))
         if schedule.get("state")!="schedule_verified" or schedule.get("deadline")!=deadline:
             report(race,"official deadline not verified; "+str(schedule.get("state","unknown"))[:60]+"; retry");return

@@ -74,7 +74,7 @@ curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -
 export CF_ACCOUNT SOURCE_URL="https://$worker.$sub.workers.dev/" SOURCE_KEY="$key"
 python -u scripts/phase3_ashiya_odds_result_session.py
 )
-export ASHIYA_FIRST=2 ASHIYA_LAST=12 ASHIYA_ONCE=0 ASHIYA_PRE_CUTOFF_ONLY=1 ASHIYA_RECOVERY_LATEST_ONLY=1
+export ASHIYA_FIRST=6 ASHIYA_LAST=12 ASHIYA_ONCE=0 ASHIYA_PRE_CUTOFF_ONLY=1 ASHIYA_RECOVERY_LATEST_ONLY=1
 export BASE_RUNNER_TEMP="$RUNNER_TEMP"
 mkdir -p "$BASE_RUNNER_TEMP/capture" "$BASE_RUNNER_TEMP/engine" "$BASE_RUNNER_TEMP/odds"
 (RUNNER_TEMP="$BASE_RUNNER_TEMP/capture"; capture) & a=$!

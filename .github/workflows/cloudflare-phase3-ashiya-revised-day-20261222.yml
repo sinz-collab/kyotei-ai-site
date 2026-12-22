@@ -1,4 +1,4 @@
-name: Phase 3 Ashiya revised day recovery (2026-12-22 R2-R12)
+name: Phase 3 Ashiya revised day recovery (2026-12-22 R6-R12, second schedule revision)
 on:
   push:
     branches: [cloudflare-auth-test]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: phase3-ashiya-revised-day-20261222
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   shadow:
     if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'

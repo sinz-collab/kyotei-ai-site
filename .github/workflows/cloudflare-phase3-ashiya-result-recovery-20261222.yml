@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: phase3-ashiya-result-only
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   results:
     if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'

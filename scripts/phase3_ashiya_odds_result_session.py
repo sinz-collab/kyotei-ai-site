@@ -252,7 +252,9 @@ def main():
                     need(hashlib.sha256(payload.encode()).hexdigest()==env["sha256"],"existing result hash")
                     need(d["date"]==date and d["race"]==r and d["venue"]=="ashiya" and d["morning_commit"]==prov["source_commit"] and d["prediction_input"] is False,"existing result identity")
                     if d["deadline"]==races[r]["deadline"]:results.add(r);continue
-                    need(d["deadline"]==races[r]["morning_deadline"],"unexpected previous result deadline")
+                    previous=json.loads((root/"phase3-ashiya-deadline-overrides.json").read_text())
+                    prior=next((x.get("superseded_deadline") for x in previous["races"] if x["race"]==r),None)
+                    need(d["deadline"] in (races[r]["morning_deadline"],prior),"unexpected previous result deadline")
                 html=source("raceresult",r);fetched=now()
                 data=parse_venue_result(html,races[r]["racers"])
                 need(fetched>=c+timedelta(minutes=9),"result too early")

@@ -271,10 +271,10 @@ async function applyAshiyaScheduleCorrection(payload){
   if(!window.KYOTEI_VALIDATION_MODE||payload?.venueId!=="ashiya"||manifest?.phase3Origin!=="shared_existing_morning")return;
   try{
     const d=await fetchJsonOnce("phase3-ashiya-deadline-overrides.json");
-    if(d.schema!==1||d.date!==payload.date||d.venue!=="ashiya"||d.morning_commit!==manifest.phase3MorningCommit||!["https://www.boatrace-ashiya.com/","https://www.boatrace.jp/owpc/pc/race/racelist?rno=2&jcd=21&hd=20261222"].includes(d.source)||!Array.isArray(d.races))return;
+    if(d.schema!==1||d.date!==payload.date||d.venue!=="ashiya"||d.morning_commit!==manifest.phase3MorningCommit||!["https://www.boatrace-ashiya.com/","https://www.boatrace.jp/owpc/pc/race/racelist?rno=2&jcd=21&hd=20261222","https://www.boatrace.jp/owpc/pc/race/beforeinfo?rno=6&jcd=21&hd=20261222"].includes(d.source)||!Array.isArray(d.races))return;
     for(const x of d.races){
       const row=payload.races?.find(r=>Number(r.race)===x.race);
-      if(row&&row.deadline===x.morning_deadline&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x.deadline))row.deadline=x.deadline;
+      if(row&&row.deadline===x.morning_deadline&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x.deadline)){row.deadline=x.deadline;row._phase3SupersededDeadline=x.superseded_deadline||null;}
     }
   }catch(_){}
 }
@@ -887,9 +887,9 @@ async function loadPhase3AshiyaOdds(){
     const base=new URL("https://kyotei-phase3-ashiya-odds-result-reader.sinz1981.workers.dev/");
     const res=await fetch(new URL("odds/"+date+"/ashiya/"+String(raceNo).padStart(2,"0")+".json",base),{cache:"no-store",signal:AbortSignal.timeout(5000)});
     if(!res.ok||!stillCurrent())return;
-    const d=await res.json(),fetched=Date.parse(d.fetched_at),updated=Date.parse(d.source_updated_at),cutoff=Date.parse(date+"T"+d.deadline+":00+09:00");
+    const d=await res.json(),fetched=Date.parse(d.fetched_at),updated=Date.parse(d.source_updated_at),cutoff=Date.parse(date+"T"+target.deadline+":00+09:00");
     const sourceTimeOK=(d.origin==="ashiya_official_display_odds"&&d.source_updated_at===null)||(d.origin==="official_venue_odds"&&Number.isFinite(updated)&&updated<=fetched&&updated>=fetched-60*60000);
-    if(!stillCurrent()||d.schema!==1||d.date!==date||d.venue!=="ashiya"||d.race!==raceNo||!sourceTimeOK||d.prediction_input!==false||d.deadline!==target.deadline||d.morning_commit!==manifest.phase3MorningCommit||![fetched,cutoff].every(Number.isFinite)||fetched<cutoff-25*60000||fetched>=cutoff||fetched>Date.now()||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))return;
+    if(!stillCurrent()||d.schema!==1||d.date!==date||d.venue!=="ashiya"||d.race!==raceNo||!sourceTimeOK||d.prediction_input!==false||(d.deadline!==target.deadline&&d.deadline!==target._phase3SupersededDeadline)||d.morning_commit!==manifest.phase3MorningCommit||![fetched,cutoff].every(Number.isFinite)||fetched<cutoff-25*60000||fetched>=cutoff||fetched>Date.now()||Object.keys(d.odds??{}).length!==120||!Object.entries(d.odds).every(([k,v])=>/^[1-6]-[1-6]-[1-6]$/.test(k)&&new Set(k.split("-")).size===3&&typeof v==="number"&&Number.isFinite(v)&&v>=1))return;
     if(!target._phase3Odds||Date.parse(target._phase3Odds.fetched_at)<=fetched)target._phase3Odds=d;
   }catch(_){}
 }
@@ -909,7 +909,7 @@ async function loadPhase3AshiyaArchive(){
     const cutoff=Date.parse(date+"T"+target.deadline+":00+09:00"),captured=Date.parse(d.fetched_at);
     const ids=new Map((target.racers||[]).map(r=>[Number(r.lane),Number(r.player_id)]));
     const six=xs=>Array.isArray(xs)&&xs.length===6&&xs.map(Number).sort((a,b)=>a-b).join(",")==="1,2,3,4,5,6";
-    if(!stillCurrent()||d.schema!==1||d.venue!=="ashiya"||d.date!==date||d.race_no!==raceNo||d.deadline!==target.deadline||d.morning_commit!==manifest.phase3MorningCommit||!["official_venue_archived_exhibition","official_venue_display_exhibition"].includes(d.origin)||d.prediction_input!==false||d.publishable!==false||d.diagnostic_only!==true||!Number.isFinite(cutoff)||!Number.isFinite(captured)||(d.origin==="official_venue_archived_exhibition"?captured<cutoff:d.official_deadline_verified!==false||d.archive_only!==(captured>=cutoff))||captured>Date.now()||!Array.isArray(d.before)||!Array.isArray(d.original)||!six(d.before.map(x=>x.lane))||!six(d.before.map(x=>x.exhibition_course))||!six(d.original.map(x=>x.lane))||!d.before.every(x=>ids.get(x.lane)===x.player_id&&/^(?:F|L)?(?:0?\.\d{2})$/.test(x.start_raw))||!d.original.every(x=>Number.isFinite(x.tilt)&&["exhibition_time","lap_time","turn_time","straight_time"].every(k=>Number.isFinite(x[k])&&x[k]>0)))return;
+    if(!stillCurrent()||d.schema!==1||d.venue!=="ashiya"||d.date!==date||d.race_no!==raceNo||(d.deadline!==target.deadline&&!(d.deadline===target._phase3SupersededDeadline&&d.archive_only===false&&captured>=cutoff-25*60000&&captured<cutoff))||d.morning_commit!==manifest.phase3MorningCommit||!["official_venue_archived_exhibition","official_venue_display_exhibition"].includes(d.origin)||d.prediction_input!==false||d.publishable!==false||d.diagnostic_only!==true||!Number.isFinite(cutoff)||!Number.isFinite(captured)||(d.origin==="official_venue_archived_exhibition"?captured<cutoff:d.official_deadline_verified!==false||d.archive_only!==(captured>=cutoff))||captured>Date.now()||!Array.isArray(d.before)||!Array.isArray(d.original)||!six(d.before.map(x=>x.lane))||!six(d.before.map(x=>x.exhibition_course))||!six(d.original.map(x=>x.lane))||!d.before.every(x=>ids.get(x.lane)===x.player_id&&/^(?:F|L)?(?:0?\.\d{2})$/.test(x.start_raw))||!d.original.every(x=>Number.isFinite(x.tilt)&&["exhibition_time","lap_time","turn_time","straight_time"].every(k=>Number.isFinite(x[k])&&x[k]>0)))return;
     const w=d.weather;
     if(!w||!["wind_speed","wave_height","air_temperature","water_temperature"].every(k=>Number.isFinite(w[k]))||!w.weather||!w.wind_direction_text)return;
     const entries=d.before.map(x=>({...d.original.find(o=>o.lane===x.lane),...x}));

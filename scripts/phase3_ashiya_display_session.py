@@ -92,7 +92,10 @@ while now().date().isoformat()==date and now()<races[-1][0]+timedelta(minutes=2)
                     if strict and (existing.get("archive_only") is not False or not cutoff-timedelta(minutes=25)<=captured<cutoff): raise ValueError("archive or wrong window excluded")
                     done.add(race);continue
                 # Replace only same-race evidence tied to the superseded morning deadline.
-                validate({**b,"deadline":b["morning_deadline"]},existing)
+                old=json.loads((root/"phase3-ashiya-deadline-overrides.json").read_text())
+                prior=next((x.get("superseded_deadline") for x in old["races"] if x["race"]==race),None)
+                assert existing.get("deadline") in (b["morning_deadline"],prior),"unknown previous deadline"
+                validate({**b,"deadline":existing["deadline"]},existing)
                 print("superseded morning deadline; fresh collection required",race,flush=True)
             if status in (403,429):raise SystemExit("R2 access denied")
             if status not in (200,404):raise ValueError(f"R2 GET HTTP {status}")
