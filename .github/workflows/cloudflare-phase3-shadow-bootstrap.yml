@@ -14,7 +14,7 @@ on:
         type: boolean
         default: true
       wake_target:
-        description: 'Morning event: all, omura, ashiya1, ashiya7, wakamatsu, or none'
+        description: 'Morning event: all, omura, ashiya1, ashiya7, wakamatsu, wakamatsu7, or none'
         type: string
         default: none
       request_id:
@@ -46,6 +46,9 @@ jobs:
       wake: ${{ steps.wake.outputs.targets }}
       wakamatsu_sha: ${{ steps.wakamatsu.outputs.shadow_sha }}
       wakamatsu_date: ${{ steps.wakamatsu.outputs.date }}
+      waka_live1: ${{ steps.waka_live.outputs.first1 }}
+      waka_live7: ${{ steps.waka_live.outputs.first7 }}
+      wake_date: ${{ steps.source.outputs.date }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -249,6 +252,51 @@ jobs:
           sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
           with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("shadow_sha="+sha+"\ndate="+date+"\n")
           PY
+      - name: Arm Wakamatsu independent LIVE segments
+        id: waka_live
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          python - <<'PY'
+          import hashlib,json,os,subprocess
+          from datetime import datetime,timedelta
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          from urllib.request import Request,urlopen
+          now=datetime.now(ZoneInfo("Asia/Tokyo"));date=now.date().isoformat()
+          root=Path("cloudflare-data");p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          v=p.get("venues",{}).get("wakamatsu",{})
+          if p.get("date")!=date or p.get("origin")!="shared_existing_morning" or v.get("status")!="shared_morning_ready":raise SystemExit(0)
+          raw=(root/"venues"/"wakamatsu"/(date.replace("-","")+".json")).read_bytes()
+          if hashlib.sha256(raw).hexdigest()!=v["sha256"]:raise ValueError("Wakamatsu morning hash mismatch")
+          races=json.loads(raw)["races"]
+          if [int(r["race"]) for r in races]!=list(range(1,13)):raise ValueError("race identity")
+          cut=lambda n:datetime.fromisoformat(date+"T"+races[n-1]["deadline"]+":00+09:00")
+          armed=[]
+          for n in (1,7):
+              if not cut(n)-timedelta(minutes=45)<=now<cut(n+5)+timedelta(minutes=45):continue
+              marker=root/f"phase3-wakamatsu-live-{n}-request.json";attempt=1
+              if marker.exists():
+                  old=json.loads(marker.read_text())
+                  if old.get("date")==date:
+                      if old.get("attempt",1)>=2:continue
+                      prior=str(old.get("bootstrap_run_id",""))
+                      if not prior.isdigit() or prior==os.environ["GITHUB_RUN_ID"]:continue
+                      req=Request("https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/"+prior,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"})
+                      with urlopen(req,timeout=15) as res:state=json.load(res)
+                      if state.get("status")!="completed" or state.get("conclusion") not in ("failure","cancelled","timed_out"):continue
+                      attempt=2
+              marker.write_text(json.dumps({"date":date,"venue":"wakamatsu","scope":"shadow_only","first":n,"last":n+5,"attempt":attempt,"bootstrap_run_id":os.environ["GITHUB_RUN_ID"]})+"\n")
+              subprocess.run(["git","add",str(marker)],check=True);armed.append(n)
+          if armed:
+              subprocess.run(["git","commit","-m","Phase 3: arm Wakamatsu shadow LIVE segments"],check=True)
+              subprocess.run(["git","push","origin","HEAD:refs/heads/cloudflare-auth-test"],check=True)
+              sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+              with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+                  for n in armed:f.write(f"first{n}={sha}\n")
+          PY
       - name: Plan independent wake-ups after morning validation (notification or schedule)
         id: wake
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.wake_target != 'none')
@@ -270,7 +318,7 @@ jobs:
               next_check=max(now+timedelta(minutes=5),now.replace(hour=6,minute=5,second=0,microsecond=0))
               targets.append(dict(target="morning",wake=int(next_check.timestamp()),date=date))
           if morning_ready:
-              for name,venue,first in (("omura","omura",1),("ashiya1","ashiya",1),("ashiya7","ashiya",7),("wakamatsu","wakamatsu",1)):
+              for name,venue,first in (("omura","omura",1),("ashiya1","ashiya",1),("ashiya7","ashiya",7),("wakamatsu","wakamatsu",1),("wakamatsu7","wakamatsu",7)):
                   if os.environ["TARGET"] not in ("all",name):continue
                   v=p.get("venues",{}).get(venue,{})
                   if v.get("status")!="shared_morning_ready":continue
@@ -352,4 +400,26 @@ jobs:
     with:
       shadow_sha: ${{ needs.prepare.outputs.wakamatsu_sha }}
       date: ${{ needs.prepare.outputs.wakamatsu_date }}
+    secrets: inherit
+  wakamatsu_live1:
+    needs: prepare
+    if: needs.prepare.outputs.waka_live1 != ''
+    permissions:
+      contents: read
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@1b4bd8f3b6b2a4a2634fb42097217db6ed234717
+    with:
+      shadow_sha: ${{ needs.prepare.outputs.waka_live1 }}
+      date: ${{ needs.prepare.outputs.wake_date }}
+      first: 1
+    secrets: inherit
+  wakamatsu_live7:
+    needs: prepare
+    if: needs.prepare.outputs.waka_live7 != ''
+    permissions:
+      contents: read
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@1b4bd8f3b6b2a4a2634fb42097217db6ed234717
+    with:
+      shadow_sha: ${{ needs.prepare.outputs.waka_live7 }}
+      date: ${{ needs.prepare.outputs.wake_date }}
+      first: 7
     secrets: inherit
