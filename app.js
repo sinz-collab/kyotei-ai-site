@@ -8,7 +8,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261223-phase3-wakamatsu-tide";
+const SITE_BUILD = "20261223-phase3-wakamatsu-live";
 
 let manifest = null;
 let currentPayload = null;
@@ -929,6 +929,26 @@ async function loadPhase3AshiyaEngine(){
     target._phase3AshiyaEngine={...v,predictionStage:{...v.predictionStage,label:"本予想（検証）",badge:"本予想（検証）"}};
   }catch(_){}
 }
+async function fetchWakamatsuShadow(date,raceNo,kind,payload,target){
+  try{
+    const url="https://kyotei-phase3-wakamatsu-live-reader.sinz1981.workers.dev/live/"+date+"/"+raceNo+"/"+kind+".json";
+    const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(5000)});if(!r.ok)return null;
+    const d=await r.json(),cut=Date.parse(date+"T"+d.deadline+":00+09:00"),t=Date.parse(d.fetched_at);
+    if(currentPayload!==payload||race()!==target||d.schema!==1||d.venue!=="wakamatsu"||d.date!==date||Number(d.race_no)!==Number(raceNo)||d.morning_commit!==manifest.phase3MorningCommit||d.status!=="complete"||!d.complete||!d.data||![cut,t].every(Number.isFinite)||t>Date.now()||!(kind==="result"?t>=cut+9*60000:cut-25*60000<=t&&t<cut))return null;
+    if(["direct","exhibition","original_exhibition","result"].includes(kind)){
+      const rows=kind==="direct"?d.data.racers:d.data.entries;
+      const ids=new Map((target.racers||[]).map(x=>[Number(x.lane),Number(x.player_id)]));
+      if(!Array.isArray(rows)||rows.length!==6||new Set(rows.map(x=>x.lane)).size!==6||rows.some(x=>ids.get(x.lane)!==x.player_id))return null;
+    }
+    if(kind==="odds"&&(Object.keys(d.data.odds||{}).length!==120||Object.values(d.data.odds).some(x=>!Number.isFinite(x)||x<1)))return null;
+    if(kind==="prediction"){
+      const end=Date.parse(d.completed_at),p=d.data.predictionFinal;
+      if(d.engine_commit!=="9e1629ff437d120aec7a691cad25fad3aa748948"||d.prediction_input_before_cutoff!==true||!(t<=end&&end<cut&&end<=Date.now())||p?.finalPredictionStatus!=="complete"||p.tickets?.length!==10||p.flyPrediction?.tickets?.length!==10)return null;
+    }
+    return d;
+  }catch(_){return null;}
+}
+
 async function loadLiveRace() {
   if (!currentPayload || !currentVenueSlug) return;
   if(window.KYOTEI_VALIDATION_MODE && manifest?.phase3Origin==="shared_existing_morning" && currentVenueSlug==="ashiya")return Promise.all([loadPhase3AshiyaArchive(),loadPhase3AshiyaEngine(),loadPhase3AshiyaResult(),loadPhase3AshiyaOdds()]);
@@ -936,15 +956,29 @@ async function loadLiveRace() {
   const date = currentPayload.date;
   const raceNo = String(currentRaceNo).padStart(2, "0");
   const root = `${date}/${currentVenueSlug}/${raceNo}`;
-  const names = ["direct", "exhibition", "original_exhibition", "odds", "result"];
+  const wakaShadow=window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&currentVenueSlug==="wakamatsu";
+  const payload=currentPayload,target=race();
+  const names = ["direct", "exhibition", "original_exhibition", "odds", "result",...(wakaShadow?["prediction"]:[])];
   const documents = {};
   await Promise.all(names.map(async (name) => {
     try {
-      documents[name] = await fetchLiveJson(`${root}/${name}.json`);
+      documents[name] = wakaShadow?await fetchWakamatsuShadow(date,raceNo,name,payload,target):await fetchLiveJson(`${root}/${name}.json`);
     } catch (_) {
       documents[name] = null;
     }
   }));
+  if(wakaShadow){
+    if(currentPayload!==payload||race()!==target)return;
+    const newest=Object.values(documents).filter(Boolean).sort((x,y)=>Date.parse(y.fetched_at)-Date.parse(x.fetched_at))[0];
+    if(newest){target.deadline=newest.deadline;for(const k of names)if(documents[k]&&documents[k].deadline!==newest.deadline)documents[k]=null;}
+    const d=documents.prediction;
+    if(d){
+      target.predictionFinal=d.data.predictionFinal;
+      if(d.data.predictionPre)target.predictionPre=d.data.predictionPre;
+      if(d.data.prediction)target.prediction=d.data.prediction;
+      if(d.data.preds)payload.preds[String(currentRaceNo)]=d.data.preds;
+    }
+  }
   const prediction = pred();
   const currentRace = race();
   const realtime = { ...(currentRace.live || prediction.realtime || {}) };

@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Isolated Wakamatsu shadow race loops. No production writes or post-cutoff predictions."""
+import copy,hashlib,json,os,time,sys,threading
+from datetime import datetime,timedelta
+from urllib.request import Request,urlopen
+from urllib.error import HTTPError
+from pathlib import Path
+from phase3_wakamatsu_tide import ROOT,now,cutoff,morning,r2,valid
+from phase3_wakamatsu_sources import direct,original,parse_odds,parse_result,need
+from phase3_snapshot import validate_tide
+from phase3_replay import execute_adopted,PIN
+def encode(d):return json.dumps(d,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
+def get(key):
+    a=r2(key);return json.loads(a) if a else None
+def put(key,d,limit=None):
+    if limit is not None:need(now()<limit,"cutoff before write")
+    b=encode(d);r2(key,b);need(r2(key)==b,"R2 readback mismatch")
+def api(path):
+    req=Request(os.environ["LIVE_URL"]+path,headers={"x-probe-key":os.environ["LIVE_KEY"]})
+    try:
+        with urlopen(req,timeout=30) as r:return json.load(r)
+    except HTTPError as e:
+        msg=e.read(250).decode(errors="replace")
+        if "upstream=403" in msg or "upstream=429" in msg:raise PermissionError("official source denied "+msg)
+        raise RuntimeError("source HTTP "+str(e.code)+" "+msg)
+def schedule(day):
+    s=api("/schedule?date="+day)
+    need(s.get("date")==day and s.get("venue")=="wakamatsu" and s.get("verified") is True and [x["race"] for x in s["deadlines"]]==list(range(1,13)),"unverified schedule")
+    return {x["race"]:cutoff(day,x["deadline"]) for x in s["deadlines"]}
+def source(day,r,page):
+    x=api(f"/source?date={day}&race={r}&page={page}")
+    need((x["date"],x["venue"],x["race"],x["page"])==(day,"wakamatsu",r,page),"source identity")
+    fetched=datetime.fromisoformat(x["fetched_at"].replace("Z","+00:00"))
+    need(fetched<=now(),"future source");return x["html"],fetched
+def in_window(t,cut):return cut-timedelta(minutes=25)<=t<cut
+def main():
+    day=os.environ["TARGET_DATE"];need(now().date().isoformat()==day,"day mismatch")
+    m=morning(ROOT/"cloudflare-data",day)
+    if m is None:print("Wakamatsu not held");return
+    commit,card=m;first=int(os.environ["FIRST"]);last=int(os.environ["LAST"]);need((first,last) in [(1,6),(7,12)],"segment")
+    races={int(x["race"]):x for x in card["races"]}
+    def key(r,k):return f"phase3/wakamatsu/live/{day}/{r:02d}/{k}.json"
+    def envelope(r,c,data,t):return {"schema":1,"venue":"wakamatsu","date":day,"race_no":r,"deadline":c.strftime("%H:%M"),"morning_commit":commit,"source":"official_cloudflare","complete":True,"status":"complete","fetched_at":t.isoformat(),"data":data}
+    def existing(r,k,c=None):
+        d=get(key(r,k))
+        if d is None:return None
+        need((d.get("date"),d.get("venue"),d.get("race_no"),d.get("morning_commit"))==(day,"wakamatsu",r,commit),"stored identity mismatch")
+        return d if c is None or d.get("deadline")==c.strftime("%H:%M") else None
+    def report(r,k,msg):
+        print(f"{now().isoformat()} {r}R {k}: {msg}",flush=True)
+        try:put(key(r,"status"),{"schema":1,"date":day,"venue":"wakamatsu","race_no":r,"morning_commit":commit,"stage":k,"message":msg[:200],"at":now().isoformat()})
+        except Exception:pass
+    def ids(r):return {int(x["lane"]):int(x["player_id"]) for x in races[r]["racers"]}
+    def run_prediction(r,c):
+        if existing(r,"prediction",c):return True
+        deadline=c.strftime("%H:%M")
+        if (c-now()).total_seconds()<35:return False
+        h,a=source(day,r,"beforeinfo");native,b=source(day,r,"native")
+        need(in_window(a,c) and in_window(b,c),"capture outside window")
+        d,ex=direct(h,day,r,deadline,ids(r));o=original(native,ex,ROOT);stamp=max(a,b)
+        need(schedule(day)[r]==c and in_window(now(),c),"official deadline changed")
+        raw={}
+        for k,data in [("direct",d),("exhibition",{"entries":ex}),("original_exhibition",{"entries":o})]:
+            doc=envelope(r,c,data,stamp);raw[k+".json"]=doc;put(key(r,k),doc,c)
+        record=get(f"phase3/wakamatsu/tide/{day}.json")
+        need(record and record.get("morning_commit")==commit and record.get("date")==day and record.get("venue")=="wakamatsu","verified day tide not ready")
+        tide=record["tide"];valid(tide,day,cutoff(day,record["first_deadline"]),datetime.fromisoformat(record["verified_at"]));validate_tide(tide,day,deadline)
+        raw["tide.json"]=tide
+        pre=copy.deepcopy(card)
+        for row in pre["races"]:
+            if int(row["race"])==r:row["deadline"]=deadline
+        pre["tide"]={**(pre.get("tide") or {}),"date":day,"status":"ok","events":[{**e,"type":"満潮" if e["type"]=="high" else "干潮"} for e in tide["events"] if e["date"]==day]}
+        timeout=min(120,max(15,int((c-now()).total_seconds())-20))
+        need((c-now()).total_seconds()>35,"insufficient safe time")
+        actual,metrics=execute_adopted(ROOT/"current-engine","wakamatsu",day,r,card,pre,raw,timeout)
+        need(metrics and all(x["exit_code"]==0 for x in metrics),"adopted engine failed "+str(metrics)[:300])
+        row=next(x for x in actual["races"] if int(x["race"])==r)
+        final=row.get("predictionFinal") or {}
+        need(final.get("finalPredictionStatus")=="complete" and len(final.get("tickets",[]))==10 and len((final.get("flyPrediction") or {}).get("tickets",[]))==10,"final prediction incomplete")
+        need(schedule(day)[r]==c and now()<c,"deadline elapsed/changed after engine")
+        published=envelope(r,c,{"predictionFinal":final,"predictionPre":row.get("predictionPre"),"prediction":row.get("prediction"),"preds":actual.get("preds",{}).get(str(r))},stamp)
+        published.update(engine_commit=PIN,completed_at=now().isoformat(),tide_sha256=hashlib.sha256(encode(tide)).hexdigest(),prediction_input_before_cutoff=True)
+        put(key(r,"prediction"),published,c)
+        report(r,"prediction","verified engine and R2 readback");return True
+    def engine_lane():
+        for r in range(first,last+1):
+            while now().date().isoformat()==day:
+                try:
+                    c=schedule(day)[r];remaining=(c-now()).total_seconds()
+                    if remaining<=0:report(r,"prediction","cutoff passed; no late prediction");break
+                    if remaining>1500:time.sleep(min(60,max(1,remaining-1500)));continue
+                    if run_prediction(r,c):break
+                    if remaining<35:report(r,"prediction","insufficient safe time");break
+                except PermissionError as e:report(r,"prediction",str(e));return
+                except Exception as e:report(r,"prediction",str(e)[:200])
+                time.sleep(25)
+    def market_lane():
+        finished=set();odds_slots=set()
+        while len(finished)<last-first+1 and now().date().isoformat()==day:
+            try:
+                times=schedule(day)
+                for r in range(first,last+1):
+                    if r in finished:continue
+                    c=times[r];t=now();seconds=(c-t).total_seconds()
+                    if seconds< -2700:report(r,"result","result retry window exhausted");finished.add(r);continue
+                    if seconds<=-540:
+                        try:
+                            if not existing(r,"result",c):
+                                h,stamp=source(day,r,"raceresult");need(stamp>=c+timedelta(minutes=9),"result too early")
+                                d=parse_result(h,day,r,c.strftime("%H:%M"),ids(r));put(key(r,"result"),envelope(r,c,d,stamp))
+                            finished.add(r);report(r,"result","verified result and R2 readback")
+                        except PermissionError:raise
+                        except Exception as e:report(r,"result",str(e)[:150])
+                    elif 0<seconds<=1500:
+                        slots=[x for x in (25,10,5,2,1) if seconds<=60*x]
+                        if not slots:continue
+                        slot=min(slots);token=(r,c,slot)
+                        if token in odds_slots:continue
+                        try:
+                            h,stamp=source(day,r,"odds3t");names={int(x["lane"]):x["name"] for x in races[r]["racers"]}
+                            updated,odds=parse_odds(h,day,r,c.strftime("%H:%M"),names)
+                            need(in_window(stamp,c) and updated<=stamp and updated<c and schedule(day)[r]==c,"odds cutoff mismatch")
+                            put(key(r,"odds"),envelope(r,c,{"odds":odds,"source_updated_at":updated.isoformat()},stamp),c);odds_slots.add(token)
+                        except PermissionError:raise
+                        except Exception as e:report(r,"odds",str(e)[:150])
+            except PermissionError as e:print(str(e),flush=True);return
+            except Exception as e:print("market retry:",str(e)[:150],flush=True)
+            time.sleep(30)
+    threads=[threading.Thread(target=engine_lane),threading.Thread(target=market_lane)]
+    for t in threads:t.start()
+    for t in threads:t.join()
+    missing=[]
+    for r in range(first,last+1):
+        for k in ("direct","exhibition","original_exhibition","prediction","odds","result"):
+            if not existing(r,k):missing.append(f"{r}R:{k}")
+    if missing:raise SystemExit("Incomplete shadow lanes: "+", ".join(missing))
+    print("All requested shadow lanes verified")
+if __name__=="__main__":main()

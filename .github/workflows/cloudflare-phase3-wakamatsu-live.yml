@@ -1,0 +1,100 @@
+name: Phase 3 Wakamatsu isolated LIVE and results
+on:
+  workflow_call:
+    inputs:
+      shadow_sha:
+        type: string
+        required: true
+      date:
+        type: string
+        required: true
+      first:
+        type: number
+        required: true
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'scripts/phase3_wakamatsu_sources.py'
+      - 'scripts/phase3_wakamatsu_session.py'
+      - 'scripts/test_phase3_wakamatsu_sources.py'
+      - '.github/workflows/cloudflare-phase3-wakamatsu-live.yml'
+permissions:
+  contents: read
+concurrency:
+  group: phase3-wakamatsu-live-${{ inputs.date || github.run_id }}-${{ inputs.first || 0 }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.shadow_sha || github.sha }}
+          persist-credentials: false
+      - run: python -m pip install beautifulsoup4
+      - run: |
+          python scripts/test_phase3_wakamatsu_sources.py
+          python scripts/test_phase3_wakamatsu_tide.py
+          python -m py_compile scripts/phase3_wakamatsu_session.py
+          node --check cloudflare-collector/phase3-wakamatsu-live-source.mjs
+          node --check cloudflare-collector/phase3-wakamatsu-live-reader.mjs
+          node --check app.js
+  session:
+    needs: test
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/main' && github.workflow == 'Phase 3 shadow daily bootstrap'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 250
+    env:
+      TARGET_DATE: ${{ inputs.date }}
+      FIRST: ${{ inputs.first }}
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.shadow_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/wakamatsu
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install adopted engine dependencies
+        run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Run independent shadow session
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(TZ=Asia/Tokyo date +%F)" == "$TARGET_DATE" ]] || exit 0
+          [[ "$FIRST" == 1 || "$FIRST" == 7 ]]
+          export LAST=$((FIRST+5))
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success and (.result|length)==1)|.result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          export CF_ACCOUNT
+          worker="kyotei-phase3-wakamatsu-src-$GITHUB_RUN_ID-$FIRST"
+          root="$api/accounts/$CF_ACCOUNT/workers/scripts/$worker"
+          trap 'curl -fsS --max-time 20 -X DELETE -H "$auth" "$root" >/dev/null || true' EXIT
+          sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
+          [[ "$sub" == sinz1981 ]]
+          key=$(openssl rand -hex 32); echo "::add-mask::$key"
+          jq -n --arg key "$key" '{main_module:"phase3-wakamatsu-live-source.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$RUNNER_TEMP/waka-src.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/waka-src.json;type=application/json" -F "phase3-wakamatsu-live-source.mjs=@cloudflare-collector/phase3-wakamatsu-live-source.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@cloudflare-collector/national-deadlines.mjs;type=application/javascript+module" "$root" | jq -e '.success' >/dev/null
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success' >/dev/null
+          reader="$api/accounts/$CF_ACCOUNT/workers/scripts/kyotei-phase3-wakamatsu-live-reader"
+          jq -n '{main_module:"phase3-wakamatsu-live-reader.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"}]}' > "$RUNNER_TEMP/waka-reader.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/waka-reader.json;type=application/json" -F "phase3-wakamatsu-live-reader.mjs=@cloudflare-collector/phase3-wakamatsu-live-reader.mjs;type=application/javascript+module" "$reader" | jq -e '.success' >/dev/null
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$reader/subdomain" | jq -e '.success' >/dev/null
+          export LIVE_URL="https://$worker.$sub.workers.dev" LIVE_KEY="$key"
+          sleep 5
+          python -u scripts/phase3_wakamatsu_session.py
