@@ -9,23 +9,17 @@ jobs:
   inspect:
     if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
-      - name: Inspect existing permitted venue feed (read only)
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify venue metadata parser with fixtures and live source
+        env:
+          ASHIYA_VERIFY_LIVE: '1'
+          ASHIYA_VERIFY_RACE: '3'
         run: |
-          python - <<'PY'
-          import urllib.request,datetime,re
-          from zoneinfo import ZoneInfo
-          today=datetime.datetime.now(ZoneInfo("Asia/Tokyo")).strftime("%Y%m%d")
-          root="https://www.boatrace-ashiya.com/sp/"
-          for race in [2,3]:
-              url=f"{root}ajax/ajax_yosou.php?targetday={today}&race={race}&req=cyokuzen&run=0"
-              try:
-                  req=urllib.request.Request(url,headers={"X-Requested-With":"XMLHttpRequest","Referer":root+"index.php?page=yosou-yosou","Accept":"text/html, */*; q=0.01"})
-                  with urllib.request.urlopen(req,timeout=12) as r:
-                      h=r.read().decode("utf-8",errors="replace")
-                  print("race",race,"len",len(h),"prefix",h[:1800])
-                  for pattern in [r".{0,100}(?:締切時刻|race_deadline|info_tag_block|安定板|周回短縮|data-race|data-day).{0,180}"]:
-                      for match in re.findall(pattern,h,re.I)[:20]:print(match)
-              except Exception as exc:print(type(exc).__name__,str(exc)[:180])
-          PY
+          node cloudflare-collector/phase3-ashiya-venue-conditions-test.mjs
+          node --check cloudflare-collector/phase3-ashiya-official-gate-probe.mjs
+          node --check cloudflare-collector/phase3-ashiya-archive-check.mjs
+          python -m py_compile scripts/phase3_ashiya_engine_session.py
