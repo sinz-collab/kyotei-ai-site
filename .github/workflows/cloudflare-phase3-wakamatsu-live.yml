@@ -40,6 +40,30 @@ jobs:
           node --check cloudflare-collector/phase3-wakamatsu-live-source.mjs
           node --check cloudflare-collector/phase3-wakamatsu-live-reader.mjs
           node --check app.js
+  engine_smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/wakamatsu_v2
+            engines/wakamatsu_fly_v1_0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Verify unchanged engine import and master database
+        run: |
+          cd current-engine
+          test "$(git rev-parse HEAD)" = 9e1629ff437d120aec7a691cad25fad3aa748948
+          PYTHONPATH=automation python -c 'import run_wakamatsu_v2_3_live, apply_wakamatsu_v2_3, wakamatsu_v3_live; import sqlite3; db=sqlite3.connect("file:engines/wakamatsu_v2/data/wakamatsu_master_v1.sqlite?mode=ro", uri=True); assert db.execute("PRAGMA quick_check").fetchone()[0]=="ok"; print("Adopted Wakamatsu engine and master verified")'
   session:
     needs: test
     if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/main' && github.workflow == 'Phase 3 shadow daily bootstrap'
@@ -63,12 +87,19 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             automation
-            engines/wakamatsu
+            engines/wakamatsu_v2
+            engines/wakamatsu_fly_v1_0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install adopted engine dependencies
         run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Verify adopted engine checkout
+        run: |
+          cd current-engine
+          test "$(git rev-parse HEAD)" = 9e1629ff437d120aec7a691cad25fad3aa748948
+          PYTHONPATH=automation python -c 'import run_wakamatsu_v2_3_live, apply_wakamatsu_v2_3, wakamatsu_v3_live'
+          test -s engines/wakamatsu_v2/data/wakamatsu_master_v1.sqlite
       - name: Run independent shadow session
         shell: bash
         run: |
