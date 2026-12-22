@@ -46,6 +46,25 @@ def validate(p, date, race, e):
          and len(v["flyPrediction"]["tickets"]) == 10 and v["sab"] in ("S", "A", "B", "見"), "prediction shape")
     need(all(set(v[f]) == set("123456") for f in ("win", "second", "third")), "probability shape")
 
+
+def venue_admission(e,body,n,cutoff):
+    """Use the same verified official response that supplied the LIVE observations."""
+    import re
+    v=e.get("venue_conditions")
+    if not isinstance(v,dict): return None
+    expected=f"https://www.boatrace-ashiya.com/sp/ajax/ajax_yosou.php?targetday={body['date'].replace('-','')}&race={body['race']}&req=cyokuzen&run=0"
+    try:
+        fetched=datetime.fromisoformat(e["fetched_at"].replace("Z","+00:00"))
+        valid=(v.get("source_kind")=="official_venue_same_response" and v.get("source")==expected
+          and v.get("date")==body["date"] and v.get("venue")=="ashiya" and v.get("race_no")==body["race"] and v.get("deadline")==body["deadline"]
+          and type(v.get("stabilizer")) is bool and type(v.get("lap_shortened")) is bool
+          and re.fullmatch(r"[a-f0-9]{64}",v.get("conditions_sha256","")) is not None
+          and cutoff-timedelta(minutes=25)<=fetched<=n<cutoff and n-fetched<=timedelta(minutes=2))
+    except (TypeError,ValueError,KeyError):return None
+    if not valid:return None
+    return {**v,"status":"verified_official_race_conditions","official_deadline_verified":True,
+      "display_sha256":body["display_sha256"],"fetched_at":e["fetched_at"]}
+
 def main():
     root = Path("cloudflare-data")
     date = now().date().isoformat()
@@ -90,17 +109,17 @@ def main():
         need(e["date"]==date and e["race_no"]==race and e["deadline"]==deadline and e["morning_commit"]==prov["source_commit"],"capture identity mismatch")
         if e.get("archive_only") is not False: report(race,"archive excluded");return
         body={"date":date,"race":race,"deadline":deadline,"display_sha256":sha(evidence),"admit":True,
-              "starts":[[x["exhibition_course"],x["start_raw"]] for x in sorted(e["before"],key=lambda x:x["exhibition_course"])]}
+              "starts":[[x["exhibition_course"],x["start_raw"]] for x in sorted(e["before"],key=lambda x:x["exhibition_course"])],
+              "ids":[x["player_id"] for x in sorted(e["before"],key=lambda x:x["lane"])]}
         if (cutoff-now()).total_seconds()<45:
             previous=last_status.get(race,"")
             if not previous.startswith("insufficient safe time"):report(race,"insufficient safe time; prior: "+previous[:110])
             return
-        schedule=gate(dict(body,page="racelist"))
-        if schedule.get("state")!="schedule_verified" or schedule.get("deadline")!=deadline:
-            report(race,"official deadline not verified; "+str(schedule.get("state","unknown"))[:60]+"; retry");return
-        admitted=gate(dict(body,page="beforeinfo"))
+        admitted=venue_admission(e,body,now(),cutoff)
+        if admitted is None:
+            admitted=gate(dict(body,page="venue_conditions"))
         if admitted.get("status")!="verified_official_race_conditions":
-            report(race,"official conditions not verified; "+str(admitted.get("state","unknown"))[:60]+"; retry");return
+            report(race,"official venue conditions not verified; "+str(admitted.get("state","unknown"))[:60]+"; retry");return
         if (cutoff-now()).total_seconds()<15: report(race,"insufficient safe execution time");return
         attempts[race]=attempts.get(race,0)+1
         with tempfile.TemporaryDirectory() as td:

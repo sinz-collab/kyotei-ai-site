@@ -11,7 +11,7 @@ function weather(h){const s=clean(h);const m=s.match(/水面気象状況[(: ]*(\
 export async function collectAshiyaKaratsu(venue,date,race,{diagnostics=false}={}){
  if(!["ashiya","karatsu"].includes(venue)||!/^\d{8}$/.test(date)||!Number.isInteger(race)||race<1||race>12)throw Error("invalid request");
  if(date!==new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Tokyo"}).replace(/-/g,""))throw Error("live date mismatch");
- let original,before,met,sources,shape;
+ let original,before,met,sources,shape,venue_conditions=null;
  if(venue==="ashiya"){
  const root="https://www.boatrace-ashiya.com/sp/",url=root+"ajax/ajax_yosou.php?targetday="+date+"&race="+race+"&req=cyokuzen&run=0";
  const h=await get(url,{"X-Requested-With":"XMLHttpRequest","Referer":root+"index.php?page=yosou-yosou","Accept":"text/html, */*; q=0.01"}),t=tables(h);
@@ -22,6 +22,8 @@ export async function collectAshiyaKaratsu(venue,date,race,{diagnostics=false}={
  const raw=(b?.rows??[]).filter(x=>/^[1-6]$/.test(x[0])&&/^[1-6]$/.test(x[1])),starts=raw.flatMap(x=>x.slice(3)).join(" ").match(/(?:[FL])?\.\d{2}/g)??[];
  before=starts.length===6?raw.map(x=>({lane:+x[1],player_id:map.get(+x[1]),exhibition_course:+x[0],start_time:st(starts[+x[0]-1]),start_raw:starts[+x[0]-1],series_avg_st:num(x[2])})):[];
  met=weather(h);sources=[url];
+ try{venue_conditions=await parseAshiyaVenueConditions(h,date,race,url);}catch(e){if(diagnostics)shape.conditions_error=String(e);}
+
  }else{
  const root="https://www.boatrace-karatsu.jp/modules/yosou/group-cyokuzen.php?day="+date+"&race="+race+"&if=1";
  sources=[root+"&kind=1",root+"&kind=2"];
@@ -32,5 +34,34 @@ export async function collectAshiyaKaratsu(venue,date,race,{diagnostics=false}={
  if(original.some(x=>before.find(y=>y.lane===x.lane)?.player_id!==x.player_id))throw Error("racer identity mismatch between tabs");
  met=weather(bh);
  }
- return {venue,date,race_no:race,sources,original,before,complete:originalOK(original),before_complete:beforeOK(before),weather:met,...(diagnostics&&shape?{diagnostics:shape}:{})};
+ return {venue,date,race_no:race,sources,original,before,complete:originalOK(original),before_complete:beforeOK(before),weather:met,...(venue==='ashiya'?{venue_conditions}:{}),...(diagnostics&&shape?{diagnostics:shape}:{})};
+}
+
+/** Parse only the venue's explicit header assignments; never execute source JS. */
+export async function parseAshiyaVenueConditions(h,date,race,source) {
+ const assignments=(selector)=>{
+  const pattern=new RegExp("\\$\\(\\s*[\"']\\."+selector+"[\"']\\s*,\\s*parent\\.document\\s*\\)\\.html\\(\\s*(\"(?:\\\\.|[^\"\\\\])*\")\\s*\\)","g");
+  const matches=[...h.matchAll(pattern)];
+  if(matches.length!==1)throw Error("venue header missing or ambiguous: "+selector);
+  return JSON.parse(matches[0][1]);
+ };
+ const tabs=assignments("yosou_race_tab_list");
+ const selected=[...tabs.matchAll(/<a\b[^>]*>/gi)].filter(x=>/\bclass=['"][^'"]*\bselected\b/.test(x[0]));
+ if(selected.length!==1)throw Error("venue selection missing");
+ const attrs=Object.fromEntries([...selected[0][0].matchAll(/([\w-]+)=['"]([^'"]*)['"]/g)].map(x=>[x[1],x[2]]));
+ if(attrs["data-day"]!==date||attrs["data-race"]!==String(race)||attrs["data-req"]!=="cyokuzen"||!attrs.class.split(/\s+/).includes("not-yet"))throw Error("venue race/date or open state mismatch");
+ const deadlineText=clean(assignments("race_deadline"));
+ const m=deadlineText.match(/^締切時刻\s*((?:[01]\d|2[0-3]):[0-5]\d)$/);
+ if(!m)throw Error("official venue cutoff missing");
+ const tags=assignments("info_tag_block");
+ const flags=(clean(tags)+" "+[...tags.matchAll(/(?:alt|title)=['"]([^'"]*)['"]/gi)].map(x=>x[1]).join(" ")).normalize("NFKC").trim();
+ if(/安定板\s*(?:非使用|不使用|使用なし|なし|使用しない)|周回短縮\s*(?:なし|中止)|(?:欠場|中止|不成立|延期)/.test(flags))throw Error("ambiguous venue conditions");
+ const stabilizer=/安定板/.test(flags);
+ const lap_shortened=/周回短縮|2\s*周(?:回|レース)?|1200\s*m/.test(flags);
+ // An explicit empty information-tag block is the official "no special condition" state.
+ // Nonempty special tags must be recognized; unknown tags fail closed.
+ const residue=flags.replace(/安定板(?:を)?(?:使用|装着)?|周回短縮|2\s*周(?:回|レース)?|1200\s*m|[\s・、,／/()]+/g,"");
+ if(residue)throw Error("unrecognized venue condition tag");
+ const conditions_sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(h))),x=>x.toString(16).padStart(2,"0")).join("");
+ return {date:date.slice(0,4)+"-"+date.slice(4,6)+"-"+date.slice(6),venue:"ashiya",race_no:race,deadline:m[1],stabilizer,lap_shortened,conditions_sha256,source,source_kind:"official_venue_same_response"};
 }
