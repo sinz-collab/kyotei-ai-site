@@ -14,7 +14,7 @@ on:
         type: boolean
         default: true
       wake_target:
-        description: 'Morning event: all, omura, ashiya1, ashiya7, or none'
+        description: 'Morning event: all, omura, ashiya1, ashiya7, wakamatsu, or none'
         type: string
         default: none
       request_id:
@@ -44,6 +44,8 @@ jobs:
       ashiya_last: ${{ steps.ashiya.outputs.last }}
       ashiya_sha: ${{ steps.ashiya.outputs.shadow_sha }}
       wake: ${{ steps.wake.outputs.targets }}
+      wakamatsu_sha: ${{ steps.wakamatsu.outputs.shadow_sha }}
+      wakamatsu_date: ${{ steps.wakamatsu.outputs.date }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,6 +97,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /data/manifest.json
+            /data/venues/wakamatsu/${{ steps.source.outputs.compact }}.json
             /data/venues/ashiya/${{ steps.source.outputs.compact }}.json
             /data/venues/biwako/${{ steps.source.outputs.compact }}.json
             /data/venues/fukuoka/${{ steps.source.outputs.compact }}.json
@@ -223,6 +226,29 @@ jobs:
           echo "first=$first" >> "$GITHUB_OUTPUT"
           echo "last=$last" >> "$GITHUB_OUTPUT"
           echo "shadow_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Arm Wakamatsu tide refresh near 1R
+        id: wakamatsu
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+        run: |
+          python - <<'PY'
+          import hashlib,json,os,subprocess
+          from datetime import datetime,timedelta
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          now=datetime.now(ZoneInfo("Asia/Tokyo"));date=now.date().isoformat()
+          root=Path("cloudflare-data")
+          p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          v=p.get("venues",{}).get("wakamatsu",{})
+          if p.get("date")!=date or p.get("origin")!="shared_existing_morning" or v.get("status")!="shared_morning_ready":raise SystemExit(0)
+          raw=(root/"venues"/"wakamatsu"/(date.replace("-","")+".json")).read_bytes()
+          if hashlib.sha256(raw).hexdigest()!=v["sha256"]:raise ValueError("Wakamatsu morning hash mismatch")
+          races=json.loads(raw)["races"]
+          if [int(r["race"]) for r in races]!=list(range(1,13)):raise ValueError("Wakamatsu race identity")
+          cutoff=datetime.fromisoformat(date+"T"+races[0]["deadline"]+":00+09:00")
+          if not cutoff-timedelta(minutes=45)<=now<cutoff:raise SystemExit(0)
+          sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("shadow_sha="+sha+"\ndate="+date+"\n")
+          PY
       - name: Plan independent wake-ups after morning validation (notification or schedule)
         id: wake
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.wake_target != 'none')
@@ -244,7 +270,7 @@ jobs:
               next_check=max(now+timedelta(minutes=5),now.replace(hour=6,minute=5,second=0,microsecond=0))
               targets.append(dict(target="morning",wake=int(next_check.timestamp()),date=date))
           if morning_ready:
-              for name,venue,first in (("omura","omura",1),("ashiya1","ashiya",1),("ashiya7","ashiya",7)):
+              for name,venue,first in (("omura","omura",1),("ashiya1","ashiya",1),("ashiya7","ashiya",7),("wakamatsu","wakamatsu",1)):
                   if os.environ["TARGET"] not in ("all",name):continue
                   v=p.get("venues",{}).get(venue,{})
                   if v.get("status")!="shared_morning_ready":continue
@@ -316,4 +342,14 @@ jobs:
       shadow_sha: ${{ needs.prepare.outputs.ashiya_sha }}
       first: ${{ fromJSON(needs.prepare.outputs.ashiya_first || '1') }}
       last: ${{ fromJSON(needs.prepare.outputs.ashiya_last || '6') }}
+    secrets: inherit
+  wakamatsu:
+    needs: prepare
+    if: needs.prepare.outputs.wakamatsu_sha != ''
+    permissions:
+      contents: read
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-tide.yml@9c911e0037cd8f4bfa7a1d8dafe4fd7fb563d570
+    with:
+      shadow_sha: ${{ needs.prepare.outputs.wakamatsu_sha }}
+      date: ${{ needs.prepare.outputs.wakamatsu_date }}
     secrets: inherit
