@@ -55,12 +55,15 @@ jobs:
           [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
           echo "::add-mask::$CF_ACCOUNT"
           export CF_ACCOUNT
-          python -u scripts/phase3_wakamatsu_tide.py
           worker=kyotei-phase3-wakamatsu-tide-reader
           root="$api/accounts/$CF_ACCOUNT/workers/scripts/$worker"
           sub=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts/$CF_ACCOUNT/workers/subdomain" | jq -er '.result.subdomain')
           [[ "$sub" == sinz1981 ]]
-          jq -n '{main_module:"phase3-wakamatsu-tide-reader.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"}]}' > "$RUNNER_TEMP/tide-reader.json"
-          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/tide-reader.json;type=application/json" -F "phase3-wakamatsu-tide-reader.mjs=@cloudflare-collector/phase3-wakamatsu-tide-reader.mjs;type=application/javascript+module" "$root" | jq -e '.success' >/dev/null
+          key=$(openssl rand -hex 32); echo "::add-mask::$key"
+          jq -n --arg key "$key" '{main_module:"phase3-wakamatsu-tide-reader.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"plain_text",name:"SCHEDULE_KEY",text:$key}]}' > "$RUNNER_TEMP/tide-reader.json"
+          curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/tide-reader.json;type=application/json" -F "phase3-wakamatsu-tide-reader.mjs=@cloudflare-collector/phase3-wakamatsu-tide-reader.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@cloudflare-collector/national-deadlines.mjs;type=application/javascript+module" "$root" | jq -e '.success' >/dev/null
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success' >/dev/null
+          export SCHEDULE_URL="https://$worker.$sub.workers.dev" SCHEDULE_KEY="$key"
+          sleep 5
+          python -u scripts/phase3_wakamatsu_tide.py
           curl -fsS --retry 3 --retry-all-errors --max-time 15 "https://$worker.$sub.workers.dev/tide/$TARGET_DATE.json" | jq -e --arg d "$TARGET_DATE" '.date==$d and .venue=="wakamatsu" and .tide.status=="ok" and .tide.fresh==true' >/dev/null

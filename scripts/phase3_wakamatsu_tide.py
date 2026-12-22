@@ -23,9 +23,13 @@ def morning(root,day):
     if card.get("date")!=day or card.get("venueId")!="wakamatsu" or [r["race"] for r in card["races"]]!=list(range(1,13)): raise ValueError("morning identity")
     return p["source_commit"],card
 def schedule(day):
-    out=subprocess.check_output(["node","--input-type=module","-e",
-        'import {collectNationalDeadlines} from "./cloudflare-collector/national-deadlines.mjs"; console.log(JSON.stringify(await collectNationalDeadlines("wakamatsu",process.argv[1])))',day],cwd=ROOT,text=True,timeout=35)
-    s=json.loads(out)
+    if os.environ.get("SCHEDULE_URL"):
+        req=Request(os.environ["SCHEDULE_URL"]+"/schedule?date="+day,headers={"x-schedule-key":os.environ["SCHEDULE_KEY"]})
+        with urlopen(req,timeout=40) as response:s=json.load(response)
+    else:
+        out=subprocess.check_output(["node","--input-type=module","-e",
+            'import {collectNationalDeadlines} from "./cloudflare-collector/national-deadlines.mjs"; console.log(JSON.stringify(await collectNationalDeadlines("wakamatsu",process.argv[1])))',day],cwd=ROOT,text=True,timeout=35)
+        s=json.loads(out)
     if s.get("verified") is not True or s.get("date")!=day or s.get("venue")!="wakamatsu" or [r["race"] for r in s["deadlines"]]!=list(range(1,13)): raise ValueError("schedule identity")
     times=[cutoff(day,r["deadline"]) for r in s["deadlines"]]
     if any(a>=b for a,b in zip(times,times[1:])): raise ValueError("schedule order")
