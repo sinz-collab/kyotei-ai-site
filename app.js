@@ -8,7 +8,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261217-phase3-omura-result-preview";
+const SITE_BUILD = "20261223-phase3-wakamatsu-tide";
 
 let manifest = null;
 let currentPayload = null;
@@ -1049,6 +1049,21 @@ function hasCompletedFinalPrediction(raceData) {
   );
 }
 
+async function loadPhase3WakamatsuTide(payload) {
+  if(!window.KYOTEI_VALIDATION_MODE||payload?.venueId!=="wakamatsu"||manifest?.phase3Origin!=="shared_existing_morning")return;
+  try {
+    const date=payload.date;
+    const r=await fetch("https://kyotei-phase3-wakamatsu-tide-reader.sinz1981.workers.dev/tide/"+date+".json",{cache:"no-store",signal:AbortSignal.timeout(5000)});
+    if(!r.ok)return;
+    const d=await r.json(),t=d.tide,cutoff=Date.parse(date+"T"+d.first_deadline+":00+09:00"),fetched=Date.parse(t?.fetchedAt),verified=Date.parse(d.verified_at);
+    if(d.schema!==1||d.date!==date||d.venue!=="wakamatsu"||d.morning_commit!==manifest.phase3MorningCommit||t?.status!=="ok"||t.fresh!==true||t.targetDate!==date||t.sourceDate!==date||!t.sourceUrl?.startsWith("https://tide.chowari.jp/40/401005/20852/")||![cutoff,fetched,verified].every(Number.isFinite)||!(cutoff-25*60000<=fetched&&fetched<=verified&&verified<cutoff&&verified<=Date.now())||!Array.isArray(t.events))return;
+    const events=t.events.filter(e=>e.date===date);
+    if(events.length<2||new Set(events.map(e=>e.type)).size!==2||events.some(e=>!["high","low"].includes(e.type)||tideMinutes(e.time)===null||!Number.isFinite(e.level))||new Set(events.map(e=>tideMinutes(e.time))).size!==events.length)return;
+    payload.tide={...payload.tide,date,status:"ok",sourceUrl:t.sourceUrl,fetchedAt:t.fetchedAt,events:events.map(e=>({...e,type:e.type==="high"?"満潮":"干潮"}))};
+    prepareDeadlineTides(payload);
+  }catch(_){/* preserve existing morning tide */}
+}
+
 async function refreshWakamatsuVenuePayload() {
   if (!currentVenueSlug || !currentPayload) return false;
 
@@ -1094,6 +1109,7 @@ async function refreshWakamatsuVenuePayload() {
   latestPayload.date = latestPayload.date || venue.date || manifest.date;
   latestPayload.eventDayLabel = latestPayload.eventDayLabel || venue.eventDayLabel || "";
   latestPayload.eventDay = latestPayload.eventDay || venue.eventDay || "";
+  await loadPhase3WakamatsuTide(latestPayload);
   prepareDeadlineTides(latestPayload);
   currentPayload = latestPayload;
   if (typeof currentVenuePayloadFreshness !== "undefined") {
@@ -1293,6 +1309,7 @@ async function openVenue(slug, route = {}) {
   currentPayload.date = currentPayload.date || v.date || manifest.date;
   currentPayload.eventDayLabel = currentPayload.eventDayLabel || v.eventDayLabel || "";
   currentPayload.eventDay = currentPayload.eventDay || v.eventDay || "";
+  await loadPhase3WakamatsuTide(currentPayload);
   prepareDeadlineTides(currentPayload);
   currentRaceNo = races.some((r) => Number(r.race) === Number(route.race)) ? Number(route.race) : (races[0]?.race || 1);
   currentPane = ["entry", "compare", "course-six-month", "realtime", "tide", "odds", "prediction", "bet-builder", "logs", "result"].includes(route.pane) ? route.pane : "entry";

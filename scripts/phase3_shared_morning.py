@@ -15,7 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 SCOPE={"karatsu","fukuoka","biwako","omura","shimonoseki"}
-OPTIONAL_SCOPE={"ashiya"}
+OPTIONAL_SCOPE={"ashiya","wakamatsu"}
 
 def disable(entry,reason):
     entry.update(open=False,entryCount=0,firstDeadline="",dataPath="",latestPath="",predictionAvailable=False,prediction_available=False,raceDataAvailable=False,race_data_available=False,predictionStatus="not_running",prediction_status="not_running",predictionReason=reason,availabilityReason=reason)
