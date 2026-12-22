@@ -8,7 +8,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261223-phase3-wakamatsu-live";
+const SITE_BUILD = "20261223-phase3-wakamatsu-tide-two-days";
 
 let manifest = null;
 let currentPayload = null;
@@ -1083,19 +1083,42 @@ function hasCompletedFinalPrediction(raceData) {
   );
 }
 
+function applyWakamatsuTwoDayTide(payload, t) {
+  const date = payload.date;
+  if (!Array.isArray(t?.events) || !t.sourceUrl?.startsWith("https://tide.chowari.jp/40/401005/20852/")) return false;
+  const tomorrow = new Date(Date.parse(date + "T00:00:00Z") + 86400000).toISOString().slice(0,10);
+  const groups = [date, tomorrow].map(day => t.events.filter(e => e.date === day));
+  for(const events of groups) {
+    if(events.length<2 || new Set(events.map(e=>e.type)).size!==2 || events.some(e=>!["high","low"].includes(e.type)||tideMinutes(e.time)===null||!Number.isInteger(e.level)) || new Set(events.map(e=>tideMinutes(e.time))).size!==events.length) return false;
+    events.sort((a,b)=>tideMinutes(a.time)-tideMinutes(b.time));
+  }
+  const translate = events => events.map(e=>({...e,type:e.type==="high"?"満潮":"干潮"}));
+  payload.tide={...payload.tide,date,status:"ok",sourceUrl:t.sourceUrl,events:translate(groups[0]),nextDayEvents:translate(groups[1])};
+  if(t.fetchedAt) payload.tide.fetchedAt=t.fetchedAt;
+  prepareDeadlineTides(payload);
+  return true;
+}
+
 async function loadPhase3WakamatsuTide(payload) {
   if(!window.KYOTEI_VALIDATION_MODE||payload?.venueId!=="wakamatsu"||manifest?.phase3Origin!=="shared_existing_morning")return;
+  const date=payload.date;
+  const identity=d=>d?.schema===1&&d.date===date&&d.venue==="wakamatsu"&&d.morning_commit===manifest.phase3MorningCommit;
+  // Keep the immutable morning payload separate; prefer the verified 1R refresh.
+  const [morning,fresh] = await Promise.allSettled([
+    fetchJsonOnce("phase3-wakamatsu-tide-extension.json"),
+    fetch("https://kyotei-phase3-wakamatsu-tide-reader.sinz1981.workers.dev/tide/"+date+".json",{cache:"no-store",signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.json():null)
+  ]);
   try {
-    const date=payload.date;
-    const r=await fetch("https://kyotei-phase3-wakamatsu-tide-reader.sinz1981.workers.dev/tide/"+date+".json",{cache:"no-store",signal:AbortSignal.timeout(5000)});
-    if(!r.ok)return;
-    const d=await r.json(),t=d.tide,cutoff=Date.parse(date+"T"+d.first_deadline+":00+09:00"),fetched=Date.parse(t?.fetchedAt),verified=Date.parse(d.verified_at);
-    if(d.schema!==1||d.date!==date||d.venue!=="wakamatsu"||d.morning_commit!==manifest.phase3MorningCommit||t?.status!=="ok"||t.fresh!==true||t.targetDate!==date||t.sourceDate!==date||!t.sourceUrl?.startsWith("https://tide.chowari.jp/40/401005/20852/")||![cutoff,fetched,verified].every(Number.isFinite)||!(cutoff-25*60000<=fetched&&fetched<=verified&&verified<cutoff&&verified<=Date.now())||!Array.isArray(t.events))return;
-    const events=t.events.filter(e=>e.date===date);
-    if(events.length<2||new Set(events.map(e=>e.type)).size!==2||events.some(e=>!["high","low"].includes(e.type)||tideMinutes(e.time)===null||!Number.isFinite(e.level))||new Set(events.map(e=>tideMinutes(e.time))).size!==events.length)return;
-    payload.tide={...payload.tide,date,status:"ok",sourceUrl:t.sourceUrl,fetchedAt:t.fetchedAt,events:events.map(e=>({...e,type:e.type==="high"?"満潮":"干潮"}))};
-    prepareDeadlineTides(payload);
-  }catch(_){/* preserve existing morning tide */}
+    const d=morning.value;
+    if(identity(d)&&d.origin==="validated_morning_tide_display_only") applyWakamatsuTwoDayTide(payload,d.tide);
+  }catch(_){/* preserve original morning */}
+  try {
+    const d=fresh.value;
+    if(!identity(d))return;
+    const t=d.tide,cutoff=Date.parse(date+"T"+d.first_deadline+":00+09:00"),fetched=Date.parse(t?.fetchedAt),verified=Date.parse(d.verified_at);
+    if(t?.status!=="ok"||t.fresh!==true||t.targetDate!==date||t.sourceDate!==date||![cutoff,fetched,verified].every(Number.isFinite)||!(cutoff-25*60000<=fetched&&fetched<=verified&&verified<cutoff&&verified<=Date.now()))return;
+    applyWakamatsuTwoDayTide(payload,t);
+  }catch(_){/* preserve validated morning tide */}
 }
 
 async function refreshWakamatsuVenuePayload() {
@@ -2722,13 +2745,13 @@ function existingWakamatsuTideJudgment(tideZone = {}, raceContext = {}) {
   return current.length ? current.join(" / ") : "取得不可";
 }
 
-function deadlineTideInfo(deadline, events) {
+function deadlineTideInfo(deadline, events, nextDayEvents = []) {
   const target = tideMinutes(deadline);
   if (target === null || !Array.isArray(events) || events.length < 2) return { available: false };
-  const points = events.map((event) => ({
+  const points = [...events.map(event => ({event, offset: 0})), ...nextDayEvents.map(event => ({event, offset: 1440}))].map(({event, offset}) => ({
     type: event?.type,
     time: event?.time,
-    minute: tideMinutes(event?.time),
+    minute: tideMinutes(event?.time) === null ? null : tideMinutes(event.time) + offset,
     level: event?.level === undefined || event?.level === null || event?.level === "" ? NaN : Number(event.level),
   }));
   if (points.some((point) => !["満潮", "干潮"].includes(point.type)
@@ -2759,12 +2782,17 @@ function deadlineTideInfo(deadline, events) {
   };
 }
 
+function wakamatsuNextDayTides(payload) {
+  if (!window.KYOTEI_VALIDATION_MODE || payload?.venueId !== "wakamatsu" || !Array.isArray(payload.tide?.nextDayEvents)) return [];
+  return payload.tide.nextDayEvents;
+}
+
 function prepareDeadlineTides(payload) {
   if (!payload || typeof payload !== "object") return;
   const events = payload.tide?.events;
   const cache = new Map((payload.races || []).map((raceData) => [
     Number(raceData?.race),
-    { deadline: raceData?.deadline || "", info: deadlineTideInfo(raceData?.deadline, events) },
+    { deadline: raceData?.deadline || "", info: deadlineTideInfo(raceData?.deadline, events, wakamatsuNextDayTides(payload)) },
   ]));
   Object.defineProperty(payload, "_deadlineTides", {
     value: cache,
@@ -2780,7 +2808,7 @@ function deadlineTideForRace(payload, raceData) {
   const deadline = raceData?.deadline || "";
   const cached = payload?._deadlineTides?.get(raceNo);
   if (cached?.deadline === deadline) return cached.info;
-  const info = deadlineTideInfo(deadline, payload?.tide?.events);
+  const info = deadlineTideInfo(deadline, payload?.tide?.events, wakamatsuNextDayTides(payload));
   payload?._deadlineTides?.set(raceNo, { deadline, info });
   return info;
 }
@@ -2800,10 +2828,12 @@ function renderDeadlineTide(raceData) {
   </section>`;
 }
 
-function tideSvg(events) {
+function tideSvg(events, nextDayEvents = []) {
   if (!events?.length) return `<div class="note">潮見表データが未取得です。</div>`;
   const th = (t) => { const [h, m] = String(t).split(":").map(Number); return h + m / 60; };
-  const pts = [{ time: "00:00", level: events[0].level }, ...events, { time: "24:00", level: events.at(-1).level }];
+  const last = events.at(-1), next = nextDayEvents[0];
+  const endLevel = next ? Number(last.level) + (Number(next.level) - Number(last.level)) * (24 - th(last.time)) / (24 + th(next.time) - th(last.time)) : last.level;
+  const pts = [{ time: "00:00", level: events[0].level }, ...events, { time: "24:00", level: endLevel }];
   pts.sort((a, b) => th(a.time) - th(b.time));
   const w = 720, h = 330, pl = 56, pr = 22, pt = 28, pb = 52;
   const lo = Math.min(...pts.map((p) => p.level)) - 20;
@@ -2834,8 +2864,9 @@ function renderTide() {
     ${currentVenueSlug === "wakamatsu"
       ? `<div class="attack">既存ロジックによる潮判定：${esc(existingWakamatsuTideJudgment(z, p.raceContext || {}))}</div>`
       : `<div class="attack">このレースの潮判定：${safe(z.nearest)} / ${safe(z.phase || z.zone)} / ${safe(z.bucket || z.band)}</div>`}
-    ${tideSvg(events)}
+    ${tideSvg(events, wakamatsuNextDayTides(currentPayload))}
     <table><tr><th>種別</th><th>時刻</th><th>潮位</th></tr>${events.map((x) => `<tr><td>${safe(x.type)}</td><td>${safe(x.time)}</td><td>${safe(x.level)}cm</td></tr>`).join("")}</table>
+    ${wakamatsuNextDayTides(currentPayload).length ? `<div class="note">翌日 ${esc(wakamatsuNextDayTides(currentPayload)[0].date)}（締切潮位の算出に使用）</div><table><tr><th>種別</th><th>時刻</th><th>潮位</th></tr>${wakamatsuNextDayTides(currentPayload).map(x => `<tr><td>${esc(x.type)}</td><td>${esc(x.time)}</td><td>${esc(x.level)}cm</td></tr>`).join("")}</table>` : ""}
   </div>`;
 }
 
