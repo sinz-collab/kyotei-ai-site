@@ -348,7 +348,7 @@ jobs:
     if: needs.prepare.outputs.wakamatsu_sha != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-tide.yml@9c911e0037cd8f4bfa7a1d8dafe4fd7fb563d570
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-tide.yml@85cae57f0b2d0735905ba647bdd93e1fc4f3a55b
     with:
       shadow_sha: ${{ needs.prepare.outputs.wakamatsu_sha }}
       date: ${{ needs.prepare.outputs.wakamatsu_date }}
