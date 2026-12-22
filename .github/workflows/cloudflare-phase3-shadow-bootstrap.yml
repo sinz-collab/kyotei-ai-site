@@ -169,6 +169,53 @@ jobs:
                   raise SystemExit(f"{venue}: morning hash mismatch")
           print("Same-day shadow morning, active venue hashes, and non-held venue status verified.")
           PY
+      - name: Check whether Wakamatsu needs a two-day morning tide
+        id: waka_morning_tide
+        continue-on-error: true
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          root=Path("cloudflare-data")
+          now=datetime.now(ZoneInfo("Asia/Tokyo"));day=now.date().isoformat()
+          p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          if p.get("date")!=day or p.get("venues",{}).get("wakamatsu",{}).get("status")!="shared_morning_ready":raise SystemExit(0)
+          card=json.loads((root/"venues"/"wakamatsu"/(day.replace("-","")+".json")).read_text())
+          if now>=datetime.fromisoformat(day+"T"+card["races"][0]["deadline"]+":00+09:00"):raise SystemExit(0)
+          path=root/"phase3-wakamatsu-tide-extension.json"
+          if path.exists():
+              d=json.loads(path.read_text())
+              if d.get("date")==day and d.get("morning_commit")==p["source_commit"] and d.get("origin")=="validated_morning_tide_display_only":raise SystemExit(0)
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("needed=true\n")
+          PY
+      - uses: actions/checkout@v4
+        if: steps.waka_morning_tide.outputs.needed == 'true'
+        continue-on-error: true
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: tide-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+      - name: Fetch and publish Wakamatsu two-day tide without changing morning forecasts
+        if: steps.waka_morning_tide.outputs.needed == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          python -m pip install pandas lxml
+          python scripts/phase3_wakamatsu_morning_tide.py
+          git add cloudflare-data/phase3-wakamatsu-tide-extension.json
+          if ! git diff --cached --quiet; then
+            git config user.name github-actions[bot]
+            git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+            git commit -m "Phase 3: verified two-day Wakamatsu morning tide"
+            git push origin HEAD:refs/heads/cloudflare-auth-test
+          fi
       - name: Arm Omura for remaining races in the verified day
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
         id: arm
