@@ -1,5 +1,6 @@
 // Shadow-only national official schedule adapter. Never infers race completion.
-const codes={toda:"02",wakamatsu:"20",fukuoka:"22",ashiya:"21",karatsu:"23",shimonoseki:"19",omura:"24"};
+export const OFFICIAL_VENUE_CODES=Object.freeze({kiryu:"01",toda:"02",edogawa:"03",heiwajima:"04",tamagawa:"05",hamanako:"06",gamagori:"07",tokoname:"08",tsu:"09",mikuni:"10",biwako:"11",suminoe:"12",amagasaki:"13",naruto:"14",marugame:"15",kojima:"16",miyajima:"17",tokuyama:"18",shimonoseki:"19",wakamatsu:"20",ashiya:"21",fukuoka:"22",karatsu:"23",omura:"24"});
+const codes=OFFICIAL_VENUE_CODES;
 const plain=s=>s.replace(/<!--[\s\S]*?-->/g," ").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().normalize("NFKC");
 const mins=s=>Number(s.slice(0,2))*60+Number(s.slice(3));
 export function parseNationalDeadlines(html,venue,date){
