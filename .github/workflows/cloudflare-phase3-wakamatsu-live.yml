@@ -32,7 +32,7 @@ jobs:
         with:
           ref: ${{ inputs.shadow_sha || github.sha }}
           persist-credentials: false
-      - run: python -m pip install beautifulsoup4
+      - run: python -m pip install beautifulsoup4 psutil
       - run: |
           python scripts/test_phase3_wakamatsu_sources.py
           python scripts/test_phase3_wakamatsu_tide.py

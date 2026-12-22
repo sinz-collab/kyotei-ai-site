@@ -55,13 +55,23 @@ def main():
         if existing(r,"prediction",c):return True
         deadline=c.strftime("%H:%M")
         if (c-now()).total_seconds()<35:return False
-        h,a=source(day,r,"beforeinfo");native,b=source(day,r,"native")
-        need(in_window(a,c) and in_window(b,c),"capture outside window")
-        d,ex=direct(h,day,r,deadline,ids(r));o=original(native,ex,ROOT);stamp=max(a,b)
-        need(schedule(day)[r]==c and in_window(now(),c),"official deadline changed")
+        # Publish independently verified national LIVE even when the original source is delayed.
         raw={}
-        for k,data in [("direct",d),("exhibition",{"entries":ex}),("original_exhibition",{"entries":o})]:
-            doc=envelope(r,c,data,stamp);raw[k+".json"]=doc;put(key(r,k),doc,c)
+        previous=[existing(r,k,c) for k in ("direct","exhibition","original_exhibition")]
+        if all(previous) and all(in_window(datetime.fromisoformat(x["fetched_at"]),c) for x in previous) and all(any(y["lane"]==x["lane"] and y["player_id"]==x["player_id"] and y["exhibition_time"]==x["exhibition_time"] and y["tilt"]==x["tilt"] for y in previous[1]["data"]["entries"]) for x in previous[2]["data"]["entries"]):
+            for k,x in zip(("direct","exhibition","original_exhibition"),previous):raw[k+".json"]=x
+            stamp=max(datetime.fromisoformat(x["fetched_at"]) for x in previous)
+        else:
+            h,a=source(day,r,"beforeinfo")
+            need(in_window(a,c),"national capture outside window")
+            d,ex=direct(h,day,r,deadline,ids(r))
+            need(schedule(day)[r]==c and in_window(now(),c),"official deadline changed")
+            for k,data in [("direct",d),("exhibition",{"entries":ex})]:
+                doc=envelope(r,c,data,a);raw[k+".json"]=doc;put(key(r,k),doc,c)
+            native,b=source(day,r,"native");need(in_window(b,c),"native capture outside window")
+            o=original(native,ex,ROOT);stamp=max(a,b)
+            need(schedule(day)[r]==c and in_window(now(),c),"official deadline changed")
+            doc=envelope(r,c,{"entries":o},b);raw["original_exhibition.json"]=doc;put(key(r,"original_exhibition"),doc,c)
         record=get(f"phase3/wakamatsu/tide/{day}.json")
         need(record and record.get("morning_commit")==commit and record.get("date")==day and record.get("venue")=="wakamatsu","verified day tide not ready")
         tide=record["tide"];valid(tide,day,cutoff(day,record["first_deadline"]),datetime.fromisoformat(record["verified_at"]));validate_tide(tide,day,deadline)
