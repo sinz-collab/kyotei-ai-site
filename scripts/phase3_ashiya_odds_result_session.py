@@ -232,8 +232,7 @@ def main():
             odds_retry[k]=t+timedelta(seconds=12)
             prefix=f"phase3/ashiya/odds-result/{date}/{r:02d}/"
             try:
-                if recovery and get(prefix+f"odds-{slot}.json") is not None:
-                    odds_saved.add(k);continue
+                # Recovery re-reads real odds; historical slot presence does not prove the revised window.
                 html=source("odds3t",r);fetched=now()
                 odds=parse_venue_odds(html,date,r,{int(x["lane"]):x["name"] for x in races[r]["racers"]})
                 need(due<=fetched<c,"odds time mismatch")

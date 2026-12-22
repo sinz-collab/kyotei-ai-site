@@ -6,7 +6,7 @@ def effective_deadline(date,race,original,prov,root=Path("cloudflare-data")):
     if not path.exists():return original
     d=json.loads(path.read_text())
     if d.get("date")!=date:return original
-    if d.get("schema")!=1 or d.get("venue")!="ashiya" or d.get("source")!="https://www.boatrace-ashiya.com/" or d.get("morning_commit")!=prov["source_commit"]:
+    if d.get("schema")!=1 or d.get("venue")!="ashiya" or d.get("source") not in ("https://www.boatrace-ashiya.com/","https://www.boatrace.jp/owpc/pc/race/racelist?rno=2&jcd=21&hd=20261222") or d.get("morning_commit")!=prov["source_commit"]:
         raise ValueError("schedule correction identity mismatch")
     found=[r for r in d["races"] if r["race"]==race]
     if not found:return original

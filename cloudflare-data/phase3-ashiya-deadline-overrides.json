@@ -3,14 +3,69 @@
   "date": "2026-12-22",
   "venue": "ashiya",
   "morning_commit": "a65cda85b2a034bd4f1a5f5d04d660d373cae55b",
-  "source": "https://www.boatrace-ashiya.com/",
+  "source": "https://www.boatrace.jp/owpc/pc/race/racelist?rno=2&jcd=21&hd=20261222",
   "races": [
     {
       "race": 1,
       "morning_deadline": "08:47",
       "deadline": "09:22",
-      "exhibition": "09:02",
-      "reason": "霧による公式告知"
+      "exhibition": "09:02"
+    },
+    {
+      "race": 2,
+      "morning_deadline": "09:13",
+      "deadline": "09:48"
+    },
+    {
+      "race": 3,
+      "morning_deadline": "09:39",
+      "deadline": "10:14"
+    },
+    {
+      "race": 4,
+      "morning_deadline": "10:05",
+      "deadline": "10:40"
+    },
+    {
+      "race": 5,
+      "morning_deadline": "10:35",
+      "deadline": "11:10"
+    },
+    {
+      "race": 6,
+      "morning_deadline": "11:05",
+      "deadline": "11:40"
+    },
+    {
+      "race": 7,
+      "morning_deadline": "11:36",
+      "deadline": "12:11"
+    },
+    {
+      "race": 8,
+      "morning_deadline": "12:09",
+      "deadline": "12:40"
+    },
+    {
+      "race": 9,
+      "morning_deadline": "12:44",
+      "deadline": "13:15"
+    },
+    {
+      "race": 10,
+      "morning_deadline": "13:17",
+      "deadline": "13:48"
+    },
+    {
+      "race": 11,
+      "morning_deadline": "13:53",
+      "deadline": "14:24"
+    },
+    {
+      "race": 12,
+      "morning_deadline": "14:28",
+      "deadline": "14:59"
     }
-  ]
+  ],
+  "recorded_at": "2026-12-22T09:06:42+09:00"
 }

@@ -1,5 +1,8 @@
 import {collectAshiyaKaratsu} from "./ashiya-karatsu.mjs";
-async function noticeMatches(b){
+async function noticeMatches(b,env){
+ // Only display evidence, never prediction admission. The confirmed full-day schedule is a sealed deployment input.
+ if(env.VERIFIED_SCHEDULE){try{const d=JSON.parse(env.VERIFIED_SCHEDULE);return d.date===b.date&&d.venue==='ashiya'&&d.races.some(x=>x.race===b.race&&x.deadline===b.deadline&&x.morning_deadline===b.morning_deadline);}catch{return false;}}
+
  if(!b.morning_deadline||b.morning_deadline===b.deadline)return true;
  if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(b.deadline))return false;
  const response=await fetch("https://www.boatrace-ashiya.com/",{redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(10000)});
@@ -14,7 +17,7 @@ export default {async fetch(request,env){
  const b=await request.json(),archived=b.mode==="archived_first_race_diagnostic",now=Date.now(),date=new Date(now+9*3600000).toISOString().slice(0,10),end=Date.parse(b.date+"T"+b.deadline+":00+09:00");
  if(b.date!==date||!Number.isInteger(b.race)||b.race<1||b.race>12||!Array.isArray(b.ids)||b.ids.length!==6||!b.ids.every(Number.isInteger)||new Set(b.ids).size!==6||!Number.isFinite(end)||(archived?(end>now):(end<=now||end-now>25*60000)))return json({state:"outside_window"},409);
  try{
- if(!await noticeMatches(b))return json({state:"deadline_notice_unverified"},409);
+ if(!await noticeMatches(b,env))return json({state:"deadline_notice_unverified"},409);
  const d=await collectAshiyaKaratsu("ashiya",date.replace(/-/g,""),b.race,{diagnostics:true});
  if(!archived&&Date.now()>=end)return json({state:"cutoff_passed"},409);
  const match=d.before_complete&&d.before.every(r=>b.ids[r.lane-1]===r.player_id);

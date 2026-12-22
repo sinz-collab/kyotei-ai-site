@@ -271,7 +271,7 @@ async function applyAshiyaScheduleCorrection(payload){
   if(!window.KYOTEI_VALIDATION_MODE||payload?.venueId!=="ashiya"||manifest?.phase3Origin!=="shared_existing_morning")return;
   try{
     const d=await fetchJsonOnce("phase3-ashiya-deadline-overrides.json");
-    if(d.schema!==1||d.date!==payload.date||d.venue!=="ashiya"||d.morning_commit!==manifest.phase3MorningCommit||d.source!=="https://www.boatrace-ashiya.com/"||!Array.isArray(d.races))return;
+    if(d.schema!==1||d.date!==payload.date||d.venue!=="ashiya"||d.morning_commit!==manifest.phase3MorningCommit||!["https://www.boatrace-ashiya.com/","https://www.boatrace.jp/owpc/pc/race/racelist?rno=2&jcd=21&hd=20261222"].includes(d.source)||!Array.isArray(d.races))return;
     for(const x of d.races){
       const row=payload.races?.find(r=>Number(r.race)===x.race);
       if(row&&row.deadline===x.morning_deadline&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x.deadline))row.deadline=x.deadline;

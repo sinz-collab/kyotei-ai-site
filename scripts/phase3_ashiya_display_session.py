@@ -86,11 +86,16 @@ while now().date().isoformat()==date and now()<races[-1][0]+timedelta(minutes=2)
         try:
             status,existing=request(url_for(b),headers=auth)
             if status==200:
-                validate(b,existing)
-                if strict and existing.get("archive_only") is not False: raise ValueError("archive excluded")
-                done.add(race);continue
+                if existing.get("deadline")==b["deadline"]:
+                    validate(b,existing)
+                    captured=datetime.fromisoformat(existing["fetched_at"].replace("Z","+00:00"))
+                    if strict and (existing.get("archive_only") is not False or not cutoff-timedelta(minutes=25)<=captured<cutoff): raise ValueError("archive or wrong window excluded")
+                    done.add(race);continue
+                # Replace only same-race evidence tied to the superseded morning deadline.
+                validate({**b,"deadline":b["morning_deadline"]},existing)
+                print("superseded morning deadline; fresh collection required",race,flush=True)
             if status in (403,429):raise SystemExit("R2 access denied")
-            if status!=404:raise ValueError(f"R2 GET HTTP {status}")
+            if status not in (200,404):raise ValueError(f"R2 GET HTTP {status}")
             mode="archived_first_race_diagnostic" if t>=cutoff else "pre_cutoff_diagnostic"
             status,result=request(api+"/","POST",{**b,"mode":mode},("Content-Type: application/json","x-probe-key: "+key))
             print("race",race,"HTTP",status,"state",result.get("state"),flush=True)
