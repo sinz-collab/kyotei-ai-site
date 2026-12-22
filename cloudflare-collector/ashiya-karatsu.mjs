@@ -50,7 +50,7 @@ export async function parseAshiyaVenueConditions(h,date,race,source) {
  if(selected.length!==1)throw Error("venue selection missing");
  const attrs=Object.fromEntries([...selected[0][0].matchAll(/([\w-]+)=['"]([^'"]*)['"]/g)].map(x=>[x[1],x[2]]));
  if(attrs["data-day"]!==date||attrs["data-race"]!==String(race)||attrs["data-req"]!=="cyokuzen"||!attrs.class.split(/\s+/).includes("not-yet"))throw Error("venue race/date or open state mismatch");
- const deadlineText=clean(assignments("race_deadline"));
+ const deadlineText=clean(assignments("race_deadline").replace(/<\/span\s*$/i,"</span>"));
  const m=deadlineText.match(/^締切時刻\s*((?:[01]\d|2[0-3]):[0-5]\d)$/);
  if(!m)throw Error("official venue cutoff missing");
  const tags=assignments("info_tag_block");
