@@ -104,6 +104,44 @@ def parse_result(html,r,deadline,ids):
     k=table(s,["決まり手"]);need(len(k)==2 and len(k[1])==1,"kimarite table")
     kimarite=txt(k[1][0]);need(kimarite in ("逃げ","差し","まくり","まくり差し","抜き","恵まれ"),"kimarite")
     return {"entries":entries,"order":order,"payout3t":amount,"popularity3t":pop,"kimarite":kimarite}
+def parse_venue_result(html,racers):
+    """Venue result: six verified names/lanes, start-course graphic, official payout.
+    Popularity is not published on this venue page; retain null, never estimate it.
+    """
+    s=BeautifulSoup(html,"html.parser")
+    ts=s.select("table.table_seiseki");ps=s.select("table.table_harai1")
+    need(len(ts)==len(ps)==1,"venue result table not published")
+    rr=rows(ts[0]);need(len(rr)==7 and [txt(x) for x in rr[0]]==["着","枠","選手名","タイム",""],"venue finish shape")
+    roster={int(x["lane"]):(int(x["player_id"]),norm(x["name"])) for x in racers}
+    need(set(roster)==set(range(1,7)) and len({x[0] for x in roster.values()})==6,"morning roster identity")
+    starts={};kimarite=None;winner_lane=None
+    grp=ts[0].select(".suimen_div")
+    need(len(grp)==6,"six venue actual start rows")
+    for course,g in enumerate(grp,1):
+        im=g.select("img.boat");st=g.select(".item_st");k=g.select(".item_kimari")
+        need(len(im)==len(st)==len(k)==1,"venue start structure")
+        m=re.fullmatch(r"/cdn/pc/images/yosou/icon_boat_([1-6])\.png(?:\?[^#]*)?",im[0].get("src",""))
+        raw=txt(st[0]);need(m is not None and re.fullmatch(r"(?:F|L)?0?\.\d{2}",raw),"venue start identity")
+        lane=int(m[1]);need(lane not in starts,"duplicate start lane")
+        starts[lane]={"course":course,"start_raw":raw}
+        kind=txt(k[0])
+        if kind:
+            need(kimarite is None and kind in ("逃げ","差し","まくり","まくり差し","抜き","恵まれ"),"ambiguous kimarite")
+            kimarite=kind;winner_lane=lane
+    entries=[]
+    for place,row in enumerate(rr[1:],1):
+        need(len(row)==(5 if place==1 else 4) and txt(row[0])==str(place),"nonstandard venue finish")
+        lane=int(txt(row[1]));need(lane in roster and lane in starts and lane not in [x["lane"] for x in entries],"venue finish lane mismatch")
+        player,name=roster[lane];need(txt(row[2])==name,"venue racer name mismatch")
+        entries.append({"place":place,"lane":lane,"player_id":player,**starts[lane],"race_time":txt(row[3]) or None})
+    order=[x["lane"] for x in entries[:3]]
+    need(kimarite is not None and winner_lane==order[0],"winning lane/kimarite mismatch")
+    pay=[row for row in rows(ps[0]) if len(row)==3 and txt(row[0])=="3連勝単式"]
+    need(len(pay)==1 and txt(pay[0][1])=="-".join(map(str,order)),"venue payout/order mismatch")
+    money=re.fullmatch(r"([\d,]+)円",txt(pay[0][2]));need(money is not None,"venue payout format")
+    amount=int(money[1].replace(",",""));need(amount>0,"venue invalid payout")
+    return {"entries":entries,"order":order,"payout3t":amount,"popularity3t":None,"kimarite":kimarite}
+
 def encode(d):return json.dumps(d,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
 def call(url,headers,data=None,method="GET",missing=False,timeout=15):
     with tempfile.TemporaryDirectory() as tmp:
@@ -164,8 +202,8 @@ def main():
     result_stop=Event()
     source_lock=Lock()
     def source(page,r):
-        venue=page=="odds3t"
-        source_stop=odds_stop if venue else result_stop
+        venue=page in ("odds3t","raceresult")
+        source_stop=odds_stop if page=="odds3t" else result_stop
         source_name="ashiya-venue" if venue else "national"
         guard_key=f"phase3/ashiya/odds-result/{date}/{source_name}-source-denied.json"
         with source_lock:
@@ -193,6 +231,8 @@ def main():
     # Track actual readback-verified latest values, not merely attempted slots.
     verified_races=set()
     recovery=os.environ.get("ASHIYA_RECOVERY_LATEST_ONLY")=="1"
+    result_only=os.environ.get("ASHIYA_RESULT_ONLY")=="1"
+    need(not (recovery and result_only),"conflicting session mode")
     end=max(cutoffs.values())+(timedelta(0) if recovery else timedelta(minutes=30))
     results_done=Event()
     def result_loop():
@@ -206,16 +246,27 @@ def main():
             result_retry[r]=now()+timedelta(minutes=1)
             prefix=f"phase3/ashiya/odds-result/{date}/{r:02d}/"
             try:
-                if get(prefix+"result.json") is not None:results.add(r);continue
+                existing=get(prefix+"result.json")
+                if existing is not None:
+                    env=json.loads(existing);payload=env["payload"];d=json.loads(payload)
+                    need(hashlib.sha256(payload.encode()).hexdigest()==env["sha256"],"existing result hash")
+                    need(d["date"]==date and d["race"]==r and d["venue"]=="ashiya" and d["morning_commit"]==prov["source_commit"] and d["prediction_input"] is False,"existing result identity")
+                    if d["deadline"]==races[r]["deadline"]:results.add(r);continue
+                    need(d["deadline"]==races[r]["morning_deadline"],"unexpected previous result deadline")
                 html=source("raceresult",r);fetched=now()
-                data=parse_result(html,r,races[r]["deadline"],{int(x["lane"]):int(x["player_id"]) for x in races[r]["racers"]})
+                data=parse_venue_result(html,races[r]["racers"])
                 need(fetched>=c+timedelta(minutes=9),"result too early")
-                d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"official_venue_result","prediction_input":False,"fetched_at":fetched.isoformat(),**data}
+                d={"schema":1,"venue":"ashiya","date":date,"race":r,"deadline":races[r]["deadline"],"morning_commit":prov["source_commit"],"origin":"ashiya_official_display_result","source":"https://www.boatrace-ashiya.com/modules/yosou/group-odds-result.php?day="+date.replace("-","")+"&race="+str(r)+"&if=1","prediction_input":False,"fetched_at":fetched.isoformat(),**data}
                 put(prefix+"result.json",d);results.add(r);print(f"{r}R result verified",flush=True)
             except SourceDenied as e:
                 print(f"{r}R result stopped: {e}",flush=True);break
             except Exception as e:print(f"{r}R result unverified: {type(e).__name__}: {str(e)[:160]}",flush=True)
         results_done.set()
+    if result_only:
+        result_loop()
+        print("result-only session; verified",sorted(results),"missing",sorted(set(cutoffs)-results),flush=True)
+        if len(results)!=len(cutoffs):raise SystemExit(1)
+        return
     result_thread=Thread(target=result_loop,name="ashiya-results")
     if recovery:results_done.set()
     else:result_thread.start()
