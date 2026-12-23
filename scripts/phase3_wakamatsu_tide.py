@@ -34,16 +34,12 @@ def worker_json(url,header,value):
         raise RuntimeError("shadow Worker HTTP "+code+" "+message)
     return json.loads(body)
 def schedule(day):
-    if os.environ.get("SCHEDULE_URL"):
-        s=worker_json(os.environ["SCHEDULE_URL"]+"/schedule?date="+day,"x-schedule-key",os.environ["SCHEDULE_KEY"])
-    else:
-        out=subprocess.check_output(["node","--input-type=module","-e",
-            'import {collectNationalDeadlines} from "./cloudflare-collector/national-deadlines.mjs"; console.log(JSON.stringify(await collectNationalDeadlines("wakamatsu",process.argv[1])))',day],cwd=ROOT,text=True,timeout=35)
-        s=json.loads(out)
-    if s.get("verified") is not True or s.get("date")!=day or s.get("venue")!="wakamatsu" or [r["race"] for r in s["deadlines"]]!=list(range(1,13)): raise ValueError("schedule identity")
-    times=[cutoff(day,r["deadline"]) for r in s["deadlines"]]
-    if any(a>=b for a,b in zip(times,times[1:])): raise ValueError("schedule order")
-    return s,times[0]
+    from phase3_wakamatsu_native import venue_identity
+    s=worker_json(os.environ["SCHEDULE_URL"]+"/schedule?date="+day,"x-schedule-key",os.environ["SCHEDULE_KEY"])
+    if (s.get("date"),s.get("venue"),s.get("race"))!=(day,"wakamatsu",1):raise ValueError("venue schedule identity")
+    deadline,done=venue_identity(s["html"],day,1)
+    if done:raise SystemExit("First race closed; no late 1R tide acquisition")
+    return s,cutoff(day,deadline)
 def valid(tide,day,first,stamp):
     from phase3_snapshot import validate_tide
     validate_tide(tide,day,first.strftime("%H:%M"))
