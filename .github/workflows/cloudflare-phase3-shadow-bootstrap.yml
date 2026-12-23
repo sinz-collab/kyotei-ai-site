@@ -328,7 +328,7 @@ jobs:
               if marker.exists():
                   old=json.loads(marker.read_text())
                   if old.get("date")==date:
-                      if old.get("attempt",1)>=3:continue
+                      if old.get("attempt",1)>=4:continue
                       prior=str(old.get("bootstrap_run_id",""))
                       if not prior.isdigit() or prior==os.environ["GITHUB_RUN_ID"]:continue
                       req=Request("https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/"+prior,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"})
