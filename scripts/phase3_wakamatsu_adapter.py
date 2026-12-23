@@ -100,7 +100,11 @@ def main():
     from wakamatsu_v3_live import validate_tide_payload
     tide=json.loads(a.tide.read_text())
     report=run_existing(runner,publish_v3,validate_tide_payload,data,a.date,a.race,deadline,tide)
-    report["wakamatsuRC1"]=publish_rc1_existing(rc1,data,a.date,a.race,deadline,tide)
+    try:
+        report["wakamatsuRC1"]=publish_rc1_existing(rc1,data,a.date,a.race,deadline,tide)
+    except (ValueError,RuntimeError,KeyError,TypeError,OSError) as exc:
+        # Keep the valid normal/v3 result if RC1 cannot legitimately calculate.
+        report["wakamatsuRC1"]={"status":"unavailable","reason":str(exc)[:200]}
     print(json.dumps(report,ensure_ascii=False))
 
 if __name__=="__main__":
