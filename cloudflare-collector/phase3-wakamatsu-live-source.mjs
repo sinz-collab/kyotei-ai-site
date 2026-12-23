@@ -7,7 +7,7 @@ export default {async fetch(req,env){
  if(u.pathname!=="/source"||!Number.isInteger(race)||race<1||race>12||!["beforeinfo","odds3t","raceresult","native"].includes(page))return new Response("Invalid source",{status:400});
  const native=page==="native",url=native?"https://www.wmb.jp/sp/ajax/ajax_yosou.php?"+new URLSearchParams({targetday:day.replaceAll("-",""),race:String(race),req:"cyokuzen",run:"0"}):"https://www.boatrace.jp/owpc/pc/race/"+page+"?"+new URLSearchParams({rno:String(race),jcd:"20",hd:day.replaceAll("-","")});
  try{
-  const r=await fetch(url,{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(12000),headers:native?{"X-Requested-With":"XMLHttpRequest","Referer":"https://www.wmb.jp/sp/","Accept":"text/html, */*; q=0.01"}:{}});
+  const r=await fetch(url,{cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(12000),headers:native?{"X-Requested-With":"XMLHttpRequest","Referer":"https://www.wmb.jp/sp/","Accept":"text/html, */*; q=0.01"}:{}});
   if(!r.ok)return new Response("upstream="+r.status,{status:502});
   if(r.url!==url)return new Response("source identity mismatch",{status:502});
   const html=await r.text();if(!html.trim()||html.length>700000)return new Response("empty/large source",{status:502});
