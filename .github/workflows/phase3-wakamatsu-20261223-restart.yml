@@ -24,8 +24,9 @@ jobs:
           [[ "$(TZ=Asia/Tokyo date +%F)" == "2026-12-23" ]] || exit 0
           run=51281799571
           meta=$(gh api "repos/$REPO/actions/runs/$run")
-          jq -e '.name=="Phase 3 shadow daily bootstrap" and .head_branch=="main"' <<< "$meta" >/dev/null
+          jq -e '(.name|startswith("Phase 3 shadow daily bootstrap")) and .head_branch=="main" and (.path|startswith(".github/workflows/cloudflare-phase3-shadow-bootstrap.yml"))' <<< "$meta" >/dev/null
           jobs=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100")
+          echo "Validated target workflow identity"
           jq -e '[.jobs[]|select(.status!="completed")|.name]|all(.=="wakamatsu_live1 / session")' <<< "$jobs" >/dev/null
           if [[ "$(jq -r .status <<< "$meta")" != completed ]]; then
             gh api -X POST "repos/$REPO/actions/runs/$run/cancel"
