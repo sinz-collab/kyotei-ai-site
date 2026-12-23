@@ -6,6 +6,7 @@ from pathlib import Path
 from phase3_wakamatsu_tide import ROOT,now,cutoff,morning,r2,valid,worker_json,recovery_tide
 from phase3_wakamatsu_sources import direct,original,parse_odds,parse_result,need
 from phase3_snapshot import validate_tide
+from phase3_wakamatsu_native import venue_identity,venue_direct
 from phase3_replay import execute_adopted,PIN
 def encode(d):return json.dumps(d,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
 def get(key):
@@ -43,28 +44,37 @@ def main():
         try:put(key(r,"status"),{"schema":1,"date":day,"venue":"wakamatsu","race_no":r,"morning_commit":commit,"stage":k,"message":msg[:200],"at":now().isoformat()})
         except Exception:pass
     def ids(r):return {int(x["lane"]):int(x["player_id"]) for x in races[r]["racers"]}
-    def run_prediction(r,c):
+    # Morning is a wake-up candidate only. The venue's selected race is the live cutoff authority.
+    candidates={r:cutoff(day,row["deadline"]) for r,row in races.items()}
+    cache={};lock=threading.Lock()
+    def venue_read(r,fresh=False):
+        with lock:
+            previous=cache.get(r)
+            if not fresh and previous and (now()-previous[1]).total_seconds()<20:return previous
+            h,stamp=source(day,r,"native")
+            deadline,done=venue_identity(h,day,r)
+            result=(h,stamp,cutoff(day,deadline),done);cache[r]=result
+            return result
+    def gate(r,c):
+        _,_,official,done=venue_read(r,True)
+        return official==c and not done and in_window(now(),c)
+    def run_prediction(r,c,native_html,native_stamp):
         saved=existing(r,"prediction",c)
         if saved and (saved.get("data",{}).get("predictionFinal",{}).get("wakamatsuAttack") or saved.get("data",{}).get("predictionFinal",{}).get("lane1FlyProbabilityComparison")):return True
         deadline=c.strftime("%H:%M")
         if (c-now()).total_seconds()<35:return False
-        # Publish independently verified national LIVE even when the original source is delayed.
         raw={}
         previous=[existing(r,k,c) for k in ("direct","exhibition","original_exhibition")]
         if all(previous) and all(in_window(datetime.fromisoformat(x["fetched_at"]),c) for x in previous) and all(any(y["lane"]==x["lane"] and y["player_id"]==x["player_id"] and y["exhibition_time"]==x["exhibition_time"] and y["tilt"]==x["tilt"] for y in previous[1]["data"]["entries"]) for x in previous[2]["data"]["entries"]):
             for k,x in zip(("direct","exhibition","original_exhibition"),previous):raw[k+".json"]=x
             stamp=max(datetime.fromisoformat(x["fetched_at"]) for x in previous)
         else:
-            h,a=source(day,r,"beforeinfo")
-            need(in_window(a,c),"national capture outside window")
-            d,ex=direct(h,day,r,deadline,ids(r))
-            need(schedule(day)[r]==c and in_window(now(),c),"official deadline changed")
-            for k,data in [("direct",d),("exhibition",{"entries":ex})]:
-                doc=envelope(r,c,data,a);raw[k+".json"]=doc;put(key(r,k),doc,c)
-            native,b=source(day,r,"native");need(in_window(b,c),"native capture outside window")
-            o=original(native,ex,ROOT);stamp=max(a,b)
-            need(schedule(day)[r]==c and in_window(now(),c),"official deadline changed")
-            doc=envelope(r,c,{"entries":o},b);raw["original_exhibition.json"]=doc;put(key(r,"original_exhibition"),doc,c)
+            need(in_window(native_stamp,c),"native capture outside window")
+            d,ex,o=venue_direct(native_html,day,r,deadline,ids(r),ROOT,native_stamp)
+            need(in_window(now(),c),"native capture deadline elapsed")
+            stamp=native_stamp
+            for k,data in [("direct",d),("exhibition",{"entries":ex}),("original_exhibition",{"entries":o})]:
+                doc=envelope(r,c,data,stamp);doc["source"]="official_wakamatsu_venue";raw[k+".json"]=doc;put(key(r,k),doc,c)
         record=get(f"phase3/wakamatsu/tide/{day}.json")
         if record:
             need(record.get("morning_commit")==commit and record.get("date")==day and record.get("venue")=="wakamatsu","verified day tide identity mismatch")
@@ -75,12 +85,12 @@ def main():
             record=get(recovery_key)
             if record is None:
                 # First refresh failed: collect real source anew before a later race, never backdate it.
-                need(schedule(day)[r]==c and in_window(now(),c),"recovery tide window")
+                need(gate(r,c),"recovery tide window")
                 sys.path.insert(0,str(ROOT/"current-engine"/"automation"))
                 from wakamatsu_v3_live import fetch_validated_tide,validate_tide_payload
                 tide=fetch_validated_tide(day)
                 reason=validate_tide_payload(tide,day);need(not reason,"recovery tide "+str(reason))
-                need(schedule(day)[r]==c and in_window(now(),c),"recovery deadline changed")
+                need(gate(r,c),"recovery deadline changed")
                 record={"schema":1,"date":day,"venue":"wakamatsu","morning_commit":commit,"origin":"verified_later_race_recovery","reference_race":r,"reference_deadline":deadline,"verified_at":now().isoformat(),"tide":tide}
                 recovery_tide(record,day,commit,r,deadline)
                 put(recovery_key,record,c)
@@ -98,8 +108,12 @@ def main():
         row=next(x for x in actual["races"] if int(x["race"])==r)
         final=row.get("predictionFinal") or {}
         need(final.get("finalPredictionStatus")=="complete" and len(final.get("tickets",[]))==10 and len((final.get("flyPrediction") or {}).get("tickets",[]))==10,"final prediction incomplete")
-        need(schedule(day)[r]==c and now()<c,"deadline elapsed/changed after engine")
+        need(gate(r,c),"deadline elapsed/changed after engine")
         published=envelope(r,c,{"predictionFinal":final,"predictionPre":row.get("predictionPre"),"prediction":row.get("prediction"),"preds":actual.get("preds",{}).get(str(r))},stamp)
+        published["source"]="official_wakamatsu_venue" if raw["direct.json"].get("source")=="official_wakamatsu_venue" else published["source"]
+        if saved:
+            old=saved["data"]["predictionFinal"]
+            for field in ("win","second","third","top3","tickets","flyPrediction","sab"):need(final.get(field)==old.get(field),"existing prediction changed "+field)
         published.update(engine_commit=PIN,completed_at=now().isoformat(),tide_sha256=hashlib.sha256(encode(tide)).hexdigest(),prediction_input_before_cutoff=True)
         put(key(r,"prediction"),published,c)
         report(r,"prediction","verified engine and R2 readback");return True
@@ -107,10 +121,13 @@ def main():
         for r in range(first,last+1):
             while now().date().isoformat()==day:
                 try:
-                    c=schedule(day)[r];remaining=(c-now()).total_seconds()
+                    if now()<candidates[r]-timedelta(minutes=45):
+                        time.sleep(min(60,max(1,(candidates[r]-timedelta(minutes=45)-now()).total_seconds())));continue
+                    h,stamp,c,done=venue_read(r);remaining=(c-now()).total_seconds()
+                    if done:report(r,"prediction","official race closed");break
                     if remaining<=0:report(r,"prediction","cutoff passed; no late prediction");break
                     if remaining>1500:time.sleep(min(60,max(1,remaining-1500)));continue
-                    if run_prediction(r,c):break
+                    if run_prediction(r,c,h,stamp):break
                     if remaining<35:report(r,"prediction","insufficient safe time");break
                 except PermissionError as e:report(r,"prediction",str(e));return
                 except Exception as e:report(r,"prediction",str(e)[:200])
@@ -119,10 +136,12 @@ def main():
         finished=set();odds_slots=set()
         while len(finished)<last-first+1 and now().date().isoformat()==day:
             try:
-                times=schedule(day)
                 for r in range(first,last+1):
                     if r in finished:continue
-                    c=times[r];t=now();seconds=(c-t).total_seconds()
+                    planned=candidates[r];t=now()
+                    if t<planned-timedelta(minutes=45):continue
+                    if t>planned+timedelta(minutes=90):finished.add(r);continue
+                    _,_,c,done=venue_read(r);t=now();seconds=(c-t).total_seconds()
                     if seconds< -2700:report(r,"result","result retry window exhausted");finished.add(r);continue
                     if seconds<=-540:
                         try:
@@ -132,7 +151,7 @@ def main():
                             finished.add(r);report(r,"result","verified result and R2 readback")
                         except PermissionError:raise
                         except Exception as e:report(r,"result",str(e)[:150])
-                    elif 0<seconds<=1500:
+                    elif not done and 0<seconds<=1500:
                         slots=[x for x in (25,10,5,2,1) if seconds<=60*x]
                         if not slots:continue
                         slot=min(slots);token=(r,c,slot)
@@ -140,7 +159,7 @@ def main():
                         try:
                             h,stamp=source(day,r,"odds3t");names={int(x["lane"]):x["name"] for x in races[r]["racers"]}
                             updated,odds=parse_odds(h,day,r,c.strftime("%H:%M"),names)
-                            need(in_window(stamp,c) and updated<=stamp and updated<c and schedule(day)[r]==c,"odds cutoff mismatch")
+                            need(in_window(stamp,c) and updated<=stamp and updated<c and gate(r,c),"odds cutoff mismatch")
                             put(key(r,"odds"),envelope(r,c,{"odds":odds,"source_updated_at":updated.isoformat()},stamp),c);odds_slots.add(token)
                         except PermissionError:raise
                         except Exception as e:report(r,"odds",str(e)[:150])
