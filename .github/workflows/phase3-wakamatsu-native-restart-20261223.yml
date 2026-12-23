@@ -22,7 +22,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(TZ=Asia/Tokyo date +%F)" == "2026-12-23" ]] || exit 0
-          run=51293791634
+          run=51300010171
           meta=$(gh api "repos/$REPO/actions/runs/$run")
           jq -e '(.name|startswith("Phase 3 shadow daily bootstrap")) and .head_branch=="main" and (.path|startswith(".github/workflows/cloudflare-phase3-shadow-bootstrap.yml"))' <<< "$meta" >/dev/null
           jobs=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100")
@@ -36,5 +36,5 @@ jobs:
             done
             [[ "$(gh api "repos/$REPO/actions/runs/$run" --jq .status)" == completed ]]
           fi
-          gh api -X POST "repos/$REPO/actions/workflows/cloudflare-phase3-shadow-bootstrap.yml/dispatches" -f ref=main -F 'inputs[dry_run]=false' -f 'inputs[wake_target]=none' -f 'inputs[request_id]=wakamatsu-native-recovery-20261223'
-          echo "Wakamatsu old session stopped; requested shadow bootstrap retry."
+          gh api -X POST "repos/$REPO/actions/workflows/cloudflare-phase3-shadow-bootstrap.yml/dispatches" -f ref=main -F 'inputs[dry_run]=false' -f 'inputs[wake_target]=none' -f 'inputs[request_id]=wakamatsu-closed-page-fix-20261223'
+          echo "Verified stalled prior-race session stopped; requested bounded shadow retry."
