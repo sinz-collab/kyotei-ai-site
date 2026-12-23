@@ -12,25 +12,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install beautifulsoup4
-      - name: Inspect venue result navigation and finished race
+      - name: Inspect official result tables and result-list identity
         run: |
           set -euo pipefail
-          curl -fsS --max-time 15 'https://www.wmb.jp/sp/' > /tmp/home.html
-          curl -fsS --max-time 15 -H 'X-Requested-With: XMLHttpRequest' -H 'Referer: https://www.wmb.jp/sp/' 'https://www.wmb.jp/sp/ajax/ajax_yosou.php?targetday=20261223&race=5&req=cyokuzen&run=0' > /tmp/native.html
+          for req in result resultlist raceindex; do
+            curl -fsS --max-time 15 -H 'X-Requested-With: XMLHttpRequest' -H 'Referer: https://www.wmb.jp/sp/' "https://www.wmb.jp/sp/ajax/ajax_yosou.php?targetday=20261223&race=5&req=$req&run=0" > "/tmp/$req.html"
+          done
           PYTHONPATH=scripts python - <<'PY'
           from bs4 import BeautifulSoup
           from phase3_wakamatsu_native import js_field
-          import re
-          for file in ("/tmp/home.html","/tmp/native.html"):
-              h=open(file).read();s=BeautifulSoup(h,"html.parser")
-              print("PAGE",file)
-              for a in s.find_all("a"):
-                  label=a.get_text(" ",strip=True)
-                  if any(k in label for k in ("結果","払戻","レース情報","直前")) or a.get("data-req"):
-                      print("link",label[:80],a.get("href"),{k:v for k,v in a.attrs.items() if k.startswith("data-")})
-              if file.endswith("native.html"):
-                  for field in ("raceinfo_race","raceinfo_tabs","raceinfo_dento","raceinfo_subBlock"):
-                      print(field,js_field(h,field))
-                  for t in s.find_all("table"):
-                      print("table",t.get("class"),t.get_text(" ",strip=True)[:230])
+          from phase3_ashiya_odds_result_session import rows,txt
+          for name in ("result","resultlist","raceindex"):
+              h=open("/tmp/"+name+".html").read();s=BeautifulSoup(h,"html.parser")
+              print("PAGE",name)
+              for field in ("tab_race_list","raceinfo_race","raceinfo_dento"):
+                  try: print(field,js_field(h,field)[:500] if field!="tab_race_list" else [(a.get("data-race"),a.get("class"),a.get("data-req"),a.get("data-day")) for a in BeautifulSoup(js_field(h,field),"html.parser").select("a.tab_race")])
+                  except Exception as e: print(str(e))
+              for t in s.find_all("table"):
+                  print("table",t.get("class"),[[txt(x) for x in r] for r in rows(t)][:15])
+                  if name=="result":
+                      print("markup",str(t)[:2800])
           PY
