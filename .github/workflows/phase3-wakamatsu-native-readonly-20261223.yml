@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install beautifulsoup4
-      - name: Read one current native exhibition; do not publish
+      - name: Verify real native ST fix; no data writes
         run: |
           set -euo pipefail
           [[ "$(TZ=Asia/Tokyo date +%F)" == "2026-12-23" ]] || exit 0
