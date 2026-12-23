@@ -1,0 +1,85 @@
+name: Phase 3 Wakamatsu RC1 saved-input offline check
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/phase3-wakamatsu-rc1-replay-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/wakamatsu_v2
+            engines/wakamatsu_fly_v1_0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Verify RC1 from immutable pre-cutoff data with no publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(TZ=Asia/Tokyo date +%F)" == "2026-12-23" ]] || exit 0
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "Authorization: Bearer $CF_TOKEN" 'https://api.cloudflare.com/client/v4/accounts?per_page=50' | jq -er 'select(.success and (.result|length)==1)|.result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          export CF_ACCOUNT
+          PYTHONPATH=scripts python - <<'PY'
+          import copy,json,hashlib
+          from datetime import datetime
+          from pathlib import Path
+          from phase3_wakamatsu_tide import ROOT,morning,r2,cutoff,recovery_tide
+          from phase3_replay import execute_adopted
+          day="2026-12-23";race=2;deadline="18:08";c=cutoff(day,deadline)
+          commit,card=morning(ROOT/"cloudflare-data",day)
+          def get(key):return json.loads(r2(key))
+          raw={}
+          for k in ("direct","exhibition","original_exhibition","prediction"):
+              d=get(f"phase3/wakamatsu/live/{day}/02/{k}.json")
+              assert (d["date"],d["race_no"],d["morning_commit"],d["deadline"])==(day,race,commit,deadline)
+              assert datetime.fromisoformat(d["fetched_at"])<c
+              if k=="prediction":
+                  assert datetime.fromisoformat(d["completed_at"])<c
+                  saved=d["data"]["predictionFinal"]
+              else:raw[k+".json"]=d
+          record=get(f"phase3/wakamatsu/tide-recovery/{day}.json")
+          tide=recovery_tide(record,day,commit,race,deadline)
+          raw["tide.json"]=tide
+          pre=copy.deepcopy(card)
+          for row in pre["races"]:
+              if int(row["race"])==race:row["deadline"]=deadline
+          pre["tide"]={**(pre.get("tide") or {}),"date":day,"status":"ok","events":[{**e,"type":"満潮" if e["type"]=="high" else "干潮"} for e in tide["events"] if e["date"]==day]}
+          actual,metrics=execute_adopted(ROOT/"current-engine","wakamatsu",day,race,card,pre,raw,120)
+          print("Engine exit:",[x["exit_code"] for x in metrics])
+          for x in metrics:
+              if x["exit_code"]!=0:print(x["stderr"][-1500:])
+              else:
+                  try:print("RC1 report:",json.loads(x["stdout"].splitlines()[-1]).get("wakamatsuRC1"))
+                  except Exception:print("No isolated RC1 report")
+          assert all(x["exit_code"]==0 for x in metrics)
+          f=next(x for x in actual["races"] if int(x["race"])==race)["predictionFinal"]
+          for key in ("win","second","third","top3","tickets","flyPrediction","sab"):
+              assert saved.get(key)==f.get(key),key
+          a=f.get("wakamatsuAttack") or {}
+          print("RC1 model:",f.get("lane1FlyProbabilityModel"),"reason:",f.get("lane1FlyProbabilityReason"),"boats:",len(a.get("boats",[])),"pairs:",len(a.get("pairComparisons",[])))
+          assert f.get("lane1FlyProbabilityModel")=="wakamatsu_fly_v1.0_rc1"
+          assert len(a["boats"])==6 and len(a["pairComparisons"])==15
+          assert all(b.get("predictedSt") is not None for b in a["boats"])
+          print("PASS: stored cutoff-safe inputs, unchanged normal/fly tickets and probabilities, six predicted STs, fifteen pairs. No R2 writes.")
+          PY
