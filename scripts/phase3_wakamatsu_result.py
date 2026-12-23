@@ -52,7 +52,8 @@ def ready_results(h,day,r=1):
         n=int(txt(row[0])[:-1])
         if n in done and all(txt(x) for x in row[1:4]):
             need(n not in out,"duplicate list race")
-            out[n]=payout(*(txt(x) for x in row[1:4]))
+            try:out[n]=payout(*(txt(x) for x in row[1:4]))
+            except ValueError as e:print(f"{n}R list payout not verified: {e}",flush=True)
     return out
 
 def parse_result(h,day,r,racers,expected):
@@ -78,7 +79,10 @@ def parse_result(h,day,r,racers,expected):
             winner=lane;kimarite=kind
     entries=[]
     for place,row in enumerate(rr[1:],1):
-        need(len(row)==(4 if place==1 else 3) and txt(row[0])==str(place),"nonstandard finish")
+        finish=txt(row[0])
+        exceptional=finish in ("転","落","沈","失","妨","エ","不")
+        need(len(row)==(4 if place==1 else 3) and (finish==str(place) or (place>3 and exceptional)),"nonstandard finish")
+        need(not any(x["place"] is None for x in entries) or exceptional,"rank after nonfinish")
         lane=int(txt(row[1]));need(lane in roster and lane in starts and lane not in [x["lane"] for x in entries],"finish lane identity")
         a=row[2].select("a.racer-namelink");t=row[2].select(".item_time")
         need(len(a)==1 and len(t)<=1,"racer/time structure")
@@ -86,7 +90,7 @@ def parse_result(h,day,r,racers,expected):
         need(q.get("toban")==[str(player)] and txt(a[0])==name,"racer registration/name mismatch")
         rt=txt(t[0]) if t else ""
         if rt:need(re.fullmatch(r"\d+'\d{2}\"\d",rt),"race time format")
-        entries.append({"place":place,"lane":lane,"player_id":player,**starts[lane],"race_time":rt or None})
+        entries.append({"place":None if exceptional else place,"lane":lane,"player_id":player,**starts[lane],"race_time":rt or None,**({"finish_status":finish} if exceptional else {})})
     order=[x["lane"] for x in entries[:3]]
     need(winner==order[0] and kimarite is not None,"winner/kimarite mismatch")
     pay=[row for t in s.find_all("table") for row in rows(t) if len(row)==4 and txt(row[0])=="3連単"]
@@ -106,7 +110,7 @@ def saved(day,r,commit):
 
 def run_results(day,commit,card,first,last,continuous=True):
     races={int(x["race"]):x for x in card["races"]}
-    pending=set(range(first,last+1))
+    pending=set(range(first,last+1));retry_at={};failures={}
     for r in sorted(pending.copy()):
         try:
             if saved(day,r,commit):pending.remove(r)
@@ -121,6 +125,7 @@ def run_results(day,commit,card,first,last,continuous=True):
         try:
             h,_=read(day,1,"resultlist");ready=ready_results(h,day)
             for r in sorted(pending & ready.keys()):
+                if time.monotonic()<retry_at.get(r,0):continue
                 try:
                     if saved(day,r,commit):pending.remove(r);continue
                     h,stamp=read(day,r,"result")
@@ -133,7 +138,10 @@ def run_results(day,commit,card,first,last,continuous=True):
                     pending.remove(r)
                     print(f"{r}R official result verified; R2 readback OK",flush=True)
                 except PermissionError:raise
-                except Exception as e:print(f"{r}R result retry: {str(e)[:180]}",flush=True)
+                except Exception as e:
+                    failures[r]=failures.get(r,0)+1
+                    retry_at[r]=time.monotonic()+min(300,45*2**min(failures[r]-1,3))
+                    print(f"{r}R result retry: {str(e)[:180]}",flush=True)
         except PermissionError as e:print(str(e),flush=True);break
         except Exception as e:print("result list retry:",str(e)[:180],flush=True)
         if not continuous or not pending:break

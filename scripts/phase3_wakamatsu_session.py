@@ -41,10 +41,17 @@ def main():
         if d is None:return None
         need((d.get("date"),d.get("venue"),d.get("race_no"),d.get("morning_commit"))==(day,"wakamatsu",r,commit),"stored identity mismatch")
         return d if c is None or d.get("deadline")==c.strftime("%H:%M") else None
+    progress_cache={};progress_lock=threading.Lock()
     def report(r,k,msg):
         print(f"{now().isoformat()} {r}R {k}: {msg}",flush=True)
-        try:put(key(r,"status"),{"schema":1,"date":day,"venue":"wakamatsu","race_no":r,"morning_commit":commit,"stage":k,"message":msg[:200],"at":now().isoformat()})
-        except Exception:pass
+        doc={"schema":1,"date":day,"venue":"wakamatsu","race_no":r,"morning_commit":commit,"stage":k,"message":msg[:200],"at":now().isoformat()}
+        with progress_lock:
+            if progress_cache.get((r,k))==msg[:200]:return
+            try:
+                put(key(r,"status-"+k),doc)
+                if k=="prediction":put(key(r,"status"),doc)
+                progress_cache[(r,k)]=msg[:200]
+            except Exception as e:print("progress write:",str(e)[:120],flush=True)
     def ids(r):return {int(x["lane"]):int(x["player_id"]) for x in races[r]["racers"]}
     # Morning is a wake-up candidate only. The venue's selected race is the live cutoff authority.
     candidates={r:cutoff(day,row["deadline"]) for r,row in races.items()}
@@ -66,7 +73,8 @@ def main():
         saved=existing(r,"prediction",c)
         if saved:
             prev=saved.get("data",{}).get("predictionFinal",{})
-            if attack_complete(prev):return True
+            if attack_complete(prev):
+                report(r,"prediction","verified existing engine and RC1");return True
             comparison=prev.get("lane1FlyProbabilityComparison") or {}
             if comparison.get("status")=="fallback":
                 prior_direct=existing(r,"direct",c)
@@ -96,6 +104,7 @@ def main():
             # Original exhibition may arrive later; already verified LIVE remains visible.
             o=original(native_html,ex,ROOT)
             doc=envelope(r,c,{"entries":o},stamp);doc["source"]="official_wakamatsu_venue";raw["original_exhibition.json"]=doc;put(key(r,"original_exhibition"),doc,c)
+        report(r,"live","verified direct/exhibition/original R2 readback")
         record=get(f"phase3/wakamatsu/tide/{day}.json")
         if record:
             need(record.get("morning_commit")==commit and record.get("date")==day and record.get("venue")=="wakamatsu","verified day tide identity mismatch")
@@ -141,27 +150,31 @@ def main():
         else:report(r,"prediction","verified normal engine and R2 readback; RC1 unavailable: "+str((final.get("lane1FlyProbabilityComparison") or {}).get("reason")))
         return True
     def engine_lane():
-        for r in range(first,last+1):
-            while now().date().isoformat()==day:
+        # One engine at a time, but a failed or delayed race never owns the queue.
+        pending=set(range(first,last+1));retry_at={}
+        while pending and now().date().isoformat()==day:
+            for r in sorted(pending.copy()):
+                if time.monotonic()<retry_at.get(r,0):continue
+                if now()<candidates[r]-timedelta(minutes=45):continue
                 try:
-                    if now()<candidates[r]-timedelta(minutes=45):
-                        time.sleep(min(60,max(1,(candidates[r]-timedelta(minutes=45)-now()).total_seconds())));continue
                     h,stamp,c,done=venue_read(r)
-                    if done:report(r,"prediction","official race closed");break
+                    if done:report(r,"prediction","official race closed");pending.remove(r);continue
                     need(c is not None,"open race cutoff unavailable")
                     remaining=(c-now()).total_seconds()
-                    if remaining<=0:report(r,"prediction","cutoff passed; no late prediction");break
-                    if remaining>1500:time.sleep(min(60,max(1,remaining-1500)));continue
-                    if run_prediction(r,c,h,stamp):break
-                    if remaining<35:report(r,"prediction","insufficient safe time");break
+                    if remaining<=0:report(r,"prediction","cutoff passed; no late prediction");pending.remove(r);continue
+                    if remaining>1500:
+                        retry_at[r]=time.monotonic()+min(60,max(1,remaining-1500));continue
+                    if run_prediction(r,c,h,stamp):pending.remove(r);continue
+                    if (c-now()).total_seconds()<35:
+                        report(r,"prediction","insufficient safe time");pending.remove(r);continue
                 except PermissionError as e:report(r,"prediction",str(e));return
                 except Exception as e:
                     report(r,"prediction",str(e)[:200])
-                    # A network/parser failure cannot trap the whole segment. Use candidates only for abandonment, never prediction acceptance.
                     latest=cache.get(r)
                     planned=latest[2] if latest and latest[2] else candidates[r]
-                    if now()>=planned+timedelta(minutes=5):break
-                time.sleep(25)
+                    if now()>=planned+timedelta(minutes=5):pending.remove(r);continue
+                retry_at[r]=time.monotonic()+25
+            if pending:time.sleep(5)
     def market_lane():
         finished=set();odds_slots=set()
         while len(finished)<last-first+1 and now().date().isoformat()==day:
@@ -188,6 +201,7 @@ def main():
                             updated,odds=parse_odds(h,day,r,c.strftime("%H:%M"),names)
                             need(in_window(stamp,c) and updated<=stamp and updated<c and gate(r,c),"odds cutoff mismatch")
                             put(key(r,"odds"),envelope(r,c,{"odds":odds,"source_updated_at":updated.isoformat()},stamp),c);odds_slots.add(token)
+                            report(r,"odds","verified R2 odds slot "+str(slot))
                         except PermissionError:raise
                         except Exception as e:report(r,"odds",str(e)[:150])
             except PermissionError as e:print(str(e),flush=True);return

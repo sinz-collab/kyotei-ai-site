@@ -937,7 +937,7 @@ async function fetchWakamatsuShadow(date,raceNo,kind,payload,target){
     if(currentPayload!==payload||race()!==target||d.schema!==1||d.venue!=="wakamatsu"||d.date!==date||Number(d.race_no)!==Number(raceNo)||d.morning_commit!==manifest.phase3MorningCommit||d.status!=="complete"||!d.complete||!d.data||!Number.isFinite(t)||t>Date.now())return null;
     const officialFinal=kind==="result"&&d.source==="official_wakamatsu_result"&&d.official_result_final===true&&d.deadline===null;
     if(!officialFinal&&(!Number.isFinite(cut)||!(kind==="result"?t>=cut+9*60000:cut-25*60000<=t&&t<cut)))return null;
-    if(officialFinal){const v=d.data;if(v.entries?.length!==6||v.order?.length!==3||v.order.join("-")!==v.entries.slice(0,3).map(x=>x.lane).join("-")||v.entries.some((x,i)=>x.place!==i+1)||!Number.isInteger(v.payout3t)||v.payout3t<=0||!Number.isInteger(v.popularity3t)||v.popularity3t<1||v.popularity3t>120)return null;}
+    if(officialFinal){const v=d.data;if(v.entries?.length!==6||v.order?.length!==3||v.order.join("-")!==v.entries.slice(0,3).map(x=>x.lane).join("-")||v.entries.some((x,i)=>x.place!==i+1&&!(i>=3&&x.place===null&&["転","落","沈","失","妨","エ","不"].includes(x.finish_status)))||v.entries.some((x,i)=>x.place!==null&&v.entries.slice(0,i).some(y=>y.place===null))||!Number.isInteger(v.payout3t)||v.payout3t<=0||!Number.isInteger(v.popularity3t)||v.popularity3t<1||v.popularity3t>120)return null;}
     if(["direct","exhibition","original_exhibition","result"].includes(kind)){
       const rows=kind==="direct"?d.data.racers:d.data.entries;
       const ids=new Map((target.racers||[]).map(x=>[Number(x.lane),Number(x.player_id)]));

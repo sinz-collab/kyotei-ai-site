@@ -14,6 +14,14 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(d["order"],[1,2,4]);self.assertEqual(len(d["entries"]),6)
         with self.assertRaises(ValueError):parse_result(detail(),"2026-12-23",5,racers,([1,2,4],381,1))
         with self.assertRaises(ValueError):parse_result(detail(),"2026-12-24",5,racers,([1,2,4],380,1))
+    def test_official_capsize(self):
+        racers=[{"lane":n,"player_id":4000+n,"name":f"選手{n}"} for n in range(1,7)]
+        h=detail().replace("<td>6</td><td>6</td>","<td>転</td><td>6</td>")
+        d=parse_result(h,"2026-12-23",5,racers,([1,2,4],380,1))
+        self.assertIsNone(d["entries"][-1]["place"])
+        self.assertEqual(d["entries"][-1]["finish_status"],"転")
+        with self.assertRaises(ValueError):parse_result(h.replace("<td>転</td>","<td>?</td>"),"2026-12-23",5,racers,([1,2,4],380,1))
+        with self.assertRaises(ValueError):parse_result(h.replace("<td>3</td><td>4</td>","<td>転</td><td>4</td>"),"2026-12-23",5,racers,([1,2,4],380,1))
     def test_list_only_final(self):
         h=tabs("resultlist",1)+"<table><tr><th>レース</th><th>3連単</th><th>払戻金</th><th>人気</th><th>備考</th></tr><tr><td>5R</td><td>1-2-4</td><td>380円</td><td>1</td><td></td></tr><tr><td>7R</td><td>1-2-4</td><td>380円</td><td>1</td><td></td></tr></table>"
         self.assertEqual(ready_results(h,"2026-12-23"),{5:([1,2,4],380,1)})
