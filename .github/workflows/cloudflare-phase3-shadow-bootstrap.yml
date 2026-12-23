@@ -301,6 +301,8 @@ jobs:
           PY
       - name: Arm Wakamatsu independent LIVE segments
         id: waka_live
+        env:
+          WAKA_RECOVERY_REQUEST: ${{ inputs.request_id }}
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
         run: |
           set -euo pipefail
@@ -328,8 +330,10 @@ jobs:
               if marker.exists():
                   old=json.loads(marker.read_text())
                   if old.get("date")==date:
-                      if old.get("attempt",1)>=4:continue
                       prior=str(old.get("bootstrap_run_id",""))
+                      # One isolated retry after the verified terminal-page defect on 2026-12-23.
+                      recovery=(date=="2026-12-23" and n==1 and prior=="51300010171" and os.environ.get("WAKA_RECOVERY_REQUEST")=="wakamatsu-closed-page-fix-20261223")
+                      if old.get("attempt",1)>=4 and not recovery:continue
                       if not prior.isdigit() or prior==os.environ["GITHUB_RUN_ID"]:continue
                       req=Request("https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/"+prior,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"})
                       with urlopen(req,timeout=15) as res:state=json.load(res)
@@ -453,7 +457,7 @@ jobs:
     if: needs.prepare.outputs.waka_live1 != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@7f4a7f8f8b4378a36a96bf12b93a0735efda8365
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@608293a78d57081eaa54d4628aefc609eff7888e
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_live1 }}
       date: ${{ needs.prepare.outputs.wake_date }}
@@ -464,7 +468,7 @@ jobs:
     if: needs.prepare.outputs.waka_live7 != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@7f4a7f8f8b4378a36a96bf12b93a0735efda8365
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@608293a78d57081eaa54d4628aefc609eff7888e
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_live7 }}
       date: ${{ needs.prepare.outputs.wake_date }}
