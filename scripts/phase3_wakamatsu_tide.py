@@ -22,10 +22,20 @@ def morning(root,day):
     card=json.loads(raw)
     if card.get("date")!=day or card.get("venueId")!="wakamatsu" or [r["race"] for r in card["races"]]!=list(range(1,13)): raise ValueError("morning identity")
     return p["source_commit"],card
+def worker_json(url,header,value):
+    """Use the same standard curl transport as the Ashiya shadow collector for our own Worker."""
+    result=subprocess.run(["curl","-sS","--max-time","30","--proto","=https","-H",header+": "+value,"-w","\n%{http_code}",url],capture_output=True,text=True,timeout=35,check=True)
+    body,sep,code=result.stdout.rpartition("\n")
+    if not sep or not code.isdigit():raise RuntimeError("invalid shadow Worker HTTP response")
+    if code!="200":
+        message=body[:180]
+        if code in ("403","429") or re.search(r"(?:upstream=|HTTP )(403|429)\b",message):
+            raise PermissionError("source denied HTTP "+code+" "+message)
+        raise RuntimeError("shadow Worker HTTP "+code+" "+message)
+    return json.loads(body)
 def schedule(day):
     if os.environ.get("SCHEDULE_URL"):
-        req=Request(os.environ["SCHEDULE_URL"]+"/schedule?date="+day,headers={"x-schedule-key":os.environ["SCHEDULE_KEY"]})
-        with urlopen(req,timeout=40) as response:s=json.load(response)
+        s=worker_json(os.environ["SCHEDULE_URL"]+"/schedule?date="+day,"x-schedule-key",os.environ["SCHEDULE_KEY"])
     else:
         out=subprocess.check_output(["node","--input-type=module","-e",
             'import {collectNationalDeadlines} from "./cloudflare-collector/national-deadlines.mjs"; console.log(JSON.stringify(await collectNationalDeadlines("wakamatsu",process.argv[1])))',day],cwd=ROOT,text=True,timeout=35)
@@ -96,6 +106,8 @@ def main():
             r2(key,data)
             if r2(key)!=data:raise RuntimeError("R2 readback mismatch")
             print(f"Verified Wakamatsu tide: {day}, {len(events)} extrema, R2 readback OK");return
+        except PermissionError as exc:
+            raise SystemExit(str(exc)) from None
         except (ValueError,OSError,subprocess.SubprocessError,RuntimeError) as exc:
             print("Retryable tide check:",type(exc).__name__,str(exc)[:160],flush=True)
             time.sleep(45)

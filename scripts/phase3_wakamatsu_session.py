@@ -2,10 +2,8 @@
 """Isolated Wakamatsu shadow race loops. No production writes or post-cutoff predictions."""
 import copy,hashlib,json,os,time,sys,threading
 from datetime import datetime,timedelta
-from urllib.request import Request,urlopen
-from urllib.error import HTTPError
 from pathlib import Path
-from phase3_wakamatsu_tide import ROOT,now,cutoff,morning,r2,valid
+from phase3_wakamatsu_tide import ROOT,now,cutoff,morning,r2,valid,worker_json
 from phase3_wakamatsu_sources import direct,original,parse_odds,parse_result,need
 from phase3_snapshot import validate_tide
 from phase3_replay import execute_adopted,PIN
@@ -16,13 +14,7 @@ def put(key,d,limit=None):
     if limit is not None:need(now()<limit,"cutoff before write")
     b=encode(d);r2(key,b);need(r2(key)==b,"R2 readback mismatch")
 def api(path):
-    req=Request(os.environ["LIVE_URL"]+path,headers={"x-probe-key":os.environ["LIVE_KEY"]})
-    try:
-        with urlopen(req,timeout=30) as r:return json.load(r)
-    except HTTPError as e:
-        msg=e.read(250).decode(errors="replace")
-        if "upstream=403" in msg or "upstream=429" in msg:raise PermissionError("official source denied "+msg)
-        raise RuntimeError("source HTTP "+str(e.code)+" "+msg)
+    return worker_json(os.environ["LIVE_URL"]+path,"x-probe-key",os.environ["LIVE_KEY"])
 def schedule(day):
     s=api("/schedule?date="+day)
     need(s.get("date")==day and s.get("venue")=="wakamatsu" and s.get("verified") is True and [x["race"] for x in s["deadlines"]]==list(range(1,13)),"unverified schedule")
