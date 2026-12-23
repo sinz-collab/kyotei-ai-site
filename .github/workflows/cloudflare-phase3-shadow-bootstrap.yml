@@ -432,7 +432,7 @@ jobs:
     if: needs.prepare.outputs.ashiya_first != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-ashiya-auto-session.yml@bd68bd3ed555861f4334f46d22d70ea9e0badbae
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-ashiya-auto-session.yml@38569d0efd9ebce3c19a0fe2586c3a73e9561618
     with:
       shadow_sha: ${{ needs.prepare.outputs.ashiya_sha }}
       first: ${{ fromJSON(needs.prepare.outputs.ashiya_first || '1') }}
