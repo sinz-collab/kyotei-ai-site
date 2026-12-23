@@ -1,0 +1,45 @@
+name: Phase 3 Wakamatsu real exhibition parser check 2026-12-23
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/phase3-wakamatsu-native-readonly-20261223.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install beautifulsoup4
+      - name: Read one current native exhibition; do not publish
+        run: |
+          set -euo pipefail
+          [[ "$(TZ=Asia/Tokyo date +%F)" == "2026-12-23" ]] || exit 0
+          curl -fsS --max-time 15 -H 'X-Requested-With: XMLHttpRequest' -H 'Referer: https://www.wmb.jp/sp/' 'https://www.wmb.jp/sp/ajax/ajax_yosou.php?targetday=20261223&race=5&req=cyokuzen&run=0' > /tmp/native.html
+          PYTHONPATH=scripts python - <<'PY'
+          from phase3_wakamatsu_native import venue_identity,venue_direct
+          from phase3_wakamatsu_sources import original
+          from phase3_wakamatsu_tide import now,ROOT,morning
+          from bs4 import BeautifulSoup
+          import json,subprocess
+          h=open("/tmp/native.html").read()
+          print("identity",venue_identity(h,"2026-12-23",5))
+          s=BeautifulSoup(h,"html.parser")
+          for t in s.find_all("table"):
+              q=t.get_text(" ",strip=True)
+              if "スタート展示" in q and "今節平均" in q: print("ST table",q[:1500])
+          code='import fs from "node:fs";import {parseBeforeRows} from "./cloudflare-collector/kyushu.mjs";console.log(JSON.stringify(parseBeforeRows(fs.readFileSync(0,"utf8"),"wakamatsu")));'
+          got=json.loads(subprocess.check_output(["node","--input-type=module","-e",code],input=h,text=True,cwd=ROOT))
+          print("native ST coverage",[(x["lane"],x.get("exhibition_course"),x.get("start_raw")) for x in got])
+          _,card=morning(ROOT/"cloudflare-data","2026-12-23")
+          ids={int(x["lane"]):int(x["player_id"]) for x in card["races"][4]["racers"]}
+          deadline,done=venue_identity(h,"2026-12-23",5)
+          if not done and deadline:
+              try:
+                  d,e=venue_direct(h,"2026-12-23",5,deadline,ids,ROOT,now())
+                  print("direct/exhibition counts",len(d["racers"]),len(e))
+                  print("original count",len(original(h,e,ROOT)))
+              except Exception as ex: print("read-only parse:",str(ex))
+          PY
