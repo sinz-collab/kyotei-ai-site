@@ -39,7 +39,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install existing tide parser dependencies
-        run: python -m pip install pandas lxml
+        run: python -m pip install pandas lxml psutil
       - name: Check isolated refresh
         run: |
           python scripts/test_phase3_wakamatsu_tide.py
