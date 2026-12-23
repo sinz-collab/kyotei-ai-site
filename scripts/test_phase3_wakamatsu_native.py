@@ -8,6 +8,9 @@ class VenueIdentityTest(unittest.TestCase):
     def test_deadline(self):self.assertEqual(venue_identity(fixture(),"2026-12-23",4),("19:03",False))
     def test_delayed(self):self.assertEqual(venue_identity(fixture(deadline="19:13"),"2026-12-23",4),("19:13",False))
     def test_closed(self):self.assertEqual(venue_identity(fixture(state="done"),"2026-12-23",4),("19:03",True))
+    def test_closed_missing_deadline(self):self.assertEqual(venue_identity(fixture(state="done").replace("締切時刻","確定"),"2026-12-23",4),(None,True))
+    def test_open_missing_deadline(self):
+        with self.assertRaises(ValueError):venue_identity(fixture().replace("締切時刻","確定"),"2026-12-23",4)
     def test_wrong_day(self):
         with self.assertRaises(ValueError):venue_identity(fixture(),"2026-12-24",4)
     def test_wrong_race(self):

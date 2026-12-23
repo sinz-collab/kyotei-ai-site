@@ -53,7 +53,9 @@ def main():
             if not fresh and previous and (now()-previous[1]).total_seconds()<20:return previous
             h,stamp=source(day,r,"native")
             deadline,done=venue_identity(h,day,r)
-            result=(h,stamp,cutoff(day,deadline),done);cache[r]=result
+            # Closed pages may replace the deadline header with race results. Never infer a cutoff from morning.
+            c=cutoff(day,deadline) if deadline else (previous[2] if previous else None)
+            result=(h,stamp,c,done);cache[r]=result
             return result
     def gate(r,c):
         _,_,official,done=venue_read(r,True)
@@ -129,8 +131,10 @@ def main():
                 try:
                     if now()<candidates[r]-timedelta(minutes=45):
                         time.sleep(min(60,max(1,(candidates[r]-timedelta(minutes=45)-now()).total_seconds())));continue
-                    h,stamp,c,done=venue_read(r);remaining=(c-now()).total_seconds()
+                    h,stamp,c,done=venue_read(r)
                     if done:report(r,"prediction","official race closed");break
+                    need(c is not None,"open race cutoff unavailable")
+                    remaining=(c-now()).total_seconds()
                     if remaining<=0:report(r,"prediction","cutoff passed; no late prediction");break
                     if remaining>1500:time.sleep(min(60,max(1,remaining-1500)));continue
                     if run_prediction(r,c,h,stamp):break
@@ -140,7 +144,7 @@ def main():
                     report(r,"prediction",str(e)[:200])
                     # A network/parser failure cannot trap the whole segment. Use candidates only for abandonment, never prediction acceptance.
                     latest=cache.get(r)
-                    planned=latest[2] if latest else candidates[r]
+                    planned=latest[2] if latest and latest[2] else candidates[r]
                     if now()>=planned+timedelta(minutes=5):break
                 time.sleep(25)
     def market_lane():
@@ -151,9 +155,13 @@ def main():
                     if r in finished:continue
                     planned=candidates[r];t=now()
                     known=cache.get(r)
-                    if t<(known[2] if known else planned)-timedelta(minutes=25):continue
+                    if t<(known[2] if known and known[2] else planned)-timedelta(minutes=25):continue
                     if t>planned+timedelta(minutes=90):finished.add(r);continue
-                    _,_,c,done=venue_read(r);t=now();seconds=(c-t).total_seconds()
+                    try:_,_,c,done=venue_read(r)
+                    except PermissionError:raise
+                    except Exception as e:report(r,"market",str(e)[:150]);continue
+                    if c is None:report(r,"market","official race closed; no verified cutoff available");finished.add(r);continue
+                    t=now();seconds=(c-t).total_seconds()
                     if seconds< -2700:report(r,"result","result retry window exhausted");finished.add(r);continue
                     if seconds<=-540:
                         try:

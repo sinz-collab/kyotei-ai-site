@@ -15,7 +15,9 @@ def venue_identity(html,day,r):
     selected=s.select("a.tab_race.selected");need(len(selected)==1 and selected[0].get("data-race")==str(r) and js_field(html,"raceinfo_race")==f"{r}R","native selected race mismatch")
     state=selected[0].get("class",[]);need(sum(x in state for x in ("done","not-yet"))==1,"native terminal state unknown")
     d=BeautifulSoup(js_field(html,"raceinfo_dento"),"html.parser");title=d.select(".raceinfo_dento_title");times=d.select(".raceinfo_dento_time")
-    need(len(title)==1 and txt(title[0])=="締切時刻" and len(times)==1 and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",txt(times[0])),"native deadline invalid")
+    verified=len(title)==1 and txt(title[0])=="締切時刻" and len(times)==1 and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",txt(times[0]))
+    if "done" in state and not verified:return None,True
+    need(verified,"native deadline invalid")
     return txt(times[0]),"done" in state
 def venue_direct(html,day,r,deadline,ids,root,stamp):
     from phase3_wakamatsu_tide import cutoff
