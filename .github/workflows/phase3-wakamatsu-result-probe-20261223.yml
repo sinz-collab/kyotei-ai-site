@@ -15,8 +15,8 @@ jobs:
       - name: Inspect official result tables and result-list identity
         run: |
           set -euo pipefail
-          for req in result resultlist raceindex; do
-            curl -fsS --max-time 15 -H 'X-Requested-With: XMLHttpRequest' -H 'Referer: https://www.wmb.jp/sp/' "https://www.wmb.jp/sp/ajax/ajax_yosou.php?targetday=20261223&race=5&req=$req&run=0" > "/tmp/$req.html"
+          for req in result resultlist; do
+            curl -fsS --max-time 15 -H 'X-Requested-With: XMLHttpRequest' -H 'Referer: https://www.wmb.jp/sp/' "https://www.wmb.jp/sp/ajax/ajax_yosou.php?targetday=20261223&race=10&req=$req&run=0" > "/tmp/$req.html"
           done
           PYTHONPATH=scripts python - <<'PY'
           from bs4 import BeautifulSoup
@@ -31,5 +31,5 @@ jobs:
               for t in s.find_all("table"):
                   print("table",t.get("class"),[[txt(x) for x in r] for r in rows(t)][:15])
                   if name=="result":
-                      print("markup",str(t)[:2800])
+                      print("markup",str(t)[:9000])
           PY
