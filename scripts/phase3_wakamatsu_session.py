@@ -3,7 +3,7 @@
 import copy,hashlib,json,os,time,sys,threading
 from datetime import datetime,timedelta
 from pathlib import Path
-from phase3_wakamatsu_tide import ROOT,now,cutoff,morning,r2,valid,worker_json
+from phase3_wakamatsu_tide import ROOT,now,cutoff,morning,r2,valid,worker_json,recovery_tide
 from phase3_wakamatsu_sources import direct,original,parse_odds,parse_result,need
 from phase3_snapshot import validate_tide
 from phase3_replay import execute_adopted,PIN
@@ -65,8 +65,26 @@ def main():
             need(schedule(day)[r]==c and in_window(now(),c),"official deadline changed")
             doc=envelope(r,c,{"entries":o},b);raw["original_exhibition.json"]=doc;put(key(r,"original_exhibition"),doc,c)
         record=get(f"phase3/wakamatsu/tide/{day}.json")
-        need(record and record.get("morning_commit")==commit and record.get("date")==day and record.get("venue")=="wakamatsu","verified day tide not ready")
-        tide=record["tide"];valid(tide,day,cutoff(day,record["first_deadline"]),datetime.fromisoformat(record["verified_at"]));validate_tide(tide,day,deadline)
+        if record:
+            need(record.get("morning_commit")==commit and record.get("date")==day and record.get("venue")=="wakamatsu","verified day tide identity mismatch")
+            tide=record["tide"];valid(tide,day,cutoff(day,record["first_deadline"]),datetime.fromisoformat(record["verified_at"]));validate_tide(tide,day,deadline)
+        else:
+            need(r>1,"verified 1R tide not ready")
+            recovery_key=f"phase3/wakamatsu/tide-recovery/{day}.json"
+            record=get(recovery_key)
+            if record is None:
+                # First refresh failed: collect real source anew before a later race, never backdate it.
+                need(schedule(day)[r]==c and in_window(now(),c),"recovery tide window")
+                sys.path.insert(0,str(ROOT/"current-engine"/"automation"))
+                from wakamatsu_v3_live import fetch_validated_tide,validate_tide_payload
+                tide=fetch_validated_tide(day)
+                reason=validate_tide_payload(tide,day);need(not reason,"recovery tide "+str(reason))
+                need(schedule(day)[r]==c and in_window(now(),c),"recovery deadline changed")
+                record={"schema":1,"date":day,"venue":"wakamatsu","morning_commit":commit,"origin":"verified_later_race_recovery","reference_race":r,"reference_deadline":deadline,"verified_at":now().isoformat(),"tide":tide}
+                recovery_tide(record,day,commit,r,deadline)
+                put(recovery_key,record,c)
+                report(r,"tide","verified later-race recovery; not 1R refresh")
+            tide=recovery_tide(record,day,commit,r,deadline)
         raw["tide.json"]=tide
         pre=copy.deepcopy(card)
         for row in pre["races"]:

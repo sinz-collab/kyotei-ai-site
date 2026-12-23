@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime
-from phase3_wakamatsu_tide import valid,worker_json
+from phase3_wakamatsu_tide import valid,worker_json,recovery_tide
 from unittest.mock import patch
 from types import SimpleNamespace
 DAY="2026-12-23"
@@ -18,6 +18,14 @@ class TideTest(unittest.TestCase):
  def test_missing_extrema(self):
   a=fixture();a["events"]=a["events"][:1]
   with self.assertRaises(ValueError):valid(a,DAY,at("15:00"),at("14:41"))
+class RecoveryTest(unittest.TestCase):
+ def record(self):return {"date":DAY,"venue":"wakamatsu","morning_commit":"m","origin":"verified_later_race_recovery","reference_race":2,"reference_deadline":"15:00","verified_at":at("14:41").isoformat(),"tide":fixture()}
+ def test_later_race(self):self.assertEqual(recovery_tide(self.record(),DAY,"m",3,"15:30")["status"],"ok")
+ def test_never_prior_race(self):
+  with self.assertRaises(ValueError):recovery_tide(self.record(),DAY,"m",1,"14:00")
+ def test_no_late_source(self):
+  rec=self.record();rec["tide"]["fetchedAt"]=at("15:00").isoformat()
+  with self.assertRaises(ValueError):recovery_tide(rec,DAY,"m",2,"15:00")
 class WorkerTransportTest(unittest.TestCase):
  @patch("phase3_wakamatsu_tide.subprocess.run")
  def test_valid_json(self,run):

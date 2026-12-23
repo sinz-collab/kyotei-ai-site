@@ -57,6 +57,16 @@ def valid(tide,day,first,stamp):
         h,m=map(int,e["time"].split(":"));minutes.append(h*60+m)
     if len(set(minutes))!=len(minutes): raise ValueError("duplicate event")
     return events
+def recovery_tide(record,day,commit,race,deadline):
+    """Recovery has independent provenance; never represent it as the 1R refresh."""
+    if (record.get("date"),record.get("venue"),record.get("morning_commit"),record.get("origin"))!=(day,"wakamatsu",commit,"verified_later_race_recovery"):
+        raise ValueError("recovery tide identity mismatch")
+    reference=record.get("reference_race")
+    if type(reference) is not int or not 2<=reference<=race:raise ValueError("invalid recovery race")
+    tide=record["tide"]
+    valid(tide,day,cutoff(day,record["reference_deadline"]),datetime.fromisoformat(record["verified_at"]))
+    from phase3_snapshot import validate_tide
+    return validate_tide(tide,day,deadline)
 def r2(key,body=None):
     account=os.environ["CF_ACCOUNT"]
     if not re.fullmatch(r"[a-f0-9]{32}",account): raise ValueError("invalid account")
