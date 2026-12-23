@@ -19,6 +19,8 @@ on:
       - 'scripts/phase3_wakamatsu_native.py'
       - 'scripts/test_phase3_wakamatsu_native.py'
       - 'scripts/phase3_wakamatsu_session.py'
+      - 'scripts/phase3_wakamatsu_result.py'
+      - 'scripts/test_phase3_wakamatsu_result.py'
       - 'scripts/phase3_wakamatsu_adapter.py'
       - 'scripts/test_phase3_wakamatsu_adapter.py'
       - 'scripts/test_phase3_wakamatsu_sources.py'
@@ -41,6 +43,7 @@ jobs:
       - run: |
           python scripts/test_phase3_wakamatsu_sources.py
           python scripts/test_phase3_wakamatsu_native.py
+          python scripts/test_phase3_wakamatsu_result.py
           python scripts/test_phase3_wakamatsu_tide.py
           python scripts/test_phase3_wakamatsu_adapter.py
           python -m py_compile scripts/phase3_wakamatsu_session.py

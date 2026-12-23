@@ -7,6 +7,7 @@ from phase3_wakamatsu_tide import ROOT,now,cutoff,morning,r2,valid,worker_json,r
 from phase3_wakamatsu_sources import direct,original,parse_odds,parse_result,need
 from phase3_snapshot import validate_tide
 from phase3_wakamatsu_native import venue_identity,venue_direct
+from phase3_wakamatsu_result import run_results
 from phase3_replay import execute_adopted,PIN
 def encode(d):return json.dumps(d,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
 def get(key):
@@ -162,16 +163,8 @@ def main():
                     except Exception as e:report(r,"market",str(e)[:150]);continue
                     if c is None:report(r,"market","official race closed; no verified cutoff available");finished.add(r);continue
                     t=now();seconds=(c-t).total_seconds()
-                    if seconds< -2700:report(r,"result","result retry window exhausted");finished.add(r);continue
-                    if seconds<=-540:
-                        try:
-                            if not existing(r,"result",c):
-                                h,stamp=source(day,r,"raceresult");need(stamp>=c+timedelta(minutes=9),"result too early")
-                                d=parse_result(h,day,r,c.strftime("%H:%M"),ids(r));put(key(r,"result"),envelope(r,c,d,stamp))
-                            finished.add(r);report(r,"result","verified result and R2 readback")
-                        except PermissionError:raise
-                        except Exception as e:report(r,"result",str(e)[:150])
-                    elif not done and 0<seconds<=1500:
+                    if done or seconds<=0:finished.add(r);continue
+                    if 0<seconds<=1500:
                         slots=[x for x in (25,10,5,2,1) if seconds<=60*x]
                         if not slots:continue
                         slot=min(slots);token=(r,c,slot)
@@ -186,7 +179,9 @@ def main():
             except PermissionError as e:print(str(e),flush=True);return
             except Exception as e:print("market retry:",str(e)[:150],flush=True)
             time.sleep(30)
-    threads=[threading.Thread(target=engine_lane),threading.Thread(target=market_lane)]
+    # Recheck earlier races in the second segment; independently of national odds.
+    def result_lane():run_results(day,commit,card,1,last)
+    threads=[threading.Thread(target=engine_lane),threading.Thread(target=market_lane),threading.Thread(target=result_lane)]
     for t in threads:t.start()
     for t in threads:t.join()
     missing=[]
