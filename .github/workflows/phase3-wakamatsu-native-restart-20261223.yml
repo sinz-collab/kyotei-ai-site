@@ -1,0 +1,40 @@
+name: Phase 3 Wakamatsu venue-native startup 2026-12-23
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/phase3-wakamatsu-native-restart-20261223.yml']
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: phase3-wakamatsu-native-restart-20261223
+  cancel-in-progress: false
+jobs:
+  restart:
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: sinz-collab/kyotei-ai-site
+    steps:
+      - name: Restart only stalled Wakamatsu shadow bootstrap
+        run: |
+          set -euo pipefail
+          [[ "$(TZ=Asia/Tokyo date +%F)" == "2026-12-23" ]] || exit 0
+          run=51293791634
+          meta=$(gh api "repos/$REPO/actions/runs/$run")
+          jq -e '(.name|startswith("Phase 3 shadow daily bootstrap")) and .head_branch=="main" and (.path|startswith(".github/workflows/cloudflare-phase3-shadow-bootstrap.yml"))' <<< "$meta" >/dev/null
+          jobs=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100")
+          echo "Validated target workflow identity"
+          jq -e '[.jobs[]|select(.status!="completed")|.name]|all(.=="wakamatsu_live1 / session")' <<< "$jobs" >/dev/null
+          if [[ "$(jq -r .status <<< "$meta")" != completed ]]; then
+            gh api -X POST "repos/$REPO/actions/runs/$run/cancel"
+            for i in {1..20}; do
+              [[ "$(gh api "repos/$REPO/actions/runs/$run" --jq .status)" == completed ]] && break
+              sleep 5
+            done
+            [[ "$(gh api "repos/$REPO/actions/runs/$run" --jq .status)" == completed ]]
+          fi
+          gh api -X POST "repos/$REPO/actions/workflows/cloudflare-phase3-shadow-bootstrap.yml/dispatches" -f ref=main -F 'inputs[dry_run]=false' -f 'inputs[wake_target]=none' -f 'inputs[request_id]=wakamatsu-native-recovery-20261223'
+          echo "Wakamatsu old session stopped; requested shadow bootstrap retry."
