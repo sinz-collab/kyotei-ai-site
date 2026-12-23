@@ -457,7 +457,7 @@ jobs:
     if: needs.prepare.outputs.waka_live1 != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@db7ca321967139375e1d5964d7ba218220263fd1
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@afbaf47fc7da4f75f32e2ee264aa53df0990c24f
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_live1 }}
       date: ${{ needs.prepare.outputs.wake_date }}
@@ -468,7 +468,7 @@ jobs:
     if: needs.prepare.outputs.waka_live7 != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@db7ca321967139375e1d5964d7ba218220263fd1
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@afbaf47fc7da4f75f32e2ee264aa53df0990c24f
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_live7 }}
       date: ${{ needs.prepare.outputs.wake_date }}
