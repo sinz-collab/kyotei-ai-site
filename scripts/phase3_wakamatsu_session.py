@@ -70,11 +70,17 @@ def main():
             stamp=max(datetime.fromisoformat(x["fetched_at"]) for x in previous)
         else:
             need(in_window(native_stamp,c),"native capture outside window")
-            d,ex,o=venue_direct(native_html,day,r,deadline,ids(r),ROOT,native_stamp)
+            d,ex=venue_direct(native_html,day,r,deadline,ids(r),ROOT,native_stamp)
             need(in_window(now(),c),"native capture deadline elapsed")
             stamp=native_stamp
-            for k,data in [("direct",d),("exhibition",{"entries":ex}),("original_exhibition",{"entries":o})]:
+            for k,data in [("direct",d),("exhibition",{"entries":ex})]:
+                prior=existing(r,k,c)
+                if prior and prior.get("data")==data and in_window(datetime.fromisoformat(prior["fetched_at"]),c):
+                    raw[k+".json"]=prior;continue
                 doc=envelope(r,c,data,stamp);doc["source"]="official_wakamatsu_venue";raw[k+".json"]=doc;put(key(r,k),doc,c)
+            # Original exhibition may arrive later; already verified LIVE remains visible.
+            o=original(native_html,ex,ROOT)
+            doc=envelope(r,c,{"entries":o},stamp);doc["source"]="official_wakamatsu_venue";raw["original_exhibition.json"]=doc;put(key(r,"original_exhibition"),doc,c)
         record=get(f"phase3/wakamatsu/tide/{day}.json")
         if record:
             need(record.get("morning_commit")==commit and record.get("date")==day and record.get("venue")=="wakamatsu","verified day tide identity mismatch")
@@ -130,7 +136,12 @@ def main():
                     if run_prediction(r,c,h,stamp):break
                     if remaining<35:report(r,"prediction","insufficient safe time");break
                 except PermissionError as e:report(r,"prediction",str(e));return
-                except Exception as e:report(r,"prediction",str(e)[:200])
+                except Exception as e:
+                    report(r,"prediction",str(e)[:200])
+                    # A network/parser failure cannot trap the whole segment. Use candidates only for abandonment, never prediction acceptance.
+                    latest=cache.get(r)
+                    planned=latest[2] if latest else candidates[r]
+                    if now()>=planned+timedelta(minutes=5):break
                 time.sleep(25)
     def market_lane():
         finished=set();odds_slots=set()
@@ -139,7 +150,8 @@ def main():
                 for r in range(first,last+1):
                     if r in finished:continue
                     planned=candidates[r];t=now()
-                    if t<planned-timedelta(minutes=45):continue
+                    known=cache.get(r)
+                    if t<(known[2] if known else planned)-timedelta(minutes=25):continue
                     if t>planned+timedelta(minutes=90):finished.add(r);continue
                     _,_,c,done=venue_read(r);t=now();seconds=(c-t).total_seconds()
                     if seconds< -2700:report(r,"result","result retry window exhausted");finished.add(r);continue

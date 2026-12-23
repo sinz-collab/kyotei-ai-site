@@ -63,4 +63,4 @@ def venue_direct(html,day,r,deadline,ids,root,stamp):
     need(not re.search(r"安定板\s*(?:非使用|不使用|使用なし|なし)",flags),"ambiguous stabilizer")
     order=[x["lane"] for x in ex]
     d={"racers":[boats[i] for i in range(1,7)],"actual_entry":order,"entry_changed":order!=list(range(1,7)),"weather":"曇り" if condition=="くもり" else condition,"wind_direction":DIRECTIONS.index(direction[1])+1,"wind_speed":number(cell(3),r"\d+(?:\.\d+)?m"),"wave_height":number(cell(4),r"\d+(?:\.\d+)?cm"),"air_temperature":number(cell(5),r"-?\d+(?:\.\d+)?(?:℃|°C)"),"water_temperature":number(cell(6),r"-?\d+(?:\.\d+)?(?:℃|°C)"),"stabilizer":"安定板" in flags,"lap_shortened":bool(re.search(r"周回短縮|2周|1200m",flags))}
-    return d,ex,original(html,ex,root)
+    return d,ex
