@@ -328,13 +328,13 @@ jobs:
               if marker.exists():
                   old=json.loads(marker.read_text())
                   if old.get("date")==date:
-                      if old.get("attempt",1)>=2:continue
+                      if old.get("attempt",1)>=3:continue
                       prior=str(old.get("bootstrap_run_id",""))
                       if not prior.isdigit() or prior==os.environ["GITHUB_RUN_ID"]:continue
                       req=Request("https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/"+prior,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"})
                       with urlopen(req,timeout=15) as res:state=json.load(res)
                       if state.get("status")!="completed" or state.get("conclusion") not in ("failure","cancelled","timed_out"):continue
-                      attempt=2
+                      attempt=int(old.get("attempt",1))+1
               marker.write_text(json.dumps({"date":date,"venue":"wakamatsu","scope":"shadow_only","first":n,"last":n+5,"attempt":attempt,"bootstrap_run_id":os.environ["GITHUB_RUN_ID"]})+"\n")
               subprocess.run(["git","add",str(marker)],check=True);armed.append(n)
           if armed:
@@ -443,7 +443,7 @@ jobs:
     if: needs.prepare.outputs.wakamatsu_sha != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-tide.yml@17cac29f5258d56be8ee286dda573517db20f5b9
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-tide.yml@ef180689923fefb6c7fa466b6bf0102e79682559
     with:
       shadow_sha: ${{ needs.prepare.outputs.wakamatsu_sha }}
       date: ${{ needs.prepare.outputs.wakamatsu_date }}
@@ -453,7 +453,7 @@ jobs:
     if: needs.prepare.outputs.waka_live1 != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@17cac29f5258d56be8ee286dda573517db20f5b9
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@ef180689923fefb6c7fa466b6bf0102e79682559
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_live1 }}
       date: ${{ needs.prepare.outputs.wake_date }}
@@ -464,7 +464,7 @@ jobs:
     if: needs.prepare.outputs.waka_live7 != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@17cac29f5258d56be8ee286dda573517db20f5b9
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@ef180689923fefb6c7fa466b6bf0102e79682559
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_live7 }}
       date: ${{ needs.prepare.outputs.wake_date }}
