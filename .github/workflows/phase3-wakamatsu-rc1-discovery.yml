@@ -1,0 +1,29 @@
+name: Phase3 Wakamatsu RC1 production integration discovery
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/phase3-wakamatsu-rc1-discovery.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: main
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/wakamatsu_fly_v1_0
+      - name: Locate existing RC1 publisher and live entrypoint without changes
+        run: |
+          set -euo pipefail
+          cd current-engine
+          echo "CURRENT_ENGINE=$(git rev-parse HEAD)"
+          git ls-tree -r --name-only HEAD | grep -Ei '(wakamatsu.*(rc1|fly|slit|attack)|(rc1|fly|slit|attack).*wakamatsu|live.*daemon)' | grep -vE '(^data/|\.json$|\.csv$|\.sqlite$|\.parquet$|\.pkl$|\.joblib$)' | head -100 || true
+          grep -RIn --include='*.py' 'validated_wakamatsu_fly_v1_rc1\|wakamatsuAttack\|wakamatsu_fly_v1.0_rc1' automation engines/wakamatsu_fly_v1_0 | cut -c1-240 | head -100 || true
