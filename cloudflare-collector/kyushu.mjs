@@ -97,7 +97,14 @@ export function parseBeforeRows(html,venue){
     const st=t.find(x=>/今節平均\s*ST/.test(x.text)&&/スタート展示/.test(x.text));
     const rows=lanes(st?.rows??[]);
     const raw=rows.flatMap(r=>r.slice(5)).join(" ");
-    const starts=[...raw.matchAll(/(?:^|\s)([SD])\s+([FL]?\.\d{2})(?=\s|$)/g)];
+    let starts=[...raw.matchAll(/(?:^|\s)([SD])\s+([FL]?\.\d{2})(?=\s|$)/g)];
+    // Wakamatsu sometimes renders SD as an image without text. The six explicit
+    // ST values remain ordered by exhibition course; do not invent style.
+    if(starts.length!==6){
+      const values=raw.trim().split(/\s+/);
+      if(values.length===6&&values.every(v=>/^[FL]?(?:0)?\.\d{2}$/.test(v)))
+        starts=values.map(v=>[v,undefined,v]);
+    }
     if(rows.length===6&&starts.length===6)for(const r of rows){
       const course=Number(r[0]),lane=Number(r[1]),m=starts[course-1];
       if(m&&/^[1-6]$/.test(r[1]))put(lane,{exhibition_course:course,name:r[2],series_avg_st:num(r[3]),series_st_rank:num(r[4]),start_raw:m[2],start_time:parseST(m[2]),start_style:m[1]});
