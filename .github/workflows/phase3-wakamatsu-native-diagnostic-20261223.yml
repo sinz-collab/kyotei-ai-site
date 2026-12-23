@@ -1,0 +1,31 @@
+name: Phase 3 Wakamatsu native comparison read-only diagnostic
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/phase3-wakamatsu-native-diagnostic-20261223.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare genuine current official exhibition fields without writing any data
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(TZ=Asia/Tokyo date +%F)" == 2026-12-23 ]] || exit 0
+          url='https://www.wmb.jp/sp/ajax/ajax_yosou.php?targetday=20261223&race=2&req=cyokuzen&run=0'
+          curl -fsS --max-time 20 -H 'X-Requested-With: XMLHttpRequest' -H 'Referer: https://www.wmb.jp/sp/' -H 'Accept: text/html, */*; q=0.01' "$url" > "$RUNNER_TEMP/native.html"
+          curl -fsS --max-time 20 'https://kyotei-phase3-wakamatsu-live-reader.sinz1981.workers.dev/live/2026-12-23/02/exhibition.json' > "$RUNNER_TEMP/ex.json"
+          node --input-type=module - "$RUNNER_TEMP/native.html" "$RUNNER_TEMP/ex.json" <<'JS'
+          import fs from "node:fs";
+          import {parseOriginalRows,parseBeforeRows,inspectOfficial} from "./cloudflare-collector/kyushu.mjs";
+          const h=fs.readFileSync(process.argv[2],"utf8");
+          const ex=JSON.parse(fs.readFileSync(process.argv[3],"utf8")).data.entries;
+          console.log(JSON.stringify({national:ex,nativeOriginal:parseOriginalRows(h,"wakamatsu"),nativeBefore:parseBeforeRows(h,"wakamatsu"),tables:inspectOfficial(h,"wakamatsu")},null,2));
+          JS
