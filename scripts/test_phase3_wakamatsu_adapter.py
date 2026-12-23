@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from phase3_snapshot import validate_tide
-from phase3_wakamatsu_adapter import run_existing
+from phase3_wakamatsu_adapter import run_existing,rc1_tide_view
 
 DATE="2026-12-16"
 DEADLINE="20:30"
@@ -35,6 +35,15 @@ class WakamatsuTest(unittest.TestCase):
         runner.run_pipeline=lambda date,root:{"completeLiveRaces":[12],"wakamatsuV3":{"races":[{"race":12,"status":"unavailable"}]}}
         with self.assertRaisesRegex(RuntimeError,"unavailable"):
             run_existing(runner,lambda *_:None,lambda *_:None,ROOT,DATE,12,DEADLINE,fixture())
+
+class RC1TideTest(unittest.TestCase):
+    def test_next_day_bracket(self):
+        tide={"events":[{"date":DATE,"type":"high","time":"21:10","level":145},{"date":"2026-12-17","type":"low","time":"04:19","level":-12}]}
+        result=rc1_tide_view(tide,DATE,"22:50")
+        self.assertEqual([e["time"] for e in result["events"]],["21:10","28:19"])
+        self.assertEqual([e["level"] for e in result["events"]],[145,-12])
+    def test_reject_missing_bracket(self):
+        with self.assertRaises(ValueError):rc1_tide_view(fixture(),DATE,DEADLINE)
 
 if __name__=="__main__":
     unittest.main()

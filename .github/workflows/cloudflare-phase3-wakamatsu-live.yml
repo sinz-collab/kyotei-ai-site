@@ -17,6 +17,8 @@ on:
       - 'cloudflare-collector/phase3-wakamatsu-live-source.mjs'
       - 'scripts/phase3_wakamatsu_sources.py'
       - 'scripts/phase3_wakamatsu_session.py'
+      - 'scripts/phase3_wakamatsu_adapter.py'
+      - 'scripts/test_phase3_wakamatsu_adapter.py'
       - 'scripts/test_phase3_wakamatsu_sources.py'
       - '.github/workflows/cloudflare-phase3-wakamatsu-live.yml'
 permissions:
@@ -37,6 +39,7 @@ jobs:
       - run: |
           python scripts/test_phase3_wakamatsu_sources.py
           python scripts/test_phase3_wakamatsu_tide.py
+          python scripts/test_phase3_wakamatsu_adapter.py
           python -m py_compile scripts/phase3_wakamatsu_session.py
           node --check cloudflare-collector/phase3-wakamatsu-live-source.mjs
           node --check cloudflare-collector/phase3-wakamatsu-live-reader.mjs
@@ -64,7 +67,7 @@ jobs:
         run: |
           cd current-engine
           test "$(git rev-parse HEAD)" = 9e1629ff437d120aec7a691cad25fad3aa748948
-          PYTHONPATH=automation python -c 'import run_wakamatsu_v2_3_live, apply_wakamatsu_v2_3, wakamatsu_v3_live; import sqlite3; db=sqlite3.connect("file:engines/wakamatsu_v2/data/wakamatsu_master_v1.sqlite?mode=ro", uri=True); assert db.execute("PRAGMA quick_check").fetchone()[0]=="ok"; print("Adopted Wakamatsu engine and master verified")'
+          PYTHONPATH=automation python -c 'import run_wakamatsu_v2_3_live, apply_wakamatsu_v2_3, wakamatsu_v3_live, run_wakamatsu_fly_v1_shadow; import sqlite3; db=sqlite3.connect("file:engines/wakamatsu_v2/data/wakamatsu_master_v1.sqlite?mode=ro", uri=True); assert db.execute("PRAGMA quick_check").fetchone()[0]=="ok"; print("Adopted Wakamatsu engine and master verified")'
   session:
     needs: test
     if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/main' && github.workflow == 'Phase 3 shadow daily bootstrap'
@@ -99,7 +102,7 @@ jobs:
         run: |
           cd current-engine
           test "$(git rev-parse HEAD)" = 9e1629ff437d120aec7a691cad25fad3aa748948
-          PYTHONPATH=automation python -c 'import run_wakamatsu_v2_3_live, apply_wakamatsu_v2_3, wakamatsu_v3_live'
+          PYTHONPATH=automation python -c 'import run_wakamatsu_v2_3_live, apply_wakamatsu_v2_3, wakamatsu_v3_live, run_wakamatsu_fly_v1_shadow'
           test -s engines/wakamatsu_v2/data/wakamatsu_master_v1.sqlite
       - name: Run independent shadow session
         shell: bash

@@ -44,7 +44,8 @@ def main():
         except Exception:pass
     def ids(r):return {int(x["lane"]):int(x["player_id"]) for x in races[r]["racers"]}
     def run_prediction(r,c):
-        if existing(r,"prediction",c):return True
+        saved=existing(r,"prediction",c)
+        if saved and (saved.get("data",{}).get("predictionFinal",{}).get("wakamatsuAttack") or saved.get("data",{}).get("predictionFinal",{}).get("lane1FlyProbabilityComparison")):return True
         deadline=c.strftime("%H:%M")
         if (c-now()).total_seconds()<35:return False
         # Publish independently verified national LIVE even when the original source is delayed.
