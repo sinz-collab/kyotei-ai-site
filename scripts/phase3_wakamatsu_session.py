@@ -7,6 +7,7 @@ from phase3_wakamatsu_tide import ROOT,now,cutoff,morning,r2,valid,worker_json,r
 from phase3_wakamatsu_sources import direct,original,parse_odds,parse_result,need
 from phase3_snapshot import validate_tide
 from phase3_wakamatsu_native import venue_identity,venue_direct
+from phase3_wakamatsu_adapter import attack_complete
 from phase3_wakamatsu_result import run_results
 from phase3_replay import execute_adopted,PIN
 def encode(d):return json.dumps(d,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
@@ -63,7 +64,18 @@ def main():
         return official==c and not done and in_window(now(),c)
     def run_prediction(r,c,native_html,native_stamp):
         saved=existing(r,"prediction",c)
-        if saved and (saved.get("data",{}).get("predictionFinal",{}).get("wakamatsuAttack") or saved.get("data",{}).get("predictionFinal",{}).get("lane1FlyProbabilityComparison")):return True
+        if saved:
+            prev=saved.get("data",{}).get("predictionFinal",{})
+            if attack_complete(prev):return True
+            comparison=prev.get("lane1FlyProbabilityComparison") or {}
+            if comparison.get("status")=="fallback":
+                prior_direct=existing(r,"direct",c)
+                wx=prior_direct.get("data",{}) if prior_direct else {}
+                if comparison.get("reason")!="wind_direction_code_unknown" or (wx.get("wind_direction"),wx.get("wind_speed"))!=(17,0):
+                    report(r,"prediction","normal prediction retained; RC1 unavailable: "+str(comparison.get("reason")))
+                    return True
+            # A saved fallback comparison is not a complete attack map. Retry
+            # only while the official cutoff is still in the future.
         deadline=c.strftime("%H:%M")
         if (c-now()).total_seconds()<35:return False
         raw={}
@@ -125,7 +137,9 @@ def main():
             for field in ("win","second","third","top3","tickets","flyPrediction","sab"):need(final.get(field)==old.get(field),"existing prediction changed "+field)
         published.update(engine_commit=PIN,completed_at=now().isoformat(),tide_sha256=hashlib.sha256(encode(tide)).hexdigest(),prediction_input_before_cutoff=True)
         put(key(r,"prediction"),published,c)
-        report(r,"prediction","verified engine and R2 readback");return True
+        if attack_complete(final):report(r,"prediction","verified engine, RC1 six boats/15 pairs and R2 readback")
+        else:report(r,"prediction","verified normal engine and R2 readback; RC1 unavailable: "+str((final.get("lane1FlyProbabilityComparison") or {}).get("reason")))
+        return True
     def engine_lane():
         for r in range(first,last+1):
             while now().date().isoformat()==day:

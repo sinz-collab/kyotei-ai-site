@@ -55,6 +55,38 @@ def rc1_tide_view(tide,date,deadline):
         raise ValueError("rc1 verified tide bracket unavailable")
     return {"date":date,"events":[{**e,"time":f"{absolute//60:02d}:{absolute%60:02d}"} for absolute,e in (previous,following)]}
 
+def rc1_report(rc1,view,date,race):
+    """An observed zero-wind vector has no directional component.
+    Only accept the frozen model's result if every valid compass encoding
+    gives the exact same entire report. No direction is assigned to the
+    source data, no model is changed, and nonzero/unknown wind isn't imputed.
+    """
+    from copy import deepcopy
+    from phase3_replay import race_row
+    row=race_row(view,race)
+    direct=row.get("direct") if isinstance(row.get("direct"),dict) else (row.get("live") or {}).get("direct")
+    if not isinstance(direct,dict) or direct.get("wind_direction")!=17 or direct.get("wind_speed")!=0:
+        return rc1.build_shadow_report(view,date)
+    reports=[]
+    for direction in range(1,17):
+        candidate=deepcopy(view)
+        r=race_row(candidate,race)
+        d=r.get("direct") if isinstance(r.get("direct"),dict) else r["live"]["direct"]
+        d["wind_direction"]=direction
+        result=rc1.build_shadow_report(candidate,date)
+        if not result.get("races") or result["races"][0].get("status")!="ok":
+            return rc1.build_shadow_report(view,date)
+        if reports and result!=reports[0]:
+            return rc1.build_shadow_report(view,date)
+        reports.append(result)
+    report=reports[0]
+    report["calmWindInvariant"]=True
+    return report
+
+def attack_complete(final):
+    attack=final.get("wakamatsuAttack") or {}
+    return attack.get("status")=="complete" and attack.get("scope")=="wakamatsu_rc1_internal" and len(attack.get("boats",[]))==6 and len(attack.get("pairComparisons",[]))==15
+
 def publish_rc1_existing(rc1,data_root,date,race,deadline,tide):
     """Run the current production RC1 calculation and publisher only on the disposable snapshot."""
     from copy import deepcopy
@@ -65,7 +97,7 @@ def publish_rc1_existing(rc1,data_root,date,race,deadline,tide):
     row=race_row(view,race)
     row["tide"]=rc1_tide_view(tide,date,deadline)
     view["races"]=[row]
-    report=rc1.build_shadow_report(view,date)
+    report=rc1_report(rc1,view,date,race)
     if len(report["races"])!=1 or report["races"][0]["race"]!=race:
         raise ValueError("rc1 report identity")
     before=deepcopy(race_row(payload,race)["predictionFinal"])
@@ -78,7 +110,7 @@ def publish_rc1_existing(rc1,data_root,date,race,deadline,tide):
         if attack.get("status")!="complete" or attack.get("scope")!="wakamatsu_rc1_internal" or len(attack.get("boats",[]))!=6 or len(attack.get("pairComparisons",[]))!=15:
             raise ValueError("RC1 attack map incomplete")
     dump(path,payload);dump(path.with_name("latest.json"),payload)
-    return {"status":report["races"][0]["status"],"reason":report["races"][0].get("reason")}
+    return {"status":report["races"][0]["status"],"reason":report["races"][0].get("reason"),"calmWindInvariant":report.get("calmWindInvariant",False)}
 
 def main():
     p=argparse.ArgumentParser()
