@@ -2,8 +2,8 @@ name: Phase 3 shadow daily bootstrap
 run-name: Phase 3 shadow daily bootstrap [${{ inputs.request_id || github.run_id }}]
 on:
   schedule:
-    # JST 06:07-20:52, retry every 15 minutes without touching production.
-    - cron: '7,22,37,52 0-11,21-23 * * *'
+    # JST 06:07-23:52, retry every 15 minutes without touching production.
+    - cron: '7,22,37,52 0-14,21-23 * * *'
   push:
     branches: [main]
     paths: ['.github/workflows/cloudflare-phase3-shadow-bootstrap.yml']
@@ -325,7 +325,7 @@ jobs:
           cut=lambda n:datetime.fromisoformat(date+"T"+races[n-1]["deadline"]+":00+09:00")
           armed=[]
           for n in (1,7):
-              if not cut(n)-timedelta(minutes=45)<=now<cut(n+5)+timedelta(minutes=45):continue
+              if not cut(n)-timedelta(minutes=45)<=now<cut(n+5)+timedelta(minutes=80):continue
               marker=root/f"phase3-wakamatsu-live-{n}-request.json";attempt=1
               if marker.exists():
                   old=json.loads(marker.read_text())
@@ -457,7 +457,7 @@ jobs:
     if: needs.prepare.outputs.waka_live1 != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@afbaf47fc7da4f75f32e2ee264aa53df0990c24f
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@ab615fc36efaf9078be3f95ed369bcc941ad617d
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_live1 }}
       date: ${{ needs.prepare.outputs.wake_date }}
@@ -468,7 +468,7 @@ jobs:
     if: needs.prepare.outputs.waka_live7 != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@afbaf47fc7da4f75f32e2ee264aa53df0990c24f
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@ab615fc36efaf9078be3f95ed369bcc941ad617d
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_live7 }}
       date: ${{ needs.prepare.outputs.wake_date }}
