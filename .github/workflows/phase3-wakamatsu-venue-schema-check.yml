@@ -1,0 +1,39 @@
+name: Phase 3 Wakamatsu venue source schema check
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['.github/workflows/phase3-wakamatsu-venue-schema-check.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          [[ "$(TZ=Asia/Tokyo date +%F)" == "2026-12-23" ]] || exit 0
+          for race in 3 4; do
+            curl -fsS --max-time 20 -H 'X-Requested-With: XMLHttpRequest' -H 'Referer: https://www.wmb.jp/sp/' -H 'Accept: text/html, */*; q=0.01' "https://www.wmb.jp/sp/ajax/ajax_yosou.php?targetday=20261223&race=$race&req=cyokuzen&run=0" > "$RUNNER_TEMP/waka-$race.html"
+          done
+          python -m pip -q install beautifulsoup4
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          for r in (3,4):
+              html=(Path(os.environ["RUNNER_TEMP"])/f"waka-{r}.html").read_text()
+              s=BeautifulSoup(html,"html.parser")
+              print("RACE",r,"size",len(html))
+              for line in html.splitlines():
+                  if re.search(r'締切|対象日|targetday|data-day|data-race|data-req|安定板|周回短縮|1200m|1800m|水面気象|風向|風速|部品交換|欠場|レース番号|race_deadline',line,re.I):print(line.strip()[:400])
+              for tag in s.find_all(["table"]):
+                  txt=tag.get_text(" ",strip=True)
+                  if "天候" in txt and "風向" in txt:print("WEATHER",str(tag)[:5000])
+                  if "部品交換" in txt:print("PARTS",str(tag)[:5000])
+              print("FIRST_SCRIPT", str(s.find("script") or "")[:3500])
+          PY
