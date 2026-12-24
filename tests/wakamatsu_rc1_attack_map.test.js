@@ -11,8 +11,8 @@ assert.match(app, /RC1使用中/);
 assert.match(app, /旧モデル使用中/);
 assert.match(css, /\.attack-map-model span\{[^}]*min-width:0[^}]*overflow-wrap:anywhere[^}]*word-break:break-word/);
 assert.match(css, /@media\(max-width:520px\)\{[\s\S]*?\.attack-map-model\{[^}]*flex-direction:column/);
-assert.match(html, /styles\.css\?v=20261213-wakamatsu-rc1-entry-fix/);
-assert.match(app, /const SITE_BUILD = "20261213-wakamatsu-rc1-entry-fix";/);
+assert.match(html, /styles\.css\?v=20261224-karatsu-attack-display/);
+assert.match(app, /const SITE_BUILD = "20261224-karatsu-attack-display";/);
 assert.match(app, /rcCompleteFlyProbabilityPct/);
 assert.match(app, /wakamatsuAttack\?\.scope === "wakamatsu_rc1_internal"/);
 assert.match(app, /wakamatsuSlitDisplay\?\.scope === "wakamatsu_display_only"/);
@@ -85,3 +85,4 @@ globalThis.showActualWakamatsu = (payload) => {
 }
 
 console.log("Wakamatsu RC1 model status and attack-map unavailable states passed");
+
