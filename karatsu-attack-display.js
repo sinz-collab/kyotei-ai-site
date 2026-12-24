@@ -74,19 +74,58 @@
     const cutoff=Date.parse(date+"T"+deadline.padStart(5,"0")+":00+09:00"), fetched=Date.parse(stamp);
     return Number.isFinite(cutoff)&&Number.isFinite(fetched)&&fetched<cutoff&&fetched>=Date.parse(date+"T00:00:00+09:00")&&validOrder(live.actual_entry)&&Object.keys(entryMap(live.exhibition?.entries)).length===6;
   }
-  function evaluate(payload,race) {
+  const ALL=[1,2,3,4,5,6];
+  const sameLanes=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.map(Number).sort((x,y)=>x-y).join(",")===b.slice().sort((x,y)=>x-y).join(",");
+  function validDocument(payload,race,doc) {
+    if(!doc||doc.date!==payload.date||doc.venue!=="karatsu"||Number(doc.race_no)!==Number(race.race)||!["partial","complete","withdrawal"].includes(doc.status)||!doc.data)return false;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(payload.date||"")||!/^\d{1,2}:\d{2}$/.test(race.deadline||""))return false;
+    const cutoff=Date.parse(payload.date+"T"+race.deadline.padStart(5,"0")+":00+09:00"), fetched=Date.parse(doc.fetched_at);
+    return Number.isFinite(cutoff)&&Number.isFinite(fetched)&&fetched<cutoff&&fetched>=Date.parse(payload.date+"T00:00:00+09:00");
+  }
+  function withdrawal(payload,race,docs={}) {
+    const direct=validDocument(payload,race,docs?.direct)?docs.direct.data:null;
+    const ex=validDocument(payload,race,docs?.exhibition)?docs.exhibition.data:null;
+    const orig=validDocument(payload,race,docs?.original_exhibition)?docs.original_exhibition.data:null;
+    const source=race.racers||race.entries||[];
+    const marked=[...source.filter(r=>r.withdrawn===true).map(r=>Number(r.lane)),...(direct?.racers||[]).filter(r=>r.withdrawn===true).map(r=>Number(r.lane))];
+    const explicit=[...(Array.isArray(race.withdrawals)?race.withdrawals:[]),...(Array.isArray(direct?.withdrawals)?direct.withdrawals:[])].map(Number).filter(n=>ALL.includes(n));
+    const flagged=[...new Set(marked.filter(n=>ALL.includes(n)))];
+    // Structured per-boat flags are authoritative. The parser's text flags are
+    // accepted only when corroborated by exactly five official active entries.
+    const confirmed=flagged.length?flagged:[...new Set(explicit)].filter(n=>{
+      if(Array.isArray(race.withdrawals)&&race.withdrawals.map(Number).includes(n))return true;
+      const active=ALL.filter(l=>l!==n);
+      const validRows=(ex?.entries||[]).filter(r=>num(r.start_time)!==null||num(r.exhibition_time)!==null).map(r=>Number(r.lane));
+      return sameLanes(direct?.actual_entry,active)||sameLanes(validRows,active);
+    });
+    if(confirmed.length!==1)return confirmed.length?{unsupported:true}:null;
+    const lane=confirmed[0],active=ALL.filter(l=>l!==lane);
+    const directOrder=(direct?.actual_entry||[]).map(Number).filter(l=>l!==lane);
+    const exhibitionRows=(ex?.entries||[]).filter(r=>Number(r.lane)!==lane);
+    const exhibitionOrder=exhibitionRows.slice().sort((a,b)=>Number(a.exhibition_course)-Number(b.exhibition_course)).map(r=>Number(r.lane));
+    const courses=exhibitionRows.map(r=>num(r.exhibition_course)).filter(v=>v!==null);
+    const exactEx=sameLanes(exhibitionOrder,active)&&courses.length===5&&new Set(courses).size===5&&courses.every(v=>Number.isInteger(v)&&v>=1&&v<=6);
+    const order=exactEx?exhibitionOrder:sameLanes(directOrder,active)?directOrder:active;
+    const final=Boolean(direct&&ex&&exactEx&&exhibitionRows.some(r=>num(r.start_time)!==null||num(r.exhibition_time)!==null));
+    return {lane,order,final,live:final?{weather:direct,exhibition:{entries:exhibitionRows},original:{entries:(orig?.entries||[]).filter(r=>Number(r.lane)!==lane)}}:{}};
+  }
+  function evaluate(payload,race,docs={}) {
     if(payload?.venueId!=="karatsu"||!race)return null;
-    const racers=race.racers||race.entries||[];
-    if(racers.length!==6||!validOrder(racers.map(r=>r.lane)))return null;
-    const final=preDeadlineFinal(payload,race), live=final?race.live:{};
-    const order=final?live.actual_entry.map(Number):racers.map(r=>Number(r.lane)).sort((a,b)=>a-b);
+    const absence=withdrawal(payload,race,docs);
+    if(absence?.unsupported)return null;
+    const withdrawnLane=absence?.lane??null;
+    const racers=(race.racers||race.entries||[]).filter(r=>Number(r.lane)!==withdrawnLane);
+    const unavailable=()=>withdrawnLane?{status:"incomplete",scope:"karatsu_display_only",stage:absence.final?"final":"morning",modelVersion:"karatsu_attack_independent_v1_trial_20261224",withdrawnLane,entryOrder:[...absence.order,withdrawnLane],boats:absence.order.map((lane,i)=>({lane,entryCourse:i+1})),pairComparisonCount:10,pairComparisons:[],headFlyProbability:null,completeFlyProbability:null,primaryAttacker:null,linkedAttacker:null,lane1Defense:null,lane1Survival:null}:null;
+    if(withdrawnLane?!sameLanes(racers.map(r=>r.lane),absence.order):!validOrder(racers.map(r=>r.lane)))return unavailable();
+    const final=absence?absence.final:preDeadlineFinal(payload,race), live=absence?absence.live:final?race.live:{};
+    const order=absence?absence.order:final?live.actual_entry.map(Number):racers.map(r=>Number(r.lane)).sort((a,b)=>a-b);
     const day=num(race.eventDay??payload.eventDay,1), raceNo=num(race.race,0);
     const boats={}, components={};
     for(const r of racers){
       const lane=Number(r.lane), entryCourse=order.indexOf(lane)+1, st=meeting(r,entryCourse,day,raceNo);
       const c={nationalAbility:rate(r.nat_win,3,8),grade:GRADE[r.class||r.grade]??null,courseAptitude:aptitude(r,entryCourse),technique:technique(r,entryCourse),start:validSt(st.fusedSt)?clamp(50+(.17-st.fusedSt)*300):null,meetingForm:st.formScore,motor:motor(r)};
       // Do not show a complete evaluation if a fundamental input is unavailable.
-      if(c.nationalAbility===null||c.grade===null||c.courseAptitude===null||c.technique===null||c.start===null||c.motor===null)return null;
+      if(c.nationalAbility===null||c.grade===null||c.courseAptitude===null||c.technique===null||c.start===null||c.motor===null)return unavailable();
       const attack=round(weight([[c.nationalAbility,.18],[c.grade,.10],[c.courseAptitude,.16],[c.technique,.19],[c.start,.17],[c.meetingForm,.08],[c.motor,.12]]));
       const wall=round(weight([[c.start,.30],[c.nationalAbility,.20],[c.grade,.12],[c.courseAptitude,.16],[c.meetingForm,.10],[c.motor,.12]]));
       components[lane]=Object.fromEntries(Object.entries(c).map(([k,v])=>[k,round(v??N)]));
@@ -106,13 +145,13 @@
       }
     }
     const pairs=[];
-    for(let i=0;i<6;i++)for(let j=i+1;j<6;j++){
+    for(let i=0;i<order.length;i++)for(let j=i+1;j<order.length;j++){
       const insideLane=order[i],outsideLane=order[j],edge=boats[outsideLane].attack-boats[insideLane].wall;
       pairs.push({insideLane,insideCourse:i+1,outsideLane,outsideCourse:j+1,attackWallEdge:round(edge),outsideAdvantage:round(sigmoid(edge/12)*100)});
     }
     const candidates=[];
     for(const lane of order){
-      if(lane===1)continue;
+      if(lane===1||(withdrawnLane===1&&boats[lane].entryCourse===1))continue;
       const b=boats[lane],c=components[lane],idx=b.entryCourse-1;
       const breakthrough=mean(order.slice(0,idx).map(l=>sigmoid((b.attack-boats[l].wall)/12)*100));
       const linked=order.slice(idx+1).map(l=>[l,weight([[boats[l].attack,.55],[clamp(100-Math.abs(components[l].start-c.start)),.45]])]).filter(([,s])=>s>=50).sort((a,b)=>b[1]-a[1]);
@@ -123,14 +162,17 @@
     }
     candidates.sort((a,b)=>b[0]-a[0]||b[1]-a[1]);
     const primary=boats[candidates[0][1]],c=components[1],r=racers.find(r=>Number(r.lane)===1);
+    let defense=null,survival=null,head=null,complete=null;
+    if(withdrawnLane!==1){
     const vulnerability=mean([num(r.boaters_sashare_rate,20)||20,num(r.boaters_makurare_rate,15)||15,num(r.boaters_makurare_zashi_rate,15)||15]);
-    const defense=clamp(weight([[c.nationalAbility,.16],[c.grade,.10],[c.courseAptitude,.18],[c.start,.17],[rate(r.boaters_escape_rate,30,75),.17],[c.meetingForm,.10],[c.motor,.12]])-Math.max(0,vulnerability-20)*.35);
+    defense=clamp(weight([[c.nationalAbility,.16],[c.grade,.10],[c.courseAptitude,.18],[c.start,.17],[rate(r.boaters_escape_rate,30,75),.17],[c.meetingForm,.10],[c.motor,.12]])-Math.max(0,vulnerability-20)*.35);
     const wallChain=mean(order.slice(1,primary.entryCourse-1).map(l=>boats[l].wall));
-    const survival=weight([[defense,.70],[wallChain,.30]]),pressure=primary.candidateStrength;
-    const head=sigmoid(-.90+(pressure-defense)/18+(N-wallChain)/90)*100;
-    const complete=Math.min(head,head*sigmoid(-1.25+(pressure-survival)/22));
-    return {status:"complete",scope:"karatsu_display_only",stage:final?"final":"morning",modelVersion:"karatsu_attack_independent_v1_trial_20261224",estimateStatus:"provisional_unverified_coefficients",headFlyProbability:round(head,1),completeFlyProbability:round(complete,1),primaryAttacker:primary.lane,linkedAttacker:primary.linkedLanes[0]??null,lane1Defense:round(defense,1),lane1Survival:round(survival,1),entryOrder:order,pairComparisonCount:pairs.length,pairComparisons:pairs,boats:order.map(l=>boats[l])};
+    survival=weight([[defense,.70],[wallChain,.30]]); const pressure=primary.candidateStrength;
+    head=sigmoid(-.90+(pressure-defense)/18+(N-wallChain)/90)*100;
+    complete=Math.min(head,head*sigmoid(-1.25+(pressure-survival)/22));
+    }
+    return {status:"complete",scope:"karatsu_display_only",stage:final?"final":"morning",modelVersion:"karatsu_attack_independent_v1_trial_20261224",estimateStatus:"provisional_unverified_coefficients",headFlyProbability:head===null?null:round(head,1),completeFlyProbability:complete===null?null:round(complete,1),primaryAttacker:primary.lane,linkedAttacker:primary.linkedLanes[0]??null,lane1Defense:defense===null?null:round(defense,1),lane1Survival:survival===null?null:round(survival,1),withdrawnLane,entryOrder:withdrawnLane?[...order,withdrawnLane]:order,pairComparisonCount:pairs.length,pairComparisons:pairs,boats:order.map(l=>boats[l])};
   }
-  if(typeof module!=="undefined"&&module.exports)module.exports={evaluate};
-  else root.KaratsuAttackDisplay={evaluate};
+  if(typeof module!=="undefined"&&module.exports)module.exports={evaluate,validDocument};
+  else root.KaratsuAttackDisplay={evaluate,validDocument};
 })(typeof globalThis!=="undefined"?globalThis:this);
