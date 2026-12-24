@@ -75,7 +75,7 @@
     return Number.isFinite(cutoff)&&Number.isFinite(fetched)&&fetched<cutoff&&fetched>=Date.parse(date+"T00:00:00+09:00")&&validOrder(live.actual_entry)&&Object.keys(entryMap(live.exhibition?.entries)).length===6;
   }
   const ALL=[1,2,3,4,5,6];
-  const SUPPORTED=["karatsu","kiryu"];
+  const SUPPORTED=["karatsu","kiryu","toda"];
   const sameLanes=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.map(Number).sort((x,y)=>x-y).join(",")===b.slice().sort((x,y)=>x-y).join(",");
   function validDocument(payload,race,doc) {
     if(!doc||doc.date!==payload.date||!SUPPORTED.includes(payload.venueId)||doc.venue!==payload.venueId||Number(doc.race_no)!==Number(race.race)||!["partial","complete","withdrawal"].includes(doc.status)||!doc.data)return false;
@@ -110,9 +110,9 @@
     const final=Boolean(direct&&ex&&exactEx&&exhibitionRows.some(r=>num(r.start_time)!==null||num(r.exhibition_time)!==null));
     return {lane,order,final,live:final?{weather:direct,exhibition:{entries:exhibitionRows},original:{entries:(orig?.entries||[]).filter(r=>Number(r.lane)!==lane)}}:{}};
   }
-  // Kiryu publishes its original exhibition as half-lap rather than full lap.
+  // Kiryu uses half-lap; Toda uses full-lap. Both use timestamped LIVE documents.
   // Use only the independent, timestamped pre-close LIVE documents.
-  function kiryuLiveDocuments(payload,race,docs={}) {
+  function independentLiveDocuments(payload,race,docs={}) {
     const live=race.live||{}, stamps=live.sourceFetchedAt||race.predictionFinal?.liveInput?.fetchedAt||{};
     const embedded={direct:live.direct,exhibition:live.exhibition,original_exhibition:live.original_exhibition};
     const selected={};
@@ -123,7 +123,7 @@
     }
     return selected;
   }
-  function kiryuLive(docs) {
+  function independentLive(docs) {
     const direct=docs.direct?.data, ex=docs.exhibition?.data, original=docs.original_exhibition?.data;
     if(!direct||!ex||!validOrder(direct.actual_entry)||!validOrder((ex.entries||[]).map(r=>r.lane)))return null;
     const orderByEx=ex.entries.slice().sort((a,b)=>Number(a.exhibition_course)-Number(b.exhibition_course)).map(r=>Number(r.lane));
@@ -133,16 +133,17 @@
   function evaluate(payload,race,docs={}) {
     if(!SUPPORTED.includes(payload?.venueId)||!race)return null;
     const venue=payload.venueId, scope=venue+"_display_only", modelVersion=venue+"_attack_independent_v1_trial_20261224";
-    if(venue==="kiryu")docs=kiryuLiveDocuments(payload,race,docs);
+    const rawLiveVenue=venue==="kiryu"||venue==="toda";
+    if(rawLiveVenue)docs=independentLiveDocuments(payload,race,docs);
     const absence=withdrawal(payload,race,docs);
     if(absence?.unsupported)return null;
     const withdrawnLane=absence?.lane??null;
     const racers=(race.racers||race.entries||[]).filter(r=>Number(r.lane)!==withdrawnLane);
     const unavailable=()=>withdrawnLane?{status:"incomplete",scope,stage:absence.final?"final":"morning",modelVersion,withdrawnLane,entryOrder:[...absence.order,withdrawnLane],boats:absence.order.map((lane,i)=>({lane,entryCourse:i+1})),pairComparisonCount:10,pairComparisons:[],headFlyProbability:null,completeFlyProbability:null,primaryAttacker:null,linkedAttacker:null,lane1Defense:null,lane1Survival:null}:null;
     if(withdrawnLane?!sameLanes(racers.map(r=>r.lane),absence.order):!validOrder(racers.map(r=>r.lane)))return unavailable();
-    const kiryu=venue==="kiryu"?kiryuLive(docs):null;
-    const final=absence?absence.final:venue==="kiryu"?Boolean(kiryu):preDeadlineFinal(payload,race);
-    const live=absence?absence.live:venue==="kiryu"?(kiryu||{}):final?race.live:{};
+    const rawLive=rawLiveVenue?independentLive(docs):null;
+    const final=absence?absence.final:rawLiveVenue?Boolean(rawLive):preDeadlineFinal(payload,race);
+    const live=absence?absence.live:rawLiveVenue?(rawLive||{}):final?race.live:{};
     const order=absence?absence.order:final?live.actual_entry.map(Number):racers.map(r=>Number(r.lane)).sort((a,b)=>a-b);
     const day=num(race.eventDay??payload.eventDay,1), raceNo=num(race.race,0);
     const boats={}, components={};
@@ -201,4 +202,5 @@
   if(typeof module!=="undefined"&&module.exports)module.exports={evaluate,validDocument};
   else root.KaratsuAttackDisplay={evaluate,validDocument};
 })(typeof globalThis!=="undefined"?globalThis:this);
+
 

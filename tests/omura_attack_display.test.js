@@ -76,5 +76,7 @@ const todaHtml = context.showOmuraAttack({
   venueId: "toda", venue: "戸田", date: "2026-12-07",
   races: [{ race: 1, prediction, odds: {} }],
 });
-assert.doesNotMatch(todaHtml, /AI予測スリット・攻防マップ/);
+assert.match(todaHtml, /戸田 独立評価：必要データ未取得/);
+assert.doesNotMatch(todaHtml, /34\.2%/); // Omura evaluation must never leak to Toda.
 console.log("Omura independent attack display contract passed");
+
