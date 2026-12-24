@@ -17,7 +17,7 @@ assert.equal(evaluate({...payload,venueId:"omura"},race),null);
 const missing=structuredClone(race);delete missing.racers[0].avg_st;delete missing.racers[0].recent_course_6m_by_course;assert.equal(evaluate(payload,missing),null);
 const source=fs.readFileSync("app.js","utf8");
 const start=source.indexOf("function renderAiAttackMap("),end=source.indexOf("function renderSlit(",start);
-const context={KaratsuAttackDisplay:{evaluate},currentPayload:payload,currentRaceNo:1,currentVenuePayloadFreshness:{...payload,races:[race]},race:()=>race,
+const context={KaratsuAttackDisplay:{evaluate},currentPayload:payload,currentRaceNo:1,karatsuWithdrawalDocs:new Map(),currentVenuePayloadFreshness:{...payload,races:[race]},race:()=>race,
   firstValue:(...xs)=>xs.find(v=>v!==null&&v!==undefined),safe:(v,d="-")=>v??d,
   pct1:v=>Number(v).toFixed(1)+"%",attackMapNumber:v=>v===null||v===undefined?NaN:Number(v),
   attackMapMetric:(k,v)=>k+" "+v,lane:n=>String(n),slitBoatSvg:n=>String(n),motorPowerBadge:m=>m?.grade||""};
@@ -37,3 +37,51 @@ if(process.env.KARATSU_ACTUAL_JSON){
   assert.equal(JSON.stringify(p),snapshot);
 }
 console.log("Karatsu display isolation, cutoff, rendering and fixture tests passed");
+
+// Official five-boat fixture. Includes prior six-boat prediction and a
+// withdrawal marker, as the six-boat server runner may not produce a final.
+const five=structuredClone(race);
+for(const r of five.racers){
+  const base=r.recent_course_6m_by_course[r.lane];
+  r.recent_course_6m_by_course=Object.fromEntries([1,2,3,4,5,6].map(c=>[c,structuredClone(base)]));
+}
+delete five.predictionFinal;
+delete five.live;
+const rawDoc=(data,stamp="2026-12-24T08:29:29+09:00")=>({date:payload.date,venue:"karatsu",race_no:1,status:"partial",fetched_at:stamp,data});
+function withdrawalDocs(n,order) {
+  return {direct:rawDoc({actual_entry:order,racers:[1,2,3,4,5,6].map(lane=>({lane,withdrawn:lane===n})),withdrawals:[String(n)],wind_speed:3,wave_height:3}),
+    exhibition:rawDoc({entries:order.filter(l=>l!==n).map((lane,i)=>({lane,exhibition_course:i+1,start_time:.10,exhibition_time:6.7}))}),
+    original_exhibition:rawDoc({entries:order.filter(l=>l!==n).map(lane=>({lane,lap_time:37,turn_time:5.2,straight_time:7.7}))})};
+}
+for(const absent of [1,2,3,4,5,6]){
+  const active=[1,2,3,4,5,6].filter(l=>l!==absent);
+  if(absent===3)active.splice(1,0,active.pop()); // changed actual entry
+  const docs=withdrawalDocs(absent,active), before=JSON.stringify({five,docs});
+  const result=evaluate(payload,five,docs);
+  assert.equal(result.stage,"final");assert.equal(result.status,"complete");assert.equal(result.withdrawnLane,absent);
+  assert.deepEqual(result.entryOrder,[...active,absent]);assert.equal(result.boats.length,5);assert.equal(result.pairComparisons.length,10);
+  assert(result.boats.every(b=>b.lane!==absent));assert(result.pairComparisons.every(p=>p.insideLane!==absent&&p.outsideLane!==absent));
+  assert.notEqual(result.primaryAttacker,absent);assert.notEqual(result.linkedAttacker,absent);
+  if(absent===1){assert.equal(result.headFlyProbability,null);assert.equal(result.completeFlyProbability,null);assert.equal(result.lane1Defense,null);}
+  assert.equal(JSON.stringify({five,docs}),before);
+  context.currentPayload=payload;context.currentVenuePayloadFreshness={...payload,races:[five]};
+  context.karatsuWithdrawalDocs=new Map([[payload.date+":karatsu:1",docs]]);
+  const html=context.render({lane1FlyProbability:88});
+  const rows=html.match(/<div class="attack-map-row[^"]*">[\s\S]*?(?=<div class="attack-map-row|<div class="attack-map-legend)/g);
+  // Use the exact DOM string branch; withdrawn row has an extra style attribute.
+  assert.equal((html.match(/class="attack-map-row/g)||[]).length,6);
+  const withdrawn=html.slice(html.indexOf('class="attack-map-row withdrawn"'),html.indexOf('class="attack-map-legend"'));
+  assert(withdrawn.includes("6コース"));assert(withdrawn.includes("欠場"));
+  assert(!withdrawn.includes("予測ST"));assert(!withdrawn.includes("機力"));assert(!withdrawn.includes("攻撃"));assert(!withdrawn.includes("防御"));
+  assert(html.includes("艇間比較（10通り）"));
+  if(absent===1){assert(html.includes("頭飛び確率 <b>対象外"));assert(html.includes("完全飛び確率 <b>対象外"));}
+}
+const partial=withdrawalDocs(3,[1,2,4,5,6]);partial.direct.data.racers.forEach(r=>r.withdrawn=false);partial.direct.data.withdrawals=[];
+assert.equal(evaluate(payload,five,partial).withdrawnLane,null); // no inference from missing row
+const lateDocs=withdrawalDocs(3,[1,2,4,5,6]);lateDocs.direct.fetched_at="2026-12-24T08:35:01+09:00";
+assert.equal(evaluate(payload,five,lateDocs).withdrawnLane,null);
+const missingRunner=structuredClone(five);missingRunner.racers=missingRunner.racers.filter(r=>r.lane!==3);
+assert.equal(evaluate(payload,missingRunner,withdrawalDocs(3,[1,2,4,5,6])).withdrawnLane,3);
+const incomplete=structuredClone(five);delete incomplete.racers[0].nat_win;
+const incom=evaluate(payload,incomplete,withdrawalDocs(3,[1,2,4,5,6]));assert.equal(incom.status,"incomplete");assert.equal(incom.withdrawnLane,3);assert.equal(incom.entryOrder.at(-1),3);
+console.log("Five-boat withdrawal tests passed for lanes 1–6, changed entry, incomplete/late inputs, blank withdrawn row and 10 pairs");
