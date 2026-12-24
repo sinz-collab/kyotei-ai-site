@@ -28,7 +28,7 @@ assert.equal((html.match(/class="attack-map-row/g)||[]).length,6);
 assert(html.includes("艇間比較（15通り）"));
 context.race=()=>({...race,live:{...race.live,original:{},weather:{wind:9,wave:9}}});
 assert.equal(context.render({}),html);
-context.currentPayload={venueId:"toda"};assert.equal(context.render({}),"");
+context.currentPayload={venueId:"suminoe"};assert.equal(context.render({}),"");
 if(process.env.KARATSU_ACTUAL_JSON){
   const p=JSON.parse(fs.readFileSync(process.env.KARATSU_ACTUAL_JSON,"utf8")),r=p.races.find(r=>r.race===1),snapshot=JSON.stringify(p),a=evaluate(p,r);
   assert.equal(a.headFlyProbability,10.4);assert.equal(a.completeFlyProbability,1.2);assert.equal(a.lane1Defense,65.9);assert.equal(a.lane1Survival,58.9);assert.equal(a.primaryAttacker,6);
@@ -126,3 +126,51 @@ if(process.env.KIRYU_ACTUAL_JSON){
  assert.equal(JSON.stringify(p),before);
 }
 console.log("Kiryu actual 12R fixture, half-lap LIVE, pre-close timestamps, independent rendering, all withdrawal patterns passed");
+
+
+// Toda uses the same display-only pre-close raw document path, full lap,
+// no tide adjustment. Existing fly rates and ticket fields remain untouched.
+const tp={...payload,venueId:"toda",venue:"戸田"};
+const tr=structuredClone(five);
+tr.prediction={flyPrediction:{status:"pre",headFlyProbability:80,tickets:[{combo:"2-3-4"}]},ai:[{combo:"1-2-3"}]};
+const td=structuredClone(kiryuDocs);
+for(const d of Object.values(td))d.venue="toda";
+for(const r of td.original_exhibition.data.entries){r.lap_time=r.half_lap_time*2;delete r.half_lap_time;}
+const tBefore=JSON.stringify({tp,tr,td}),tf=evaluate(tp,tr,td);
+assert.equal(tf.scope,"toda_display_only");assert.equal(tf.stage,"final");assert.deepEqual(tf.entryOrder,changed);assert.equal(tf.pairComparisonCount,15);
+assert.equal(JSON.stringify({tp,tr,td}),tBefore);
+const slow=structuredClone(td);slow.original_exhibition.data.entries[0].lap_time=99;
+assert.notEqual(evaluate(tp,tr,slow).boats[0].attack,tf.boats[0].attack);
+assert.deepEqual(evaluate({...tp,tide:{phase:"満潮",height:300}},tr,td),tf);
+const expired=structuredClone(td);expired.exhibition.fetched_at="2026-12-24T08:35:00+09:00";
+assert.equal(evaluate(tp,tr,expired).stage,"morning");
+const cross=structuredClone(td);cross.direct.venue="kiryu";assert.equal(evaluate(tp,tr,cross).stage,"morning");
+const pending=structuredClone(td);pending.exhibition.status="pending";assert.equal(evaluate(tp,tr,pending).stage,"morning");
+const tEmbedded=structuredClone(tr);
+tEmbedded.live={direct:td.direct.data,exhibition:td.exhibition.data,original_exhibition:td.original_exhibition.data,sourceFetchedAt:Object.fromEntries(Object.entries(td).map(([k,d])=>[k,d.fetched_at]))};
+assert.deepEqual(evaluate(tp,tEmbedded),tf);
+for(const n of [1,2,3,4,5,6]){
+ const docs=withdrawalDocs(n,changed.filter(l=>l!==n));for(const d of Object.values(docs))d.venue="toda";
+ const t=evaluate(tp,tr,docs);assert.equal(t.withdrawnLane,n);assert.equal(t.entryOrder.at(-1),n);assert.equal(t.pairComparisonCount,10);
+ context.currentPayload=tp;context.currentVenuePayloadFreshness={...tp,races:[tr]};context.independentAttackDocs=new Map([[tp.date+":toda:1",docs]]);
+ const h=context.render(tr.prediction);const withdrawn=h.slice(h.indexOf('class="attack-map-row withdrawn"'),h.indexOf('class="attack-map-legend"'));
+ assert(h.includes("艇間比較（10通り）"));assert(withdrawn.includes("6コース")&&withdrawn.includes("欠場"));assert(!/予測ST|機力|攻撃|防御/.test(withdrawn));
+ if(n===1)assert(h.includes("頭飛び確率 <b>対象外"));
+}
+context.currentPayload=tp;context.currentVenuePayloadFreshness={...tp,races:[tr]};context.independentAttackDocs=new Map([[tp.date+":toda:1",td]]);
+const tHtml=context.render(tr.prediction);assert(tHtml.includes("戸田 独立評価（直前"));assert(tHtml.includes("toda_attack_independent_v1_trial"));assert(tHtml.includes("艇間比較（15通り）"));
+if(process.env.TODA_ACTUAL_JSON){
+ const p=JSON.parse(fs.readFileSync(process.env.TODA_ACTUAL_JSON,"utf8")),before=JSON.stringify(p);
+ const dir=process.env.TODA_ACTUAL_LIVE_DIR;
+ for(const r of p.races){
+  const a=evaluate(p,r);
+  if([6,10].includes(r.race)){assert.equal(a,null);}else{assert.equal(a.boats.length,6);assert.equal(a.pairComparisonCount,15);}
+  if(dir&&r.race<=6){
+   const docs=Object.fromEntries(["direct","exhibition","original_exhibition"].map(k=>[k,JSON.parse(fs.readFileSync(dir+"/"+String(r.race).padStart(2,"0")+"/"+k+".json","utf8"))]));
+   const b=evaluate(p,r,docs);assert.equal(b.stage,"final");assert.equal(b.pairComparisonCount,15);
+   if(r.race===6)assert.deepEqual(b.entryOrder,[1,2,3,5,6,4]);
+  }
+ }
+ assert.equal(JSON.stringify(p),before);
+}
+console.log("Toda actual morning/LIVE, changed entry, cutoff, no tide, withdrawal and isolation tests passed");
