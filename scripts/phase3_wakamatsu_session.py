@@ -177,6 +177,18 @@ def main():
             if pending:time.sleep(5)
     def market_lane():
         finished=set();odds_slots=set()
+        block_key=f"phase3/wakamatsu/live/{day}/market-source-blocked.json"
+        # A previous explicit denial is shared across segments; do not repeatedly
+        # access a denied source merely by restarting the session.
+        try:
+            blocked=get(block_key)
+            if blocked:
+                need((blocked.get("date"),blocked.get("venue"),blocked.get("morning_commit"))==(day,"wakamatsu",commit),"market block identity")
+                for r in range(first,last+1):report(r,"market","source blocked earlier today; no new request")
+                return
+        except Exception as e:
+            for r in range(first,last+1):report(r,"market","cannot verify source guard: "+str(e)[:140])
+            return
         while len(finished)<last-first+1 and now().date().isoformat()==day:
             try:
                 for r in range(first,last+1):
@@ -191,7 +203,7 @@ def main():
                     if c is None:report(r,"market","official race closed; no verified cutoff available");finished.add(r);continue
                     t=now();seconds=(c-t).total_seconds()
                     if done or seconds<=0:
-                        if not any(token[0]==r for token in odds_slots):report(r,"market","closed without captured odds in this session")
+                        if not existing(r,"odds"):report(r,"market","closed without captured odds")
                         finished.add(r);continue
                     if 0<seconds<=1500:
                         slots=[x for x in (25,10,5,2,1) if seconds<=60*x]
@@ -209,6 +221,8 @@ def main():
             except PermissionError as e:
                 # Explicit source denial is terminal, not a reason to bypass the source.
                 # Persist the cause for all unresolved races while other lanes keep running.
+                try:put(block_key,{"schema":1,"date":day,"venue":"wakamatsu","morning_commit":commit,"stage":"market","status":"source_blocked","reason":str(e)[:160],"at":now().isoformat()})
+                except Exception as guard_error:print("market block record failed:",str(guard_error)[:150],flush=True)
                 for affected in range(first,last+1):
                     if affected not in finished:report(affected,"market","blocked: "+str(e)[:160])
                 return

@@ -115,6 +115,14 @@ def run_results(day,commit,card,first,last,continuous=True):
         try:
             if saved(day,r,commit):pending.remove(r)
         except Exception as e:print(f"{r}R stored result check: {str(e)[:180]}",flush=True)
+    block_key=f"phase3/wakamatsu/live/{day}/result-source-blocked.json"
+    if pending:
+        blocked=r2(block_key)
+        if blocked:
+            info=json.loads(blocked)
+            need((info.get("date"),info.get("venue"),info.get("morning_commit"))==(day,"wakamatsu",commit),"result block identity")
+            print("Result source explicitly denied earlier today; no new request.",flush=True)
+            return pending
     stop=cutoff(day,races[last]["deadline"])+timedelta(minutes=80)
     while pending and now().date().isoformat()==day and now()<stop:
         # Morning is only a polling wake-up hint; official result publication is the authority.
@@ -142,7 +150,12 @@ def run_results(day,commit,card,first,last,continuous=True):
                     failures[r]=failures.get(r,0)+1
                     retry_at[r]=time.monotonic()+min(300,45*2**min(failures[r]-1,3))
                     print(f"{r}R result retry: {str(e)[:180]}",flush=True)
-        except PermissionError as e:print(str(e),flush=True);break
+        except PermissionError as e:
+            print(str(e),flush=True)
+            block={"schema":1,"date":day,"venue":"wakamatsu","morning_commit":commit,"stage":"result","status":"source_blocked","reason":str(e)[:160],"at":now().isoformat()}
+            try:r2(block_key,json.dumps(block,ensure_ascii=False,separators=(",",":")).encode())
+            except Exception as guard_error:print("result block record failed:",str(guard_error)[:150],flush=True)
+            break
         except Exception as e:print("result list retry:",str(e)[:180],flush=True)
         if not continuous or not pending:break
         time.sleep(45)
