@@ -190,7 +190,9 @@ def main():
                     except Exception as e:report(r,"market",str(e)[:150]);continue
                     if c is None:report(r,"market","official race closed; no verified cutoff available");finished.add(r);continue
                     t=now();seconds=(c-t).total_seconds()
-                    if done or seconds<=0:finished.add(r);continue
+                    if done or seconds<=0:
+                        if not any(token[0]==r for token in odds_slots):report(r,"market","closed without captured odds in this session")
+                        finished.add(r);continue
                     if 0<seconds<=1500:
                         slots=[x for x in (25,10,5,2,1) if seconds<=60*x]
                         if not slots:continue
@@ -204,8 +206,15 @@ def main():
                             report(r,"odds","verified R2 odds slot "+str(slot))
                         except PermissionError:raise
                         except Exception as e:report(r,"odds",str(e)[:150])
-            except PermissionError as e:print(str(e),flush=True);return
-            except Exception as e:print("market retry:",str(e)[:150],flush=True)
+            except PermissionError as e:
+                # Explicit source denial is terminal, not a reason to bypass the source.
+                # Persist the cause for all unresolved races while other lanes keep running.
+                for affected in range(first,last+1):
+                    if affected not in finished:report(affected,"market","blocked: "+str(e)[:160])
+                return
+            except Exception as e:
+                print("market retry:",str(e)[:150],flush=True)
+                report(r,"market","transient: "+str(e)[:150])
             time.sleep(30)
     # Recheck earlier races in the second segment; independently of national odds.
     def result_lane():run_results(day,commit,card,1,last)
