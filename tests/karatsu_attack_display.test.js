@@ -17,7 +17,7 @@ assert.equal(evaluate({...payload,venueId:"omura"},race),null);
 const missing=structuredClone(race);delete missing.racers[0].avg_st;delete missing.racers[0].recent_course_6m_by_course;assert.equal(evaluate(payload,missing),null);
 const source=fs.readFileSync("app.js","utf8");
 const start=source.indexOf("function renderAiAttackMap("),end=source.indexOf("function renderSlit(",start);
-const context={KaratsuAttackDisplay:{evaluate},currentPayload:payload,race:()=>race,
+const context={KaratsuAttackDisplay:{evaluate},currentPayload:payload,currentRaceNo:1,currentVenuePayloadFreshness:{...payload,races:[race]},race:()=>race,
   firstValue:(...xs)=>xs.find(v=>v!==null&&v!==undefined),safe:(v,d="-")=>v??d,
   pct1:v=>Number(v).toFixed(1)+"%",attackMapNumber:v=>v===null||v===undefined?NaN:Number(v),
   attackMapMetric:(k,v)=>k+" "+v,lane:n=>String(n),slitBoatSvg:n=>String(n),motorPowerBadge:m=>m?.grade||""};
@@ -26,6 +26,8 @@ const html=context.render({});
 assert(html.includes("唐津 独立評価（直前"));
 assert.equal((html.match(/class="attack-map-row/g)||[]).length,6);
 assert(html.includes("艇間比較（15通り）"));
+context.race=()=>({...race,live:{...race.live,original:{},weather:{wind:9,wave:9}}});
+assert.equal(context.render({}),html);
 context.currentPayload={venueId:"toda"};assert.equal(context.render({}),"");
 if(process.env.KARATSU_ACTUAL_JSON){
   const p=JSON.parse(fs.readFileSync(process.env.KARATSU_ACTUAL_JSON,"utf8")),r=p.races.find(r=>r.race===1),snapshot=JSON.stringify(p),a=evaluate(p,r);
