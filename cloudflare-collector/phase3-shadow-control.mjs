@@ -24,13 +24,15 @@ export function observe(plan,v,keys,ms){
  const x=plan.venues[v],base={day:plan.date,venue:v,morning_commit:plan.morning_commit};
  if(!x.held)return [{...base,race:0,candidate_deadline:null,state:"not_held",artifacts:{},missing:[],source_blocked:false}];
  const blocked=v==="wakamatsu"&&keys.has(prefixes(v,plan.date)[0]+"market-source-blocked.json");
+ const resultBlocked=v==="wakamatsu"&&keys.has(prefixes(v,plan.date)[0]+"result-source-blocked.json");
  return x.races.map(({race,candidate_deadline})=>{
   const cut=Date.parse(plan.date+"T"+candidate_deadline+":00+09:00"),artifacts=evidence(v,plan.date,race,keys),missing=Object.keys(artifacts).filter(k=>!artifacts[k]);
   const preMissing=missing.filter(k=>k!=="result");
   let state=missing.length===0?"artifacts_present":ms<cut-25*60000?"waiting_candidate_window":ms<cut?"candidate_live_window":ms<cut+80*60000?"after_candidate_cutoff":"needs_review";
   // No deadline authority here; missing evidence is a review signal, never permission to predict late.
   if(blocked&&preMissing.includes("odds")&&ms>=cut-25*60000)state="market_blocked";
-  return {...base,race,candidate_deadline,state,artifacts,missing,source_blocked:blocked};
+  if(resultBlocked&&missing.includes("result")&&ms>=cut)state="result_blocked";
+  return {...base,race,candidate_deadline,state,artifacts,missing,source_blocked:blocked||resultBlocked};
  });
 }
 const UPSERT=`INSERT INTO race_progress(day,venue,race,morning_commit,candidate_deadline,state,artifacts,missing,source_blocked,observed_at)
@@ -48,7 +50,19 @@ export async function tick(env,ms){
   for(const obj of page.objects)keys.add(obj.key);
  }}
  const rows=observe(plan,v,keys,ms);
- await env.CONTROL.prepare(UPSERT).bind(JSON.stringify(rows),new Date(ms).toISOString()).run();
- return {state:"observed",day,venue:v,races:rows.length,mode:"observe_only"};
+ const at=new Date(ms).toISOString();
+ if(env.CONTROL){
+  await env.CONTROL.prepare(UPSERT).bind(JSON.stringify(rows),at).run();
+ }else{
+  // Existing shadow bucket is the fallback when D1 is not authorized. One writer per venue/day,
+  // write only on changes; no official-source requests or changes to existing race objects.
+  const key="phase3/control/v1/progress/"+day+"/"+v+".json",prev=await env.SHADOW.get(key),old=prev?await prev.json():null;
+  if(!old||JSON.stringify(old.rows)!==JSON.stringify(rows)){
+   const body=JSON.stringify({schema:1,scope:"shadow_control_observe_only",date:day,venue:v,observed_at:at,rows});
+   await env.SHADOW.put(key,body);
+   const check=await env.SHADOW.get(key);if(!check||await check.text()!==body)throw Error("control progress readback");
+  }
+ }
+ return {state:"observed",day,venue:v,races:rows.length,mode:"observe_only",backend:env.CONTROL?"d1":"r2"};
 }
 export default {async fetch(){return new Response("Not found",{status:404});},async scheduled(event,env,ctx){ctx.waitUntil(tick(env,event.scheduledTime).then(x=>console.log(JSON.stringify(x))));}};

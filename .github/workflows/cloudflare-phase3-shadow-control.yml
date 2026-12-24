@@ -60,26 +60,31 @@ jobs:
           python scripts/phase3_shadow_control_plan.py
           name=kyotei-phase3-shadow-control-v1
           base="$api/accounts/$CF_ACCOUNT"
+          db=""
           list=$(curl -sS --max-time 20 -H "$auth" "$base/d1/database?per_page=100")
-          if ! jq -e '.success==true and (.result|type=="array")' <<< "$list" >/dev/null; then
-            jq -c '{errors:[.errors[]?|{code,message}]}' <<< "$list"
-            echo "::error::Existing Cloudflare token cannot list D1; no permission changes attempted."
-            exit 1
+          if jq -e '.success==true and (.result|type=="array")' <<< "$list" >/dev/null; then
+            count=$(jq '.result|length' <<< "$list")
+            db=$(jq -r --arg name "$name" '[.result[]|select(.name==$name)|.uuid] | if length==1 then .[0] elif length==0 then "" else error("ambiguous control DB") end' <<< "$list")
+            if [[ -z "$db" && "$count" -lt 10 ]]; then
+              created=$(curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d "$(jq -cn --arg name "$name" '{name:$name}')" "$base/d1/database")
+              db=$(jq -r 'if .success then .result.uuid else "" end' <<< "$created")
+            fi
+          else
+            echo "::warning::D1 access unavailable; using isolated R2 backend; no permission changes."
           fi
-          count=$(jq '.result|length' <<< "$list")
-          db=$(jq -r --arg name "$name" '[.result[]|select(.name==$name)|.uuid] | if length==1 then .[0] elif length==0 then "" else error("ambiguous control DB") end' <<< "$list")
-          if [[ -z "$db" ]]; then
-            [[ "$count" -lt 10 ]] || { echo "::error::D1 free database count limit; no database created"; exit 1; }
-            db=$(curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d "$(jq -cn --arg name "$name" '{name:$name}')" "$base/d1/database" | jq -er 'if .success then .result.uuid else error(.errors|tostring) end')
+          if [[ -n "$db" ]]; then
+            [[ "$db" =~ ^[a-f0-9-]{36}$ ]]
+            jq -n --rawfile sql cloudflare-collector/phase3-shadow-control.sql '{sql:$sql}' > "$RUNNER_TEMP/control-schema.json"
+            curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d @"$RUNNER_TEMP/control-schema.json" "$base/d1/database/$db/query" | jq -e '.success==true and all(.result[];.success==true)' >/dev/null
+            echo "D1 schema verified."
+          else
+            echo "R2 fallback chosen; no paid plan or permission expansion."
           fi
-          [[ "$db" =~ ^[a-f0-9-]{36}$ ]]
-          jq -n --rawfile sql cloudflare-collector/phase3-shadow-control.sql '{sql:$sql}' > "$RUNNER_TEMP/control-schema.json"
-          curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d @"$RUNNER_TEMP/control-schema.json" "$base/d1/database/$db/query" | jq -e '.success==true and all(.result[];.success==true)' >/dev/null
-          jq -n --arg db "$db" '{main_module:"phase3-shadow-control.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"d1",name:"CONTROL",id:$db}]}' > "$RUNNER_TEMP/control-meta.json"
+          jq -n --arg db "$db" '{main_module:"phase3-shadow-control.mjs",compatibility_date:"2026-12-15",bindings:([{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"}]+(if $db!="" then [{type:"d1",name:"CONTROL",id:$db}] else [] end))}' > "$RUNNER_TEMP/control-meta.json"
           url="$base/workers/scripts/$name"
           curl -sS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/control-meta.json;type=application/json" -F "phase3-shadow-control.mjs=@cloudflare-collector/phase3-shadow-control.mjs;type=application/javascript+module" "$url" | jq -e 'if .success then true else error(.errors|tostring) end' >/dev/null
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$url/subdomain" | jq -e '.success==true' >/dev/null
-          echo "Dedicated private worker and D1 schema verified."
+          echo "Dedicated private control worker verified."
           # Never remove an existing trigger, and leave a spare free-tier slot for today's venue jobs.
           curl -fsS --max-time 20 -H "$auth" "$base/workers/scripts" > "$RUNNER_TEMP/control-scripts.json"
           jq -e '.success==true and (.result|type=="array")' "$RUNNER_TEMP/control-scripts.json" >/dev/null

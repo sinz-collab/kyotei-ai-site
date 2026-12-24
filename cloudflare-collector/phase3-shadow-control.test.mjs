@@ -23,4 +23,8 @@ assert.equal((await tick(env,ms)).state,"observed");assert.equal(wrote,1);
 const empty={...env,SHADOW:{get:async()=>null}};assert.equal((await tick(empty,ms)).state,"waiting_morning");assert.equal(wrote,1);
 const heldMs=ms+((3+1-Math.floor(ms/60000)%3)%3)*60000;
 await assert.rejects(()=>tick({...env,SHADOW:{...env.SHADOW,list:async()=>({objects:[],truncated:true})}},heldMs),/truncated/);
+let writes=0,stored=new Map();
+const fallback={SHADOW:{get:async key=>key.includes("/plans/")?{json:async()=>plan}:stored.has(key)?{json:async()=>JSON.parse(stored.get(key)),text:async()=>stored.get(key)}:null,list:async()=>({objects:[],truncated:false}),put:async(key,body)=>{assert.ok(key.includes("/control/v1/progress/"));stored.set(key,body);writes++;}}};
+assert.equal((await tick(fallback,ms)).backend,"r2");assert.equal(writes,1);
+await tick(fallback,ms);assert.equal(writes,1);
 console.log("control tests passed: day, venue, no fabricated evidence, blocked source, isolated statuses, read-only tick");
