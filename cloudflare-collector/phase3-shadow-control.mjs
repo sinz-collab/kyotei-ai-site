@@ -39,8 +39,9 @@ const UPSERT=`INSERT INTO race_progress(day,venue,race,morning_commit,candidate_
  SELECT json_extract(value,'$.day'),json_extract(value,'$.venue'),json_extract(value,'$.race'),json_extract(value,'$.morning_commit'),json_extract(value,'$.candidate_deadline'),json_extract(value,'$.state'),json_extract(value,'$.artifacts'),json_extract(value,'$.missing'),json_extract(value,'$.source_blocked'),?2 FROM json_each(?1) WHERE 1
  ON CONFLICT(day,venue,race) DO UPDATE SET morning_commit=excluded.morning_commit,candidate_deadline=excluded.candidate_deadline,state=excluded.state,artifacts=excluded.artifacts,missing=excluded.missing,source_blocked=excluded.source_blocked,observed_at=excluded.observed_at
  WHERE race_progress.morning_commit<>excluded.morning_commit OR race_progress.candidate_deadline IS NOT excluded.candidate_deadline OR race_progress.state<>excluded.state OR race_progress.artifacts<>excluded.artifacts OR race_progress.missing<>excluded.missing OR race_progress.source_blocked<>excluded.source_blocked`;
-export async function tick(env,ms){
- const day=jstDay(ms),v=VENUES[Math.floor(ms/60000)%VENUES.length];
+export async function tick(env,ms,venue){
+ const day=jstDay(ms),v=venue??VENUES[Math.floor(ms/60000)%VENUES.length];
+ if(!VENUES.includes(v))throw Error("invalid control venue");
  const raw=await env.SHADOW.get("phase3/control/v1/plans/"+day+".json");
  if(!raw)return {state:"waiting_morning",day,venue:v};
  const plan=validatePlan(await raw.json(),day),keys=new Set();

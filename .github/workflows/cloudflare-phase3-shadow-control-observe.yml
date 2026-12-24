@@ -1,0 +1,40 @@
+name: Phase 3 shadow control - R2 runtime verification
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'cloudflare-collector/phase3-shadow-control-cli.mjs'
+      - '.github/workflows/cloudflare-phase3-shadow-control-observe.yml'
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node cloudflare-collector/phase3-shadow-control.test.mjs
+      - name: Observe real shadow objects and verify control progress readback
+        run: |
+          set -euo pipefail
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "Authorization: Bearer $CF_TOKEN" 'https://api.cloudflare.com/client/v4/accounts?per_page=50' | jq -er 'select(.success and (.result|length)==1)|.result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          export CF_ACCOUNT
+          python scripts/phase3_shadow_control_plan.py
+          node cloudflare-collector/phase3-shadow-control-cli.mjs
+          PYTHONPATH=scripts python - <<'PY'
+          import json
+          from phase3_wakamatsu_tide import now,r2
+          d=now().date().isoformat()
+          for v in ('ashiya','omura','wakamatsu'):
+              x=json.loads(r2(f'phase3/control/v1/progress/{d}/{v}.json'))
+              assert x['date']==d and x['venue']==v and x['scope']=='shadow_control_observe_only'
+              print(v,'rows',len(x['rows']),'states',sorted(set(row['state'] for row in x['rows'])))
+          PY
