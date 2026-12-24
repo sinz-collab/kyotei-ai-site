@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261224-karatsu-attack-withdrawal";
+const SITE_BUILD = "20261224-kiryu-attack-display";
 
 let manifest = null;
 let currentPayload = null;
@@ -22,7 +22,7 @@ let currentPredictionAvailable = true;
 let ticketMode = "ai";
 let liveRefreshTimer = null;
 let currentVenuePayloadFreshness = null;
-const karatsuWithdrawalDocs = new Map();
+const independentAttackDocs = new Map();
 const betBuilderStates = new Map();
 let topClockTimer = null;
 
@@ -786,11 +786,11 @@ async function loadLiveRace() {
       documents[name] = null;
     }
   }));
-  // Separate pre-deadline raw documents for confirmed Karatsu withdrawals only.
+  // Separate pre-deadline raw documents for independent attack map displays.
   // Do not pass results, odds, or normalized UI fields to the evaluator.
-  if (currentVenueSlug === "karatsu" && currentPayload?.date === date && Number(currentRaceNo) === Number(raceNo)) {
-    const key = date + ":karatsu:" + Number(raceNo);
-    const previous = karatsuWithdrawalDocs.get(key) || {};
+  if (["karatsu", "kiryu"].includes(currentVenueSlug) && currentPayload?.date === date && Number(currentRaceNo) === Number(raceNo)) {
+    const key = date + ":" + currentVenueSlug + ":" + Number(raceNo);
+    const previous = independentAttackDocs.get(key) || {};
     const rawRace = currentVenuePayloadFreshness?.races?.find(row => Number(row.race) === Number(raceNo));
     if (rawRace) {
       const accepted = {...previous};
@@ -799,8 +799,8 @@ async function loadLiveRace() {
         if (globalThis.KaratsuAttackDisplay?.validDocument(currentPayload, rawRace, doc)
             && (!accepted[kind] || Date.parse(doc.fetched_at) >= Date.parse(accepted[kind].fetched_at))) accepted[kind] = doc;
       }
-      karatsuWithdrawalDocs.set(key, accepted);
-      if (karatsuWithdrawalDocs.size > 24) karatsuWithdrawalDocs.delete(karatsuWithdrawalDocs.keys().next().value);
+      independentAttackDocs.set(key, accepted);
+      if (independentAttackDocs.size > 24) independentAttackDocs.delete(independentAttackDocs.keys().next().value);
     }
   }
   const prediction = pred();
@@ -2180,19 +2180,20 @@ function motorPowerBadge(motorPower) {
 
 function renderAiAttackMap(prediction) {
   const venue = currentPayload?.venueId;
-  if (!["wakamatsu", "omura", "karatsu"].includes(venue)) return "";
-  let karatsu = null;
-  if (venue === "karatsu") {
+  if (!["wakamatsu", "omura", "karatsu", "kiryu"].includes(venue)) return "";
+  let independent = null;
+  const independentVenueName = venue === "kiryu" ? "桐生" : "唐津";
+  if (["karatsu", "kiryu"].includes(venue)) {
     try {
       // Use the untouched server prediction snapshot, not the UI-normalized live object.
       const snapshot = currentVenuePayloadFreshness;
       const rawRace = snapshot?.venueId === venue && snapshot?.date === currentPayload?.date
         ? snapshot.races?.find(row => Number(row.race) === Number(currentRaceNo)) : null;
-      karatsu = rawRace ? globalThis.KaratsuAttackDisplay?.evaluate(snapshot, rawRace, karatsuWithdrawalDocs.get(snapshot.date + ":karatsu:" + Number(currentRaceNo))) || null : null;
+      independent = rawRace ? globalThis.KaratsuAttackDisplay?.evaluate(snapshot, rawRace, independentAttackDocs.get(snapshot.date + ":" + venue + ":" + Number(currentRaceNo))) || null : null;
     } catch (_) {
       // Optional display must never interrupt the existing prediction.
     }
-    if (!karatsu) return `<div class="card ai-attack-map-card"><h2>AI予測スリット・攻防マップ</h2><div class="note">唐津 独立評価：必要データ未取得のため表示できません。</div></div>`;
+    if (!independent) return `<div class="card ai-attack-map-card"><h2>AI予測スリット・攻防マップ</h2><div class="note">${independentVenueName} 独立評価：必要データ未取得のため表示できません。</div></div>`;
   }
   const omura = venue === "omura"
     && prediction.omuraAttack?.scope === "omura_only_independent"
@@ -2209,7 +2210,7 @@ function renderAiAttackMap(prediction) {
     && prediction.wakamatsuSlitDisplay?.status === "complete"
     ? prediction.wakamatsuSlitDisplay
     : null;
-  const attack = omura || wakamatsu || wakamatsuDisplay || karatsu;
+  const attack = omura || wakamatsu || wakamatsuDisplay || independent;
   const comparison = venue === "wakamatsu" ? prediction.lane1FlyProbabilityComparison : null;
   const isRc1 = venue === "wakamatsu"
     && prediction.lane1FlyProbabilityModel === "wakamatsu_fly_v1.0_rc1"
@@ -2234,14 +2235,14 @@ function renderAiAttackMap(prediction) {
     if (!Number.isFinite(st)) return NaN;
     return Math.max(4, Math.min(88, 88 - (st / 0.20) * 48));
   };
-  const headFly = karatsu ? karatsu.headFlyProbability : (attack?.headFlyProbability ?? prediction.lane1FlyProbability);
-  const completeFly = karatsu ? karatsu.completeFlyProbability : (attack?.completeFlyProbability ?? comparison?.rcCompleteFlyProbabilityPct);
+  const headFly = independent ? independent.headFlyProbability : (attack?.headFlyProbability ?? prediction.lane1FlyProbability);
+  const completeFly = independent ? independent.completeFlyProbability : (attack?.completeFlyProbability ?? comparison?.rcCompleteFlyProbabilityPct);
   const model = attack?.modelVersion || prediction.lane1FlyProbabilityModel || "morning_lane1_win_complement_provisional";
   const modelStatus = venue === "wakamatsu"
     ? (isRc1 ? "RC1使用中" : (wakamatsuDisplay ? "朝予想（機力は朝データ評価）" : `旧モデル使用中：${safe(prediction.lane1FlyProbabilityReason || comparison?.reason || "朝予想はRC1適用対象外")}`))
-    : (karatsu ? `唐津 独立評価（${karatsu.stage === "final" ? "直前" : "朝"}・${karatsu.withdrawnLane ? "5艇立て・" : ""}未検証係数・表示のみ）` : "大村 独立評価（直前補正係数は未検証・表示のみ）");
-  const summary = karatsu?.status === "incomplete" ? "欠場確認済み。出走艇の評価データ不足のため未算出。" : attack
-    ? `${primary ? `${primary}号艇が主攻め` : "主攻め未取得"}${linked ? `、${linked}号艇が連動` : ""}。${karatsu?.withdrawnLane === 1 ? "1号艇欠場のため飛び確率・防御・残存は対象外。" : `1号艇の防御 ${safe(attack.lane1Defense)}／残存 ${safe(attack.lane1Survival)}。`}`
+    : (independent ? `${independentVenueName} 独立評価（${independent.stage === "final" ? "直前" : "朝"}・${independent.withdrawnLane ? "5艇立て・" : ""}未検証係数・表示のみ）` : "大村 独立評価（直前補正係数は未検証・表示のみ）");
+  const summary = independent?.status === "incomplete" ? "欠場確認済み。出走艇の評価データ不足のため未算出。" : attack
+    ? `${primary ? `${primary}号艇が主攻め` : "主攻め未取得"}${linked ? `、${linked}号艇が連動` : ""}。${independent?.withdrawnLane === 1 ? "1号艇欠場のため飛び確率・防御・残存は対象外。" : `1号艇の防御 ${safe(attack.lane1Defense)}／残存 ${safe(attack.lane1Survival)}。`}`
     : "攻防評価は未取得です。";
   const pairRows = Array.isArray(attack?.pairComparisons)
     ? attack.pairComparisons.map((pair) => `<li>${safe(pair.insideLane)}号艇 対 ${safe(pair.outsideLane)}号艇：外優位 ${safe(pair.outsideAdvantage)}</li>`).join("")
@@ -2253,15 +2254,15 @@ function renderAiAttackMap(prediction) {
     <div class="attack-map-subtitle">展示進入順・予測ST・攻撃／壁評価を統合表示</div>
     <div class="attack-map-model"><b>${safe(modelStatus)}</b><span>モデル ${safe(model)}</span></div>
     <div class="attack-map-probabilities">
-      <span>頭飛び確率 <b>${karatsu?.withdrawnLane === 1 ? "対象外" : karatsu?.status === "incomplete" ? "未取得" : pct1(headFly)}</b></span>
-      <span>完全飛び確率 <b>${karatsu?.withdrawnLane === 1 ? "対象外" : Number.isFinite(attackMapNumber(completeFly)) ? pct1(completeFly) : "未取得"}</b></span>
+      <span>頭飛び確率 <b>${independent?.withdrawnLane === 1 ? "対象外" : independent?.status === "incomplete" ? "未取得" : pct1(headFly)}</b></span>
+      <span>完全飛び確率 <b>${independent?.withdrawnLane === 1 ? "対象外" : Number.isFinite(attackMapNumber(completeFly)) ? pct1(completeFly) : "未取得"}</b></span>
       <span>主攻め艇 <b>${primary ? `${primary}号艇` : "未取得"}</b></span>
-      <span>連動攻め艇 <b>${linked ? `${linked}号艇` : karatsu?.status === "complete" ? "該当なし" : "未取得"}</b></span>
+      <span>連動攻め艇 <b>${linked ? `${linked}号艇` : independent?.status === "complete" ? "該当なし" : "未取得"}</b></span>
     </div>
     <div class="attack-map-plot" aria-label="AI予測スリット攻防マップ">
       <div class="attack-map-axis"><span>ST 0.20</span><span>ST 0.15</span><span>ST 0.10</span><span>ST 0.05</span><b>スタート</b></div>
       ${entryOrder.map((laneNo) => {
-        if (karatsu?.withdrawnLane === laneNo) {
+        if (independent?.withdrawnLane === laneNo) {
           return `<div class="attack-map-row withdrawn" style="opacity:.65">
             <div class="attack-map-lane">${lane(laneNo)}<small>6コース</small></div>
             <div class="attack-map-metrics"><b>欠場</b></div>
@@ -2660,7 +2661,7 @@ function renderTide() {
 
 function renderPrediction() {
   if (!currentPredictionAvailable) {
-    const extra = currentVenueSlug === "karatsu" ? renderAiAttackMap({}) : "";
+    const extra = ["karatsu", "kiryu"].includes(currentVenueSlug) ? renderAiAttackMap({}) : "";
     return `<div class="card"><h2>予想準備中</h2><div class="note">当日用予想データ未生成<br>架空の確率、SAB、買い目は表示しません。</div></div>${extra.includes("attack-map-row withdrawn") ? extra : ""}`;
   }
   let p = pred();
@@ -3267,4 +3268,5 @@ document.addEventListener?.("visibilitychange", () => {
 });
 
 init();
+
 
