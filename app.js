@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261224-karatsu-attack-display";
+const SITE_BUILD = "20261224-karatsu-attack-snapshot";
 
 let manifest = null;
 let currentPayload = null;
@@ -2166,7 +2166,11 @@ function renderAiAttackMap(prediction) {
   let karatsu = null;
   if (venue === "karatsu") {
     try {
-      karatsu = globalThis.KaratsuAttackDisplay?.evaluate(currentPayload, race()) || null;
+      // Use the untouched server prediction snapshot, not the UI-normalized live object.
+      const snapshot = currentVenuePayloadFreshness;
+      const rawRace = snapshot?.venueId === venue && snapshot?.date === currentPayload?.date
+        ? snapshot.races?.find(row => Number(row.race) === Number(currentRaceNo)) : null;
+      karatsu = rawRace ? globalThis.KaratsuAttackDisplay?.evaluate(snapshot, rawRace) || null : null;
     } catch (_) {
       // Optional display must never interrupt the existing prediction.
     }
