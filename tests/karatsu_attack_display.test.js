@@ -17,7 +17,7 @@ assert.equal(evaluate({...payload,venueId:"omura"},race),null);
 const missing=structuredClone(race);delete missing.racers[0].avg_st;delete missing.racers[0].recent_course_6m_by_course;assert.equal(evaluate(payload,missing),null);
 const source=fs.readFileSync("app.js","utf8");
 const start=source.indexOf("function renderAiAttackMap("),end=source.indexOf("function renderSlit(",start);
-const context={KaratsuAttackDisplay:{evaluate},currentPayload:payload,currentRaceNo:1,karatsuWithdrawalDocs:new Map(),currentVenuePayloadFreshness:{...payload,races:[race]},race:()=>race,
+const context={KaratsuAttackDisplay:{evaluate},currentPayload:payload,currentRaceNo:1,independentAttackDocs:new Map(),currentVenuePayloadFreshness:{...payload,races:[race]},race:()=>race,
   firstValue:(...xs)=>xs.find(v=>v!==null&&v!==undefined),safe:(v,d="-")=>v??d,
   pct1:v=>Number(v).toFixed(1)+"%",attackMapNumber:v=>v===null||v===undefined?NaN:Number(v),
   attackMapMetric:(k,v)=>k+" "+v,lane:n=>String(n),slitBoatSvg:n=>String(n),motorPowerBadge:m=>m?.grade||""};
@@ -65,7 +65,7 @@ for(const absent of [1,2,3,4,5,6]){
   if(absent===1){assert.equal(result.headFlyProbability,null);assert.equal(result.completeFlyProbability,null);assert.equal(result.lane1Defense,null);}
   assert.equal(JSON.stringify({five,docs}),before);
   context.currentPayload=payload;context.currentVenuePayloadFreshness={...payload,races:[five]};
-  context.karatsuWithdrawalDocs=new Map([[payload.date+":karatsu:1",docs]]);
+  context.independentAttackDocs=new Map([[payload.date+":karatsu:1",docs]]);
   const html=context.render({lane1FlyProbability:88});
   const rows=html.match(/<div class="attack-map-row[^"]*">[\s\S]*?(?=<div class="attack-map-row|<div class="attack-map-legend)/g);
   // Use the exact DOM string branch; withdrawn row has an extra style attribute.
@@ -85,3 +85,44 @@ assert.equal(evaluate(payload,missingRunner,withdrawalDocs(3,[1,2,4,5,6])).withd
 const incomplete=structuredClone(five);delete incomplete.racers[0].nat_win;
 const incom=evaluate(payload,incomplete,withdrawalDocs(3,[1,2,4,5,6]));assert.equal(incom.status,"incomplete");assert.equal(incom.withdrawnLane,3);assert.equal(incom.entryOrder.at(-1),3);
 console.log("Five-boat withdrawal tests passed for lanes 1–6, changed entry, incomplete/late inputs, blank withdrawn row and 10 pairs");
+
+
+// Kiryu reuses the independent evaluator but has a half-lap LIVE field and
+// independently timestamped source documents. No normal/fly prediction changes.
+const kp={...payload,venueId:"kiryu",venue:"桐生"};
+const kr=structuredClone(five);
+kr.deadline="08:35";
+const kiryuDoc=data=>({...rawDoc(data),venue:"kiryu"});
+const changed=[1,3,2,4,6,5];
+const kiryuDocs={
+  direct:kiryuDoc({actual_entry:changed,racers:changed.map(lane=>({lane,withdrawn:false})),wind_speed:5,wave_height:3}),
+  exhibition:kiryuDoc({entries:changed.map((lane,i)=>({lane,exhibition_course:i+1,start_time:.08+i*.02,exhibition_time:6.6+i*.02}))}),
+  original_exhibition:kiryuDoc({entries:changed.map((lane,i)=>({lane,half_lap_time:18+i*.1,turn_time:5.2+i*.01,straight_time:7.7+i*.02}))})
+};
+const kBefore=JSON.stringify({kp,kr,kiryuDocs}),km=evaluate(kp,kr),kf=evaluate(kp,kr,kiryuDocs);
+assert.equal(km.stage,"morning");assert.equal(kf.stage,"final");assert.equal(kf.scope,"kiryu_display_only");assert.equal(kf.pairComparisonCount,15);assert.deepEqual(kf.entryOrder,changed);
+assert.equal(JSON.stringify({kp,kr,kiryuDocs}),kBefore);
+const changedHalf=structuredClone(kiryuDocs);
+changedHalf.original_exhibition.data.entries[0].half_lap_time=99;
+assert.notEqual(evaluate(kp,kr,changedHalf).boats[0].attack,kf.boats[0].attack);
+const kLate=structuredClone(kiryuDocs);kLate.direct.fetched_at="2026-12-24T08:35:00+09:00";
+assert.equal(evaluate(kp,kr,kLate).stage,"morning");
+const wrongVenue=structuredClone(kiryuDocs);wrongVenue.direct.venue="karatsu";assert.equal(evaluate(kp,kr,wrongVenue).stage,"morning");
+const embedded=structuredClone(kr);embedded.live={direct:kiryuDocs.direct.data,exhibition:kiryuDocs.exhibition.data,original_exhibition:kiryuDocs.original_exhibition.data,sourceFetchedAt:Object.fromEntries(Object.entries(kiryuDocs).map(([k,d])=>[k,d.fetched_at]))};
+assert.deepEqual(evaluate(kp,embedded),kf);
+for(const n of [1,2,3,4,5,6]){
+  const kd=withdrawalDocs(n,changed.filter(l=>l!==n));for(const d of Object.values(kd))d.venue="kiryu";
+  const result=evaluate(kp,kr,kd);assert.equal(result.withdrawnLane,n);assert.equal(result.entryOrder.at(-1),n);assert.equal(result.pairComparisonCount,10);
+}
+context.currentPayload=kp;context.currentVenuePayloadFreshness={...kp,races:[kr]};
+context.independentAttackDocs=new Map([[kp.date+":kiryu:1",kiryuDocs]]);
+const kHtml=context.render({lane1FlyProbability:99});
+assert(kHtml.includes("桐生 独立評価（直前"));assert(kHtml.includes("kiryu_attack_independent_v1_trial"));
+assert.equal((kHtml.match(/class="attack-map-row/g)||[]).length,6);
+assert(kHtml.includes("艇間比較（15通り）"));
+if(process.env.KIRYU_ACTUAL_JSON){
+ const p=JSON.parse(fs.readFileSync(process.env.KIRYU_ACTUAL_JSON,"utf8")),before=JSON.stringify(p);
+ for(const r of p.races){const a=evaluate(p,r);assert.equal(a.boats.length,6);assert.equal(a.pairComparisonCount,15);assert(a.completeFlyProbability<=a.headFlyProbability);}
+ assert.equal(JSON.stringify(p),before);
+}
+console.log("Kiryu actual 12R fixture, half-lap LIVE, pre-close timestamps, independent rendering, all withdrawal patterns passed");
