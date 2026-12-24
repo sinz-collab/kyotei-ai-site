@@ -1,0 +1,99 @@
+name: Phase 3 shadow control v1 - isolated deployment
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths:
+      - 'cloudflare-collector/phase3-shadow-control.*'
+      - 'scripts/phase3_shadow_control_plan.py'
+      - '.github/workflows/cloudflare-phase3-shadow-control.yml'
+permissions:
+  contents: read
+concurrency:
+  group: phase3-shadow-control-v1-deploy
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          node cloudflare-collector/phase3-shadow-control.test.mjs
+          python -m py_compile scripts/phase3_shadow_control_plan.py
+          python - <<'PY'
+          import sqlite3,re,json
+          s=open('cloudflare-collector/phase3-shadow-control.mjs').read()
+          q=re.search(r'const UPSERT=`(.*?)`;',s,re.S)[1]
+          db=sqlite3.connect(':memory:')
+          db.executescript(open('cloudflare-collector/phase3-shadow-control.sql').read())
+          r=dict(day='2026-12-25',venue='omura',race=1,morning_commit='a'*40,candidate_deadline='15:00',state='waiting_candidate_window',artifacts={'odds':False},missing=['odds'],source_blocked=False)
+          db.execute(q,(json.dumps([r]),'a'));db.execute(q,(json.dumps([r]),'b'))
+          assert db.execute('select observed_at from race_progress').fetchone()==('a',)
+          r['state']='needs_review';db.execute(q,(json.dumps([r]),'c'))
+          assert db.execute('select state,observed_at from race_progress').fetchone()==('needs_review','c')
+          print('SQL duplicate suppression and state transition OK')
+          PY
+  deploy:
+    needs: test
+    if: github.repository == 'sinz-collab/kyotei-ai-site' && github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish verified plan and provision only the isolated control database
+        shell: bash
+        run: |
+          set -euo pipefail
+          api=https://api.cloudflare.com/client/v4
+          auth="Authorization: Bearer $CF_TOKEN"
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "$auth" "$api/accounts?per_page=50" | jq -er 'select(.success and (.result|length)==1)|.result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          export CF_ACCOUNT
+          python scripts/phase3_shadow_control_plan.py
+          name=kyotei-phase3-shadow-control-v1
+          base="$api/accounts/$CF_ACCOUNT"
+          list=$(curl -sS --max-time 20 -H "$auth" "$base/d1/database?per_page=100")
+          if ! jq -e '.success==true and (.result|type=="array")' <<< "$list" >/dev/null; then
+            jq -c '{errors:[.errors[]?|{code,message}]}' <<< "$list"
+            echo "::error::Existing Cloudflare token cannot list D1; no permission changes attempted."
+            exit 1
+          fi
+          count=$(jq '.result|length' <<< "$list")
+          db=$(jq -r --arg name "$name" '[.result[]|select(.name==$name)|.uuid] | if length==1 then .[0] elif length==0 then "" else error("ambiguous control DB") end' <<< "$list")
+          if [[ -z "$db" ]]; then
+            [[ "$count" -lt 10 ]] || { echo "::error::D1 free database count limit; no database created"; exit 1; }
+            db=$(curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d "$(jq -cn --arg name "$name" '{name:$name}')" "$base/d1/database" | jq -er 'if .success then .result.uuid else error(.errors|tostring) end')
+          fi
+          [[ "$db" =~ ^[a-f0-9-]{36}$ ]]
+          jq -n --rawfile sql cloudflare-collector/phase3-shadow-control.sql '{sql:$sql}' > "$RUNNER_TEMP/control-schema.json"
+          curl -sS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d @"$RUNNER_TEMP/control-schema.json" "$base/d1/database/$db/query" | jq -e '.success==true and all(.result[];.success==true)' >/dev/null
+          jq -n --arg db "$db" '{main_module:"phase3-shadow-control.mjs",compatibility_date:"2026-12-15",bindings:[{type:"r2_bucket",name:"SHADOW",bucket_name:"kyotei-cloudflare-shadow"},{type:"d1",name:"CONTROL",id:$db}]}' > "$RUNNER_TEMP/control-meta.json"
+          url="$base/workers/scripts/$name"
+          curl -sS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/control-meta.json;type=application/json" -F "phase3-shadow-control.mjs=@cloudflare-collector/phase3-shadow-control.mjs;type=application/javascript+module" "$url" | jq -e 'if .success then true else error(.errors|tostring) end' >/dev/null
+          curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":false,"previews_enabled":false}' "$url/subdomain" | jq -e '.success==true' >/dev/null
+          echo "Dedicated private worker and D1 schema verified."
+          # Never remove an existing trigger, and leave a spare free-tier slot for today's venue jobs.
+          curl -fsS --max-time 20 -H "$auth" "$base/workers/scripts" > "$RUNNER_TEMP/control-scripts.json"
+          jq -e '.success==true and (.result|type=="array")' "$RUNNER_TEMP/control-scripts.json" >/dev/null
+          # If script inventory is incomplete or unavailable, do not change schedules.
+          total=$(jq '.result|length' "$RUNNER_TEMP/control-scripts.json")
+          if [[ "$total" -ge 100 ]]; then echo "Cron capacity unknown; not enabled"; exit 0; fi
+          used=0
+          while IFS= read -r script; do
+            [[ "$script" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Unverified script name; Cron not enabled"; exit 0; }
+            sc=$(curl -fsS --max-time 15 -H "$auth" "$base/workers/scripts/$script/schedules") || { echo "Schedule inventory unavailable; Cron not enabled"; exit 0; }
+            n=$(jq -er 'if .success then [.result | .. | objects | .cron? | select(type=="string")] | length else error("schedule access") end' <<< "$sc") || { echo "Schedule inventory unavailable; Cron not enabled"; exit 0; }
+            if [[ "$script" != "$name" ]]; then used=$((used+n)); fi
+          done < <(jq -r '.result[]|.id' "$RUNNER_TEMP/control-scripts.json")
+          if (( used >= 4 )); then echo "Cron free-tier headroom insufficient: $used other triggers, no changes"; exit 0; fi
+          curl -sS --max-time 20 -X PUT -H "$auth" -H 'Content-Type: application/json' -d '[{"cron":"* * * * *"}]' "$url/schedules" | jq -e 'if .success then true else error(.errors|tostring) end' >/dev/null
+          curl -fsS --max-time 20 -H "$auth" "$url/schedules" | jq -e '.success and ([.result|..|objects|.cron?|select(type=="string")]|index("* * * * *")!=null)' >/dev/null
+          echo "Private observation-only Cron enabled; existing venue jobs unchanged. Runtime verification pending."
