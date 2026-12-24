@@ -75,9 +75,10 @@
     return Number.isFinite(cutoff)&&Number.isFinite(fetched)&&fetched<cutoff&&fetched>=Date.parse(date+"T00:00:00+09:00")&&validOrder(live.actual_entry)&&Object.keys(entryMap(live.exhibition?.entries)).length===6;
   }
   const ALL=[1,2,3,4,5,6];
+  const SUPPORTED=["karatsu","kiryu"];
   const sameLanes=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.map(Number).sort((x,y)=>x-y).join(",")===b.slice().sort((x,y)=>x-y).join(",");
   function validDocument(payload,race,doc) {
-    if(!doc||doc.date!==payload.date||doc.venue!=="karatsu"||Number(doc.race_no)!==Number(race.race)||!["partial","complete","withdrawal"].includes(doc.status)||!doc.data)return false;
+    if(!doc||doc.date!==payload.date||!SUPPORTED.includes(payload.venueId)||doc.venue!==payload.venueId||Number(doc.race_no)!==Number(race.race)||!["partial","complete","withdrawal"].includes(doc.status)||!doc.data)return false;
     if(!/^\d{4}-\d{2}-\d{2}$/.test(payload.date||"")||!/^\d{1,2}:\d{2}$/.test(race.deadline||""))return false;
     const cutoff=Date.parse(payload.date+"T"+race.deadline.padStart(5,"0")+":00+09:00"), fetched=Date.parse(doc.fetched_at);
     return Number.isFinite(cutoff)&&Number.isFinite(fetched)&&fetched<cutoff&&fetched>=Date.parse(payload.date+"T00:00:00+09:00");
@@ -109,15 +110,39 @@
     const final=Boolean(direct&&ex&&exactEx&&exhibitionRows.some(r=>num(r.start_time)!==null||num(r.exhibition_time)!==null));
     return {lane,order,final,live:final?{weather:direct,exhibition:{entries:exhibitionRows},original:{entries:(orig?.entries||[]).filter(r=>Number(r.lane)!==lane)}}:{}};
   }
+  // Kiryu publishes its original exhibition as half-lap rather than full lap.
+  // Use only the independent, timestamped pre-close LIVE documents.
+  function kiryuLiveDocuments(payload,race,docs={}) {
+    const live=race.live||{}, stamps=live.sourceFetchedAt||race.predictionFinal?.liveInput?.fetchedAt||{};
+    const embedded={direct:live.direct,exhibition:live.exhibition,original_exhibition:live.original_exhibition};
+    const selected={};
+    for(const kind of Object.keys(embedded)){
+      const raw=docs?.[kind], fallback=embedded[kind]?{date:payload.date,venue:payload.venueId,race_no:race.race,status:"partial",fetched_at:stamps[kind],data:embedded[kind]}:null;
+      const options=[raw,fallback].filter(doc=>validDocument(payload,race,doc)).sort((a,b)=>Date.parse(b.fetched_at)-Date.parse(a.fetched_at));
+      if(options.length)selected[kind]=options[0];
+    }
+    return selected;
+  }
+  function kiryuLive(docs) {
+    const direct=docs.direct?.data, ex=docs.exhibition?.data, original=docs.original_exhibition?.data;
+    if(!direct||!ex||!validOrder(direct.actual_entry)||!validOrder((ex.entries||[]).map(r=>r.lane)))return null;
+    const orderByEx=ex.entries.slice().sort((a,b)=>Number(a.exhibition_course)-Number(b.exhibition_course)).map(r=>Number(r.lane));
+    const order=validOrder(ex.entries.map(r=>r.exhibition_course))?orderByEx:direct.actual_entry.map(Number);
+    return {actual_entry:order,weather:direct,exhibition:ex,original_exhibition:original||{entries:[]}};
+  }
   function evaluate(payload,race,docs={}) {
-    if(payload?.venueId!=="karatsu"||!race)return null;
+    if(!SUPPORTED.includes(payload?.venueId)||!race)return null;
+    const venue=payload.venueId, scope=venue+"_display_only", modelVersion=venue+"_attack_independent_v1_trial_20261224";
+    if(venue==="kiryu")docs=kiryuLiveDocuments(payload,race,docs);
     const absence=withdrawal(payload,race,docs);
     if(absence?.unsupported)return null;
     const withdrawnLane=absence?.lane??null;
     const racers=(race.racers||race.entries||[]).filter(r=>Number(r.lane)!==withdrawnLane);
-    const unavailable=()=>withdrawnLane?{status:"incomplete",scope:"karatsu_display_only",stage:absence.final?"final":"morning",modelVersion:"karatsu_attack_independent_v1_trial_20261224",withdrawnLane,entryOrder:[...absence.order,withdrawnLane],boats:absence.order.map((lane,i)=>({lane,entryCourse:i+1})),pairComparisonCount:10,pairComparisons:[],headFlyProbability:null,completeFlyProbability:null,primaryAttacker:null,linkedAttacker:null,lane1Defense:null,lane1Survival:null}:null;
+    const unavailable=()=>withdrawnLane?{status:"incomplete",scope,stage:absence.final?"final":"morning",modelVersion,withdrawnLane,entryOrder:[...absence.order,withdrawnLane],boats:absence.order.map((lane,i)=>({lane,entryCourse:i+1})),pairComparisonCount:10,pairComparisons:[],headFlyProbability:null,completeFlyProbability:null,primaryAttacker:null,linkedAttacker:null,lane1Defense:null,lane1Survival:null}:null;
     if(withdrawnLane?!sameLanes(racers.map(r=>r.lane),absence.order):!validOrder(racers.map(r=>r.lane)))return unavailable();
-    const final=absence?absence.final:preDeadlineFinal(payload,race), live=absence?absence.live:final?race.live:{};
+    const kiryu=venue==="kiryu"?kiryuLive(docs):null;
+    const final=absence?absence.final:venue==="kiryu"?Boolean(kiryu):preDeadlineFinal(payload,race);
+    const live=absence?absence.live:venue==="kiryu"?(kiryu||{}):final?race.live:{};
     const order=absence?absence.order:final?live.actual_entry.map(Number):racers.map(r=>Number(r.lane)).sort((a,b)=>a-b);
     const day=num(race.eventDay??payload.eventDay,1), raceNo=num(race.race,0);
     const boats={}, components={};
@@ -130,11 +155,11 @@
       const wall=round(weight([[c.start,.30],[c.nationalAbility,.20],[c.grade,.12],[c.courseAptitude,.16],[c.meetingForm,.10],[c.motor,.12]]));
       components[lane]=Object.fromEntries(Object.entries(c).map(([k,v])=>[k,round(v??N)]));
       const score=components[lane].motor;
-      boats[lane]={lane,entryCourse,stFusion:{fusedSt:st.fusedSt},attack,wall,motorPower:{available:true,score,grade:RANKS.find(([threshold])=>score>=threshold)?.[1],source:"karatsu_omura_independent_port"}};
+      boats[lane]={lane,entryCourse,stFusion:{fusedSt:st.fusedSt},attack,wall,motorPower:{available:true,score,grade:RANKS.find(([threshold])=>score>=threshold)?.[1],source:venue+"_omura_independent_port"}};
     }
     if(final){
       const ex=entryMap(live.exhibition?.entries), orig=entryMap((live.original_exhibition||live.original)?.entries);
-      const straight=ranks(orig,"straight_time"), turn=ranks(orig,"turn_time"), lap=ranks(orig,"lap_time"), exhibition=ranks(ex,"exhibition_time");
+      const straight=ranks(orig,"straight_time"), turn=ranks(orig,"turn_time"), lap=ranks(orig,venue==="kiryu"?"half_lap_time":"lap_time"), exhibition=ranks(ex,"exhibition_time");
       const w=live.weather||live.direct||{}, env=clamp((num(w.wind_speed,0)-3)*4+(num(w.wave_height,0)-3)*2,0,24);
       for(const b of Object.values(boats)){
         const l=b.lane, shown=num(ex[l]?.start_time), fused=b.stFusion.fusedSt;
@@ -171,8 +196,9 @@
     head=sigmoid(-.90+(pressure-defense)/18+(N-wallChain)/90)*100;
     complete=Math.min(head,head*sigmoid(-1.25+(pressure-survival)/22));
     }
-    return {status:"complete",scope:"karatsu_display_only",stage:final?"final":"morning",modelVersion:"karatsu_attack_independent_v1_trial_20261224",estimateStatus:"provisional_unverified_coefficients",headFlyProbability:head===null?null:round(head,1),completeFlyProbability:complete===null?null:round(complete,1),primaryAttacker:primary.lane,linkedAttacker:primary.linkedLanes[0]??null,lane1Defense:defense===null?null:round(defense,1),lane1Survival:survival===null?null:round(survival,1),withdrawnLane,entryOrder:withdrawnLane?[...order,withdrawnLane]:order,pairComparisonCount:pairs.length,pairComparisons:pairs,boats:order.map(l=>boats[l])};
+    return {status:"complete",scope,stage:final?"final":"morning",modelVersion,estimateStatus:"provisional_unverified_coefficients",headFlyProbability:head===null?null:round(head,1),completeFlyProbability:complete===null?null:round(complete,1),primaryAttacker:primary.lane,linkedAttacker:primary.linkedLanes[0]??null,lane1Defense:defense===null?null:round(defense,1),lane1Survival:survival===null?null:round(survival,1),withdrawnLane,entryOrder:withdrawnLane?[...order,withdrawnLane]:order,pairComparisonCount:pairs.length,pairComparisons:pairs,boats:order.map(l=>boats[l])};
   }
   if(typeof module!=="undefined"&&module.exports)module.exports={evaluate,validDocument};
   else root.KaratsuAttackDisplay={evaluate,validDocument};
 })(typeof globalThis!=="undefined"?globalThis:this);
+
