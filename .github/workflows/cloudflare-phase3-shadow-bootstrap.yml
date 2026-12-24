@@ -49,6 +49,7 @@ jobs:
       waka_live1: ${{ steps.waka_live.outputs.first1 }}
       waka_live7: ${{ steps.waka_live.outputs.first7 }}
       wake_date: ${{ steps.source.outputs.date }}
+      waka_sweep: ${{ steps.waka_sweep.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -169,6 +170,19 @@ jobs:
                   raise SystemExit(f"{venue}: morning hash mismatch")
           print("Same-day shadow morning, active venue hashes, and non-held venue status verified.")
           PY
+      - name: Publish immutable shadow control plan (observer only)
+        continue-on-error: true
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "Authorization: Bearer $CF_TOKEN" 'https://api.cloudflare.com/client/v4/accounts?per_page=50' | jq -er 'select(.success and (.result|length)==1)|.result[0].id'); fi
+          [[ "$CF_ACCOUNT" =~ ^[a-f0-9]{32}$ ]]
+          echo "::add-mask::$CF_ACCOUNT"
+          export CF_ACCOUNT
+          python scripts/phase3_shadow_control_plan.py
       - name: Check whether Wakamatsu needs a two-day morning tide
         id: waka_morning_tide
         continue-on-error: true
@@ -325,7 +339,7 @@ jobs:
           cut=lambda n:datetime.fromisoformat(date+"T"+races[n-1]["deadline"]+":00+09:00")
           armed=[]
           for n in (1,7):
-              if not cut(n)-timedelta(minutes=45)<=now<cut(n+5)+timedelta(minutes=80):continue
+              if not cut(n)-timedelta(minutes=45)<=now<cut(n+5)+timedelta(minutes=45):continue
               marker=root/f"phase3-wakamatsu-live-{n}-request.json";attempt=1
               if marker.exists():
                   old=json.loads(marker.read_text())
@@ -347,6 +361,41 @@ jobs:
               sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
               with open(os.environ["GITHUB_OUTPUT"],"a") as f:
                   for n in armed:f.write(f"first{n}={sha}\n")
+          PY
+      - name: Arm isolated Wakamatsu results recovery after the LIVE retry window
+        id: waka_sweep
+        continue-on-error: true
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+        run: |
+          python - <<'PY'
+          import hashlib,json,os,subprocess
+          from datetime import datetime,timedelta
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          from urllib.request import Request,urlopen
+          now=datetime.now(ZoneInfo("Asia/Tokyo"));date=now.date().isoformat()
+          root=Path("cloudflare-data");p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          v=p.get("venues",{}).get("wakamatsu",{})
+          if p.get("date")!=date or p.get("origin")!="shared_existing_morning" or v.get("status")!="shared_morning_ready":raise SystemExit(0)
+          raw=(root/"venues"/"wakamatsu"/(date.replace("-","")+".json")).read_bytes()
+          if hashlib.sha256(raw).hexdigest()!=v["sha256"]:raise ValueError("Wakamatsu morning hash mismatch")
+          races=json.loads(raw)["races"]
+          if [int(r["race"]) for r in races]!=list(range(1,13)):raise ValueError("race identity")
+          cut=datetime.fromisoformat(date+"T"+races[-1]["deadline"]+":00+09:00")
+          if not cut+timedelta(minutes=45)<=now<cut+timedelta(minutes=80):raise SystemExit(0)
+          # No overlapping result writers; validate both previous segment workflows.
+          for first in (1,7):
+              marker=root/f"phase3-wakamatsu-live-{first}-request.json"
+              if not marker.exists():continue
+              old=json.loads(marker.read_text())
+              if old.get("date")!=date:continue
+              prior=str(old.get("bootstrap_run_id",""))
+              if not prior.isdigit() or prior==os.environ["GITHUB_RUN_ID"]:raise SystemExit(0)
+              req=Request("https://api.github.com/repos/sinz-collab/kyotei-ai-site/actions/runs/"+prior,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"})
+              with urlopen(req,timeout=15) as res:state=json.load(res)
+              if state.get("status")!="completed":raise SystemExit(0)
+          sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("sha="+sha+"\n")
           PY
       - name: Plan independent wake-ups after morning validation (notification or schedule)
         id: wake
@@ -457,7 +506,7 @@ jobs:
     if: needs.prepare.outputs.waka_live1 != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@12982aa77b9fc0579b448907beb42d3d125c80cd
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@9eacf3d9cd199640373cc636b857a7d41687bf97
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_live1 }}
       date: ${{ needs.prepare.outputs.wake_date }}
@@ -468,9 +517,19 @@ jobs:
     if: needs.prepare.outputs.waka_live7 != ''
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@12982aa77b9fc0579b448907beb42d3d125c80cd
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-live.yml@9eacf3d9cd199640373cc636b857a7d41687bf97
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_live7 }}
       date: ${{ needs.prepare.outputs.wake_date }}
       first: 7
+    secrets: inherit
+  wakamatsu_result_recovery:
+    needs: prepare
+    if: needs.prepare.outputs.waka_sweep != ''
+    permissions:
+      contents: read
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-wakamatsu-result-recovery.yml@9eacf3d9cd199640373cc636b857a7d41687bf97
+    with:
+      shadow_sha: ${{ needs.prepare.outputs.waka_sweep }}
+      date: ${{ needs.prepare.outputs.wake_date }}
     secrets: inherit
