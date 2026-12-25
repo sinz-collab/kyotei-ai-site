@@ -8,7 +8,7 @@
  function valid(d,e,morning){
    if(!d||!e||d.schema!==1||d.status!=="verified_engine_diagnostic"||d.diagnostic_only!==true||d.publishable!==false||d.venue!=="omura"||d.date!==e.date||d.race!==e.race_no||d.engine_commit!==pin||typeof morning!=="string"||!/^[a-f0-9]{40}$/.test(morning)||d.morning_commit!==morning||!hex(d.evidence_sha256)||d.evidence_sha256!==e.content_sha256||d.deadline!==e.deadline||d.source_fetched_at!==e.fetched_at)return false;
    const cutoff=Date.parse(d.date+"T"+d.deadline+":00+09:00"),fetched=Date.parse(d.source_fetched_at),prepared=Date.parse(d.prepared_at);
-   return [cutoff,fetched,prepared].every(Number.isFinite)&&fetched<=prepared&&prepared<cutoff&&prepared<=Date.now()&&["win","second","third"].every(k=>map(d[k]))&&["S","A","B"].includes(d.sab)&&pct(d.head_fly)&&pct(d.complete_fly)&&d.complete_fly<=d.head_fly&&tickets(d.normal)&&tickets(d.fly)&&d.trifecta_count===120&&Array.isArray(d.missing)&&d.missing.every(x=>typeof x==="string");
+   return [cutoff,fetched,prepared].every(Number.isFinite)&&fetched<=prepared&&prepared<cutoff&&prepared<=Date.now()&&["win","second","third"].every(k=>map(d[k]))&&["S","A","B","見"].includes(d.sab)&&pct(d.head_fly)&&pct(d.complete_fly)&&d.complete_fly<=d.head_fly&&tickets(d.normal)&&tickets(d.fly)&&d.trifecta_count===120&&Array.isArray(d.missing)&&d.missing.every(x=>typeof x==="string");
  }
  const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
  const format=n=>pct(n)?n.toFixed(2)+"%":"—";

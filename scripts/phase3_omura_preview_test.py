@@ -24,6 +24,12 @@ class PreviewTest(unittest.TestCase):
         self.assertEqual(len(out["normal"]),10)
         self.assertEqual(len(out["fly"]),10)
         self.assertFalse(out["publishable"])
+    def test_preserve_engine_pass_grade(self):
+        d,t=self.fixture()
+        d["prediction"]["predictionFinal"]["sab"]="見"
+        self.assertEqual(prepare(d,t)["sab"],"見")
+        d["prediction"]["predictionFinal"]["sab"]="unknown"
+        with self.assertRaises(ValueError):prepare(d,t)
     def test_refuse(self):
         d,t=self.fixture()
         with self.assertRaises(ValueError):

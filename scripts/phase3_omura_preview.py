@@ -72,7 +72,7 @@ def prepare(d, now):
         need(set(p)==set("123456") and all(probability(v) for v in p.values()) and 99<=sum(p.values())<=101, "incomplete probability map")
         maps[field]=p
     sab=f["sab"]
-    need(sab in ("S","A","B"), "SAB invalid")
+    need(sab in ("S","A","B","見"), "SAB invalid")
     normal=ticket_rows(f["tickets"])
     fly=ticket_rows(f["flyPrediction"]["tickets"])
     attack=f["omuraAttack"]

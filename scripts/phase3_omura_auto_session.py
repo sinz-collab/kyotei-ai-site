@@ -68,6 +68,10 @@ def emit(state, race, **fields):
     print(json.dumps({"state": state, "race": race, **fields}, ensure_ascii=False), flush=True)
 
 
+class OtherGrade(Exception):
+    """A concurrent legacy session owns grades other than the repair target."""
+
+
 def run_race(date, race, morning_cutoff, *, clock, sleep, source, preview, generate, interval=15):
     """Return one terminal outcome; do not block later races on a failed capture."""
     attempts = {}
@@ -92,6 +96,9 @@ def run_race(date, race, morning_cutoff, *, clock, sleep, source, preview, gener
                     need(preview_identity(p, date, race, sha), "preview readback mismatch")
                     emit("verified_preview", race, attempts=attempts[sha])
                     return True
+        except OtherGrade:
+            emit("legacy_session_grade", race)
+            return True
         except Exception as e:
             # Reader/network errors are retryable; never reveal auth or response bodies.
             emit("retry", race, reason=str(e)[:160])
@@ -107,6 +114,7 @@ def main():
     p.add_argument("--first", type=int, required=True)
     p.add_argument("--last", type=int, required=True)
     p.add_argument("--engine-root", type=Path, required=True)
+    p.add_argument("--only-grade", choices=["見"], help="Repair only engine pass grades rejected by the legacy runner")
     a = p.parse_args()
     need(1 <= a.first <= a.last <= 12, "invalid race range")
     root = Path(__file__).resolve().parents[1]
@@ -153,6 +161,8 @@ def main():
                             "--diagnostic-output", str(artifact)], check=True, timeout=budget, cwd=root)
             result = prepare(json.loads(artifact.read_text()), now())
             need(preview_identity(result,date,race,sha), "prepared preview identity")
+            if a.only_grade and result["sab"] != a.only_grade:
+                raise OtherGrade()
             key = f"phase3/preview-diagnostics/{date}/omura/{race:02d}/{sha}.json"
             payload = json.dumps(result,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
             # Avoid a new upload after cutoff, or within the final seconds of an uncertain upload.

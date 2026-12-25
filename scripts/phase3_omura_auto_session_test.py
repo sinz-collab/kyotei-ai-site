@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timedelta
-from phase3_omura_auto_session import JST, run_race, source_identity
+from phase3_omura_auto_session import JST, run_race, source_identity, OtherGrade
 
 DATE="2026-12-17"
 SHA="a"*64
@@ -63,6 +63,13 @@ class SessionTests(unittest.TestCase):
             self.now=CUTOFF-timedelta(seconds=45)
             self.assertFalse(self.run_one(source))
         self.assertEqual(self.generated,0)
+
+    def test_repair_other_grade_not_retried(self):
+        def skip(*_):
+            self.generated+=1
+            raise OtherGrade()
+        self.assertTrue(self.run_one(lambda _:self.e,generate=skip))
+        self.assertEqual(self.generated,1)
 
     def test_exhausted_retries(self):
         def fail(*_):

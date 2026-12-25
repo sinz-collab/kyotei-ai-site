@@ -17,3 +17,5 @@ console.log("Preview display guard, exact provenance and escaping PASS");
 
 const p=project(d);assert.deepEqual(p.win,d.win);assert.equal(p.sab,d.sab);assert.equal(p.ai.length,10);assert.equal(p.flyPrediction.tickets.length,10);assert.deepEqual(p.ai.map(t=>t.combo),d.normal.map(t=>t.combo));assert.deepEqual(p.flyPrediction.tickets.map(t=>t.combo),d.fly.map(t=>t.combo));assert.equal(p.omuraAttack,undefined);assert.equal(p.readability,undefined);assert.equal(p.top3[1],50);assert.ok(status(d).includes("本予想未切替"));assert.ok(status(d).includes("&lt;unsafe&gt;"));p.win[1]=0;assert.notEqual(d.win[1],0);
 console.log("Integrated projection exact tickets; no stale morning attack fields PASS");
+
+assert.equal(valid({...d,sab:"見"},e,morning),true);assert.equal(project({...d,sab:"見"}).sab,"見");assert.equal(valid({...d,sab:"unknown"},e,morning),false);

@@ -1,0 +1,47 @@
+name: Phase 3 Omura isolated pass-grade recovery
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['cloudflare-data/phase3-omura-grade-recovery.json']
+permissions:
+  contents: read
+concurrency:
+  group: phase3-omura-grade-recovery
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python scripts/phase3_omura_auto_session_test.py
+          python scripts/phase3_omura_preview_test.py
+          node omura-preview.test.mjs
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/omura
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Recover remaining pre-cutoff pass-grade diagnostics only
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          req=cloudflare-data/phase3-omura-grade-recovery.json
+          [[ "$(jq -er .date "$req")" == "$(TZ=Asia/Tokyo date +%F)" ]]
+          [[ "$(jq -er .scope "$req")" == "legacy_session_pass_grade_only" ]]
+          python scripts/phase3_omura_auto_session.py --first 3 --last 12 --engine-root current-engine --only-grade 見
