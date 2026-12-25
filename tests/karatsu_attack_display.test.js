@@ -14,7 +14,7 @@ assert.equal(JSON.stringify({payload,race}),before);
 const late=structuredClone(race);late.predictionFinal.liveInput.fetchedAt="2026-12-24T08:35:00+09:00";assert.equal(evaluate(payload,late).stage,"morning");
 const morning=structuredClone(race);delete morning.live;assert.equal(evaluate(payload,morning).stage,"morning");
 assert.equal(evaluate({...payload,venueId:"omura"},race),null);
-const missing=structuredClone(race);delete missing.racers[0].avg_st;delete missing.racers[0].recent_course_6m_by_course;assert.equal(evaluate(payload,missing),null);
+const missing=structuredClone(race);delete missing.racers[0].avg_st;delete missing.racers[0].recent_course_6m_by_course;assert.equal(evaluate(payload,missing).status,"partial");
 const source=fs.readFileSync("app.js","utf8");
 const start=source.indexOf("function renderAiAttackMap("),end=source.indexOf("function renderSlit(",start);
 const context={KaratsuAttackDisplay:{evaluate},currentPayload:payload,currentRaceNo:1,independentAttackDocs:new Map(),currentVenuePayloadFreshness:{...payload,races:[race]},race:()=>race,
@@ -83,7 +83,7 @@ assert.equal(evaluate(payload,five,lateDocs).withdrawnLane,null);
 const missingRunner=structuredClone(five);missingRunner.racers=missingRunner.racers.filter(r=>r.lane!==3);
 assert.equal(evaluate(payload,missingRunner,withdrawalDocs(3,[1,2,4,5,6])).withdrawnLane,3);
 const incomplete=structuredClone(five);delete incomplete.racers[0].nat_win;
-const incom=evaluate(payload,incomplete,withdrawalDocs(3,[1,2,4,5,6]));assert.equal(incom.status,"incomplete");assert.equal(incom.withdrawnLane,3);assert.equal(incom.entryOrder.at(-1),3);
+const incom=evaluate(payload,incomplete,withdrawalDocs(3,[1,2,4,5,6]));assert.equal(incom.status,"partial");assert.equal(incom.withdrawnLane,3);assert.equal(incom.entryOrder.at(-1),3);
 console.log("Five-boat withdrawal tests passed for lanes 1–6, changed entry, incomplete/late inputs, blank withdrawn row and 10 pairs");
 
 
@@ -164,7 +164,7 @@ if(process.env.TODA_ACTUAL_JSON){
  const dir=process.env.TODA_ACTUAL_LIVE_DIR;
  for(const r of p.races){
   const a=evaluate(p,r);
-  if([6,10].includes(r.race)){assert.equal(a,null);}else{assert.equal(a.boats.length,6);assert.equal(a.pairComparisonCount,15);}
+  assert.equal(a.boats.length,6);assert.equal(a.pairComparisonCount,15);
   if(dir&&r.race<=6){
    const docs=Object.fromEntries(["direct","exhibition","original_exhibition"].map(k=>[k,JSON.parse(fs.readFileSync(dir+"/"+String(r.race).padStart(2,"0")+"/"+k+".json","utf8"))]));
    const b=evaluate(p,r,docs);assert.equal(b.stage,"final");assert.equal(b.pairComparisonCount,15);
@@ -193,7 +193,7 @@ const fLate=structuredClone(fd);fLate.direct.fetched_at="2026-12-24T08:35:00+09:
 assert.equal(evaluate(fp,fr,fLate).stage,"morning");
 const fCross=structuredClone(fd);fCross.direct.venue="toda";assert.equal(evaluate(fp,fr,fCross).stage,"morning");
 const fPending=structuredClone(fd);fPending.exhibition.status="pending";assert.equal(evaluate(fp,fr,fPending).stage,"morning");
-const fMissing=structuredClone(fr);delete fMissing.racers[0].nat_win;assert.equal(evaluate(fp,fMissing,fd),null);
+const fMissing=structuredClone(fr);delete fMissing.racers[0].nat_win;assert.equal(evaluate(fp,fMissing,fd).status,"partial");
 for(const n of [1,2,3,4,5,6]){
  const docs=withdrawalDocs(n,changed.filter(l=>l!==n));for(const d of Object.values(docs))d.venue="fukuoka";
  const f=evaluate(fp,fr,docs);assert.equal(f.withdrawnLane,n);assert.equal(f.entryOrder.at(-1),n);assert.equal(f.pairComparisonCount,10);
@@ -209,13 +209,13 @@ if(process.env.FUKUOKA_ACTUAL_JSON){
  const dir=process.env.FUKUOKA_ACTUAL_LIVE_DIR;
  for(const r of p.races){
   const a=evaluate(p,r);
-  if([1,5].includes(r.race)){assert.equal(a,null);}else{assert.equal(a.boats.length,6);assert.equal(a.pairComparisonCount,15);}
+  assert.equal(a.boats.length,6);assert.equal(a.pairComparisonCount,15);
   if(dir){
    const docs=Object.fromEntries(["direct","exhibition","original_exhibition"].map(k=>[k,JSON.parse(fs.readFileSync(dir+"/"+String(r.race).padStart(2,"0")+"/"+k+".json","utf8"))]));
    const b=evaluate(p,r,docs);
-   if(r.race===1){assert.equal(b,null);continue;}
+   
    assert.equal(b.stage,"final");assert.equal(b.pairComparisonCount,15);assert.deepEqual(b.entryOrder,docs.direct.data.actual_entry);
-   assert(b.completeFlyProbability<=b.headFlyProbability);
+   if(b.status==="complete")assert(b.completeFlyProbability<=b.headFlyProbability);
   }
  }
  assert.equal(JSON.stringify(p),before);
@@ -238,7 +238,7 @@ const oLate=structuredClone(od);oLate.direct.fetched_at="2026-12-24T08:35:00+09:
 assert.equal(evaluate(op,or,oLate).stage,"morning");
 const oCross=structuredClone(od);oCross.direct.venue="toda";assert.equal(evaluate(op,or,oCross).stage,"morning");
 const oPending=structuredClone(od);oPending.exhibition.status="pending";assert.equal(evaluate(op,or,oPending).stage,"morning");
-const oMissing=structuredClone(or);delete oMissing.racers[0].nat_win;assert.equal(evaluate(op,oMissing,od),null);
+const oMissing=structuredClone(or);delete oMissing.racers[0].nat_win;assert.equal(evaluate(op,oMissing,od).status,"partial");
 for(const n of [1,2,3,4,5,6]){
  const docs=withdrawalDocs(n,changed.filter(l=>l!==n));for(const d of Object.values(docs))d.venue="tokoname";
  const f=evaluate(op,or,docs);assert.equal(f.withdrawnLane,n);assert.equal(f.entryOrder.at(-1),n);assert.equal(f.pairComparisonCount,10);
@@ -254,15 +254,58 @@ if(process.env.TOKONAME_ACTUAL_JSON){
  const dir=process.env.TOKONAME_ACTUAL_LIVE_DIR;
  for(const r of p.races){
   const a=evaluate(p,r);
-  if([1,4,5,9].includes(r.race)){assert.equal(a,null);}else{assert.equal(a.boats.length,6);assert.equal(a.pairComparisonCount,15);}
+  assert.equal(a.boats.length,6);assert.equal(a.pairComparisonCount,15);
   if(dir&&r.race<=2){
    const docs=Object.fromEntries(["direct","exhibition","original_exhibition"].map(k=>[k,JSON.parse(fs.readFileSync(dir+"/"+String(r.race).padStart(2,"0")+"/"+k+".json","utf8"))]));
    const b=evaluate(p,r,docs);
    assert.equal(b.stage,"final");assert.equal(b.pairComparisonCount,15);assert.deepEqual(b.entryOrder,docs.direct.data.actual_entry);
-   assert(b.completeFlyProbability<=b.headFlyProbability);
+   if(b.status==="complete")assert(b.completeFlyProbability<=b.headFlyProbability);
    if(r.race===1)assert.deepEqual(b.entryOrder,[1,2,3,5,6,4]);
   }
  }
  assert.equal(JSON.stringify(p),before);
 }
 console.log("Tokoname actual morning/LIVE, changed entry, weather, cutoff, withdrawal and isolation tests passed");
+
+
+
+// Partial scores: preserve each independently calculable metric, never use
+// existing fly probabilities as a replacement, and keep confirmed withdrawal.
+for(const venue of ["karatsu","kiryu","toda","fukuoka","tokoname"]){
+ const p={...payload,venueId:venue},r=structuredClone(five);
+ const docs=structuredClone(od);for(const d of Object.values(docs))d.venue=venue;
+ const missingBoat=r.racers[5];
+ missingBoat.avg_st="-";missingBoat.recent_course_6m_by_course={};
+ missingBoat.official_course_st_3m={course:6,average_st:.33,starts:18};
+ // Use identity entry for this fixture.
+ docs.direct.data.actual_entry=[1,2,3,4,5,6];
+ docs.exhibition.data.entries.forEach(e=>e.exhibition_course=e.lane);
+ const before=JSON.stringify({r,docs}),a=evaluate(p,r,docs);
+ assert.equal(a.status,"partial");assert.equal(a.boats.length,6);assert.equal(a.withdrawnLane,null);
+ const b=a.boats.find(b=>b.lane===6);
+ assert(Number.isFinite(b.stFusion.fusedSt));assert.equal(b.attack,null);assert.equal(b.wall,null);assert(b.motorPower.available);
+ assert.equal(a.headFlyProbability,null);assert.equal(a.completeFlyProbability,null);
+ assert.equal(a.primaryAttacker,null);assert.equal(a.linkedAttacker,null);
+ assert(Number.isFinite(a.lane1Defense));assert.equal(a.lane1Survival,null);
+ assert.equal(a.pairComparisons.filter(p=>p.outsideAdvantage!==null).length,10);
+ assert.equal(a.pairComparisonCount,15);assert.equal(JSON.stringify({r,docs}),before);
+ context.currentPayload=p;context.currentVenuePayloadFreshness={...p,races:[r]};context.independentAttackDocs=new Map([[p.date+":"+venue+":1",docs]]);
+ const h=context.render({lane1FlyProbability:99});
+ assert(h.includes("一部データ未取得"));assert(h.includes("頭飛び確率 <b>未取得"));assert(h.includes("完全飛び確率 <b>未取得"));assert(!h.includes("99.0%"));assert(!h.includes("attack-map-row withdrawn"));
+ assert.equal((h.match(/class="attack-map-row/g)||[]).length,6);
+ assert(h.includes("外優位 未取得"));
+ const missingSt=structuredClone(r);
+ delete missingSt.racers[5].official_course_st_3m;delete missingSt.racers[5].season_groups;
+ const noSt=evaluate(p,missingSt,docs).boats.find(b=>b.lane===6);
+ assert.equal(noSt.stFusion.fusedSt,null);assert.equal(noSt.attack,null);assert.equal(noSt.wall,null);
+ const missingMotor=structuredClone(r);delete missingMotor.racers[5].motor_2;delete missingMotor.racers[5].motor_3;
+ assert.equal(evaluate(p,missingMotor,docs).boats.find(b=>b.lane===6).motorPower.available,false);
+ // With only technique absent, the wall and ST remain available.
+ const techniqueOnly=structuredClone(five);
+ for(const k of ["boaters_makuri_rate","boaters_makuri_sashi_rate"])delete techniqueOnly.racers[5][k];
+ const course6=techniqueOnly.racers[5].recent_course_6m_by_course[6];
+ course6.starts=0;
+ const t=evaluate(p,techniqueOnly,docs).boats.find(b=>b.lane===6);
+ assert.equal(t.attack,null);assert(Number.isFinite(t.wall));
+}
+console.log("Partial data tests passed across all five independent venues");

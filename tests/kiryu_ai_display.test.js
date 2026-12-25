@@ -17,7 +17,7 @@ assert.match(app, /kiryuPreFly\.tickets\.map/);
 assert.match(app, /combo: firstValue\(ticket\?\.combo, ticket\?\.combination/);
 assert.match(app, /isKiryuFly && Array\.isArray\(dedicatedFly\?\.tickets\)/);
 assert.match(app, /dedicatedTicketSets\.fly = dedicatedFly\.tickets/);
-assert.match(index, /app\.js\?v=20261225-tokoname-attack-display/);
+assert.match(index, /app\.js\?v=20261225-partial-attack-display/);
 
 const context={console}; vm.createContext(context);
 vm.runInContext(scores+'\nglobalThis.scoresRowForTest=scoresRow;',context);
@@ -25,6 +25,7 @@ const prediction={predictionStage:'live',tickets:[{combination:'1-2-3'}],lane1Fl
 const row=context.scoresRowForTest(1,{predictionFinal:prediction},prediction,{status:'complete',order:'2-1-3',payout3t:'1230'},'kiryu');
 assert.equal(row.hitType,'fly'); assert.equal(row.flyRate,52.1);
 console.log('Kiryu desktop/mobile shared UI and scores contract passed');
+
 
 
 
