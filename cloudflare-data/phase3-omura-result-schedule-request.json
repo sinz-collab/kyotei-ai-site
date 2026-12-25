@@ -1,5 +1,6 @@
 {
   "date": "2026-12-25",
   "venue": "omura",
-  "scope": "shadow_result_only"
+  "scope": "shadow_result_only",
+  "repair": "official_missing_lower_times_and_capsizes"
 }

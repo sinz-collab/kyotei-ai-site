@@ -15,11 +15,14 @@ export function parseResultPage(html,date,race,ids){
  const finish=rows(table(html,"tbl_race"));
  if(finish.length!==7||finish[0].map(plain).join("|")!=="着|枠|選手名|コース|ST|タイム")throw Error("finish_layout");
  const entries=finish.slice(1).map((r,i)=>{
-   if(r.length!==6||Number(plain(r[0]))!==i+1)throw Error("irregular_finish");
+   if(r.length!==6)throw Error("irregular_finish");
+   const placeText=plain(r[0]),place=placeText==="転"&&i>=3?"転":Number(placeText);
+   if(place!==i+1&&place!=="転")throw Error("irregular_finish");
    const l=lane(r[1]),p=Number(r[2].match(/toban=(\d{4})/i)?.[1]),c=Number(plain(r[3])),st=plain(r[4]),time=plain(r[5]);
-   if(ids[String(l)]!==p||!/^\.?\d{2}$|^0\.\d{2}$/.test(st)||!/^\d+'\d{2}"\d$/.test(time))throw Error("result_identity_or_ST");
-   return {place:i+1,lane:l,player_id:p,course:c,start_raw:st,race_time:time};
+   if(ids[String(l)]!==p||!/^\.?\d{2}$|^0\.\d{2}$/.test(st)||(!/^\d+'\d{2}"\d$/.test(time)&&!(i>=3&&time===""))||(place==="転"&&time!==""))throw Error("result_identity_or_ST");
+   return {place,lane:l,player_id:p,course:c,start_raw:st,race_time:time};
  });
+ if(entries.some((x,i)=>i>0&&entries[i-1].place==="転"&&x.place!=="転"))throw Error("finish_order");
  if(!six(entries.map(x=>x.lane))||!six(entries.map(x=>x.course)))throw Error("six_entries");
  const payouts=rows(table(html,"tbl_harai"));
  const k=payouts.filter(r=>plain(r[0])==="決まり手");
@@ -32,7 +35,7 @@ export function parseResultPage(html,date,race,ids){
  if(payoutSum.length!==1){throw Error("payout_summary");}
  const ix=payoutSum[0].findIndex(c=>plain(c)==="3連勝単式");
  if(yen(plain(payoutSum[0][ix+2]))!==payout3t||[...payoutSum[0][ix+1].matchAll(/\/images\/common\/s([1-6])\.gif/gi)].map(m=>Number(m[1])).join("-")!==order.join("-"))throw Error("payout_summary_mismatch");
- // Only ordinary six-finisher, single-trifecta, no-refund cases are admitted.
+ // Admit verified non-refund results including official trailing capsizes and missing lower-place times.
  const refundIndex=detail.findIndex(r=>r.some(c=>plain(c)==="返還"));
  if(refundIndex<0||!detail[refundIndex+1]||plain(detail[refundIndex+1].at(-1))!=="")throw Error("refund_unverified");
  const index=detail.indexOf(row);if(!detail[index+1]||plain(detail[index+1][0])!==""||plain(detail[index+1][1])!=="")throw Error("multiple_payouts");

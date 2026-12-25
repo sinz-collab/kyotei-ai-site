@@ -21,3 +21,14 @@ const storedKey=[...map.keys()][0],storedText=map.get(storedKey);const bucket={l
 assert.equal((await readEvidence(new Request(url),{SHADOW:bucket},{clock})).status,200);
 assert.equal((await readEvidence(new Request(url),{SHADOW:{...bucket,get:async()=>({size:storedText.length,uploaded:clock(),json:async()=>({...JSON.parse(storedText),payout3t:999})})}},{clock})).status,503);
 console.log("Independent result reader and tamper rejection PASS");
+
+// Official Omura 2026-12-25 patterns: 5/6 lower-place times blank; trailing capsizes.
+const noTime=html.replaceAll(tr([5,img(5),'<a href="?toban='+ids[5]+'">選手</a>',5,".13","1\x2748\"2"]),tr([5,img(5),'<a href="?toban='+ids[5]+'">選手</a>',5,".13",""])).replaceAll(tr([6,img(6),'<a href="?toban='+ids[6]+'">選手</a>',6,".13","1\x2748\"2"]),tr([6,img(6),'<a href="?toban='+ids[6]+'">選手</a>',6,".13",""]));
+assert.equal(parseResultPage(noTime,date,1,ids).entries[4].race_time,"");
+const capsized=noTime.replace(tr([5,img(5),'<a href="?toban='+ids[5]+'">選手</a>',5,".13",""]),tr(["転",img(5),'<a href="?toban='+ids[5]+'">選手</a>',5,".13",""])).replace(tr([6,img(6),'<a href="?toban='+ids[6]+'">選手</a>',6,".13",""]),tr(["転",img(6),'<a href="?toban='+ids[6]+'">選手</a>',6,".13",""]));
+assert.equal(parseResultPage(capsized,date,1,ids).entries[4].place,"転");
+assert.throws(()=>parseResultPage(capsized.replace("<td>1</td><td>","<td>転</td><td>"),date,1,ids));
+const irregular=await (await captureResult(req(),env,{clock,fetcher:async()=>new Response(capsized)})).json();assert.equal(irregular.state,"stored_result");
+const key2=irregular.key,raw2=map.get(key2),b2={list:async()=>({objects:[{key:key2,uploaded:clock()}]}),get:async()=>({size:raw2.length,uploaded:clock(),json:async()=>JSON.parse(raw2)})};
+assert.equal((await readEvidence(new Request(url),{SHADOW:b2},{clock})).status,200);
+console.log("Verified lower missing times and trailing capsizes PASS");

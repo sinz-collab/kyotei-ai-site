@@ -76,7 +76,7 @@ async function readResult(url,env,date,race,clock){
   const fetchMs=Date.parse(fetched_at),cutoff=Date.parse(date+"T"+d.deadline+":00+09:00"),stored=new Date(obj.uploaded).getTime();
   if(d.schema!==1||d.venue!=="omura"||d.date!==date||d.race!==Number(race)||d.origin!=="official_venue_result"||d.prediction_input!==false||!/^[a-f0-9]{40}$/.test(d.morning_commit)||!objects[0].key.endsWith("/"+content_sha256+".json")||await hash(JSON.stringify(body))!==content_sha256||
     source!=="https://omurakyotei.jp/yosou/sp/result/?day="+date.replaceAll("-","")+"&race="+race||![fetchMs,cutoff,stored].every(Number.isFinite)||fetchMs<cutoff+9*60000||fetchMs>stored||stored>clock().getTime()||
-    !Array.isArray(d.entries)||!six(d.entries.map(x=>x.lane))||!six(d.entries.map(x=>x.course))||d.entries.some((x,i)=>x.place!==i+1||!Number.isInteger(x.player_id)||x.player_id<1000||x.player_id>9999||typeof x.start_raw!=="string")||new Set(d.entries.map(x=>x.player_id)).size!==6||
+    !Array.isArray(d.entries)||!six(d.entries.map(x=>x.lane))||!six(d.entries.map(x=>x.course))||d.entries.some((x,i)=>(x.place!==i+1&&!(i>=3&&x.place==="転"))||(i>0&&d.entries[i-1].place==="転"&&x.place!=="転")||!Number.isInteger(x.player_id)||x.player_id<1000||x.player_id>9999||typeof x.start_raw!=="string")||new Set(d.entries.map(x=>x.player_id)).size!==6||
     !Array.isArray(d.order)||d.order.join(",")!==d.entries.slice(0,3).map(x=>x.lane).join(",")||!Number.isSafeInteger(d.payout3t)||d.payout3t<=0||!Number.isInteger(d.popularity3t)||d.popularity3t<1||d.popularity3t>120||!["逃げ","差し","まくり","まくり差し","抜き","恵まれ"].includes(d.kimarite))throw Error("result_integrity");
   return json(d);
  }catch{return json({error:"result_unverified"},503);}
