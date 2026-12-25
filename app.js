@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261225-tokoname-attack-display";
+const SITE_BUILD = "20261225-partial-attack-display";
 
 let manifest = null;
 let currentPayload = null;
@@ -2171,7 +2171,7 @@ function attackMapMetric(label, value, shield = false) {
 function motorPowerBadge(motorPower) {
   const grade = String(motorPower?.grade || "").toUpperCase();
   const family = /^[SABC]/.test(grade) ? grade[0].toLowerCase() : "unknown";
-  const label = grade || "算出不能";
+  const label = grade || (motorPower?.available === false ? "未取得" : "算出不能");
   const title = motorPower?.available === true && Number.isFinite(Number(motorPower?.score))
     ? `機力 ${label}（絶対スコア ${Number(motorPower.score).toFixed(1)}）`
     : "機力 算出不能";
@@ -2241,11 +2241,11 @@ function renderAiAttackMap(prediction) {
   const modelStatus = venue === "wakamatsu"
     ? (isRc1 ? "RC1使用中" : (wakamatsuDisplay ? "朝予想（機力は朝データ評価）" : `旧モデル使用中：${safe(prediction.lane1FlyProbabilityReason || comparison?.reason || "朝予想はRC1適用対象外")}`))
     : (independent ? `${independentVenueName} 独立評価（${independent.stage === "final" ? "直前" : "朝"}・${independent.withdrawnLane ? "5艇立て・" : ""}未検証係数・表示のみ）` : "大村 独立評価（直前補正係数は未検証・表示のみ）");
-  const summary = independent?.status === "incomplete" ? "欠場確認済み。出走艇の評価データ不足のため未算出。" : attack
+  const summary = independent?.status === "partial" ? `一部データ未取得。算出可能な項目のみ表示しています。主攻め・連動・飛び確率は未算出。${independent.withdrawnLane === 1 ? "1号艇欠場のため防御・残存は対象外。" : `1号艇の防御 ${safe(attack.lane1Defense, "未取得")}／残存 未取得。`}` : independent?.status === "incomplete" ? "欠場確認済み。出走艇の評価データ不足のため未算出。" : attack
     ? `${primary ? `${primary}号艇が主攻め` : "主攻め未取得"}${linked ? `、${linked}号艇が連動` : ""}。${independent?.withdrawnLane === 1 ? "1号艇欠場のため飛び確率・防御・残存は対象外。" : `1号艇の防御 ${safe(attack.lane1Defense)}／残存 ${safe(attack.lane1Survival)}。`}`
     : "攻防評価は未取得です。";
   const pairRows = Array.isArray(attack?.pairComparisons)
-    ? attack.pairComparisons.map((pair) => `<li>${safe(pair.insideLane)}号艇 対 ${safe(pair.outsideLane)}号艇：外優位 ${safe(pair.outsideAdvantage)}</li>`).join("")
+    ? attack.pairComparisons.map((pair) => `<li>${safe(pair.insideLane)}号艇 対 ${safe(pair.outsideLane)}号艇：外優位 ${safe(pair.outsideAdvantage, "未取得")}</li>`).join("")
     : "";
   const pairCount = attack?.pairComparisonCount ?? comparison?.pairComparisonCount;
 
@@ -2254,7 +2254,7 @@ function renderAiAttackMap(prediction) {
     <div class="attack-map-subtitle">展示進入順・予測ST・攻撃／壁評価を統合表示</div>
     <div class="attack-map-model"><b>${safe(modelStatus)}</b><span>モデル ${safe(model)}</span></div>
     <div class="attack-map-probabilities">
-      <span>頭飛び確率 <b>${independent?.withdrawnLane === 1 ? "対象外" : independent?.status === "incomplete" ? "未取得" : pct1(headFly)}</b></span>
+      <span>頭飛び確率 <b>${independent?.withdrawnLane === 1 ? "対象外" : independent && !Number.isFinite(attackMapNumber(headFly)) ? "未取得" : pct1(headFly)}</b></span>
       <span>完全飛び確率 <b>${independent?.withdrawnLane === 1 ? "対象外" : Number.isFinite(attackMapNumber(completeFly)) ? pct1(completeFly) : "未取得"}</b></span>
       <span>主攻め艇 <b>${primary ? `${primary}号艇` : "未取得"}</b></span>
       <span>連動攻め艇 <b>${linked ? `${linked}号艇` : independent?.status === "complete" ? "該当なし" : "未取得"}</b></span>
@@ -3268,6 +3268,7 @@ document.addEventListener?.("visibilitychange", () => {
 });
 
 init();
+
 
 
 
