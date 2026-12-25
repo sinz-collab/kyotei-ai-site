@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261225-partial-attack-display";
+const SITE_BUILD = "20261225-omura-partial-exhibition";
 
 let manifest = null;
 let currentPayload = null;
@@ -393,6 +393,17 @@ function completeSixLaneRows(document, key) {
 }
 
 function completeOriginalExhibitionRows(document) {
+  // Omura stabilization-board races can legitimately omit all lap times.
+  // Keep the six measured straight/turn rows without marking missing times complete.
+  if (currentVenueSlug === "omura") {
+    if (!validLiveDocument(document, "original_exhibition")) return null;
+    const rows = document.data.entries;
+    const lanes = rows.map((row) => Number(row?.lane));
+    return rows.length === 6 && new Set(lanes).size === 6
+      && lanes.every((laneNo) => Number.isInteger(laneNo) && laneNo >= 1 && laneNo <= 6)
+      && rows.every((row) => ["turn_time", "straight_time"]
+        .every((key) => positiveNumber(row[key]) !== null)) ? rows : null;
+  }
   if (["biwako", "kiryu", "naruto"].includes(currentVenueSlug)
       && ["partial", "complete"].includes(document?.status)) {
     const candidate = Array.isArray(document?.data?.entries) ? document.data.entries : [];
@@ -416,6 +427,13 @@ function completeOriginalExhibitionRows(document) {
 }
 
 function hasDisplayableOriginalExhibition(original, available, embeddedOriginal) {
+  if (currentVenueSlug === "omura") {
+    return available === true && [1, 2, 3, 4, 5, 6].every((laneNo) => {
+      const row = original[String(laneNo)] || original[laneNo] || {};
+      return [row.turn ?? row.turn_time, row.line ?? row.straight ?? row.straight_time]
+        .every((value) => positiveNumber(value) !== null);
+    });
+  }
   if (["biwako", "kiryu", "naruto"].includes(currentVenueSlug)) {
     return available === true && [1, 2, 3, 4, 5, 6].some((laneNo) => {
       const row = original[String(laneNo)] || original[laneNo] || {};
@@ -715,6 +733,7 @@ function mergeOriginalExhibitionRows(existingOriginal, originalEntries, exhibiti
   const exhibitionByLane = Object.fromEntries((exhibitionEntries || []).map((row) => [String(row.lane), row]));
   const merged = {};
   const isKiryu = currentVenueSlug === "kiryu";
+  const isOmura = currentVenueSlug === "omura";
 
   for (let laneNo = 1; laneNo <= 6; laneNo += 1) {
     const key = String(laneNo);
@@ -727,7 +746,7 @@ function mergeOriginalExhibitionRows(existingOriginal, originalEntries, exhibiti
       ?? exhibitionTimeReader(previous);
     const firstMetric = isKiryu
       ? firstValue(original.half_lap_time, previous.halfLap, previous.half_lap_time)
-      : (currentVenueSlug === "naruto" ? original.lap_time : firstValue(original.lap_time, previous.lap));
+      : ((currentVenueSlug === "naruto" || isOmura) ? original.lap_time : firstValue(original.lap_time, previous.lap));
     const lapNumber = positiveNumber(firstMetric);
     const sourceSum = positiveNumber(original.sum);
     const calculatedSum = lapNumber !== null && exhibitionTime !== null
@@ -735,7 +754,9 @@ function mergeOriginalExhibitionRows(existingOriginal, originalEntries, exhibiti
         ? lapNumber + exhibitionTime
         : Math.round((lapNumber + exhibitionTime) * 100) / 100)
       : null;
-    const sum = isKiryu
+    const sum = isOmura && lapNumber === null
+      ? null
+      : isKiryu
       ? calculatedSum
       : (sourceSum !== null
         ? sourceSum
@@ -743,6 +764,7 @@ function mergeOriginalExhibitionRows(existingOriginal, originalEntries, exhibiti
     merged[key] = {
       ...previous,
       ...(isKiryu ? { halfLap: firstMetric } : { lap: firstMetric }),
+      ...(isOmura ? { lap_time: firstMetric ?? null } : {}),
       turn: firstValue(original.turn_time, previous.turn),
       line: firstValue(original.straight_time, previous.line, previous.straight),
       exhibition_time: exhibitionTime,
@@ -756,8 +778,14 @@ function mergeOriginalExhibitionRows(existingOriginal, originalEntries, exhibiti
   const validSums = Object.values(merged)
     .map((row) => positiveNumber(row.sum))
     .filter((value) => value !== null);
-  if (isKiryu && validSums.length !== 6) {
-    for (const row of Object.values(merged)) row.sum_diff = null;
+  if ((isKiryu || isOmura) && validSums.length !== 6) {
+    for (const row of Object.values(merged)) {
+      row.sum_diff = null;
+      if (isOmura) {
+        row.sum_difference = null;
+        row.diff = null;
+      }
+    }
   } else if (validSums.length) {
     const average = validSums.reduce((total, value) => total + value, 0) / validSums.length;
     for (const row of Object.values(merged)) {
@@ -2063,7 +2091,8 @@ function realtimeCourse(row, fallback) {
 }
 
 function valueRankClass(map, laneNo, key, lowerBetter = true) {
-  const arr = [1,2,3,4,5,6].map((n) => [n, num(map[n]?.[key], NaN)]).filter((x) => Number.isFinite(x[1]));
+  const arr = [1,2,3,4,5,6].map((n) => [n, currentVenueSlug === "omura" && ["lap", "lap_time", "sum"].includes(key)
+    ? (positiveNumber(map[n]?.[key]) ?? NaN) : num(map[n]?.[key], NaN)]).filter((x) => Number.isFinite(x[1]));
   arr.sort((a, b) => lowerBetter ? a[1] - b[1] : b[1] - a[1]);
   const rank = arr.findIndex((x) => x[0] === Number(laneNo)) + 1;
   return rank === 1 ? "rank1" : rank === 2 ? "rank2" : "";
