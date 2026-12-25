@@ -150,13 +150,13 @@
     for(const r of racers){
       const lane=Number(r.lane), entryCourse=order.indexOf(lane)+1, st=meeting(r,entryCourse,day,raceNo);
       const c={nationalAbility:rate(r.nat_win,3,8),grade:GRADE[r.class||r.grade]??null,courseAptitude:aptitude(r,entryCourse),technique:technique(r,entryCourse),start:validSt(st.fusedSt)?clamp(50+(.17-st.fusedSt)*300):null,meetingForm:st.formScore,motor:motor(r)};
-      // Do not show a complete evaluation if a fundamental input is unavailable.
-      if(c.nationalAbility===null||c.grade===null||c.courseAptitude===null||c.technique===null||c.start===null||c.motor===null)return unavailable();
-      const attack=round(weight([[c.nationalAbility,.18],[c.grade,.10],[c.courseAptitude,.16],[c.technique,.19],[c.start,.17],[c.meetingForm,.08],[c.motor,.12]]));
-      const wall=round(weight([[c.start,.30],[c.nationalAbility,.20],[c.grade,.12],[c.courseAptitude,.16],[c.meetingForm,.10],[c.motor,.12]]));
-      components[lane]=Object.fromEntries(Object.entries(c).map(([k,v])=>[k,round(v??N)]));
+      // Missing components must not become neutral scores or hide other boats.
+      const scoreWhenKnown=parts=>parts.every(([v])=>v!==null)?round(weight(parts)):null;
+      const attack=scoreWhenKnown([[c.nationalAbility,.18],[c.grade,.10],[c.courseAptitude,.16],[c.technique,.19],[c.start,.17],[c.meetingForm,.08],[c.motor,.12]]);
+      const wall=scoreWhenKnown([[c.start,.30],[c.nationalAbility,.20],[c.grade,.12],[c.courseAptitude,.16],[c.meetingForm,.10],[c.motor,.12]]);
+      components[lane]=Object.fromEntries(Object.entries(c).map(([k,v])=>[k,v===null?null:round(v)]));
       const score=components[lane].motor;
-      boats[lane]={lane,entryCourse,stFusion:{fusedSt:st.fusedSt},attack,wall,motorPower:{available:true,score,grade:RANKS.find(([threshold])=>score>=threshold)?.[1],source:venue+"_omura_independent_port"}};
+      boats[lane]={lane,entryCourse,stFusion:{fusedSt:validSt(st.fusedSt)?st.fusedSt:null},attack,wall,motorPower:score===null?{available:false,score:null,grade:null}:{available:true,score,grade:RANKS.find(([threshold])=>score>=threshold)?.[1],source:venue+"_omura_independent_port"}};
     }
     if(final){
       const ex=entryMap(live.exhibition?.entries), orig=entryMap((live.original_exhibition||live.original)?.entries);
@@ -164,19 +164,22 @@
       const w=live.weather||live.direct||{}, env=clamp((num(w.wind_speed,0)-3)*4+(num(w.wave_height,0)-3)*2,0,24);
       for(const b of Object.values(boats)){
         const l=b.lane, shown=num(ex[l]?.start_time), fused=b.stFusion.fusedSt;
-        const ss=shown===null||shown<-.2||shown>.4?N:clamp(N+(fused-shown)*220);
+        const ss=fused===null||shown===null||shown<-.2||shown>.4?N:clamp(N+(fused-shown)*220);
         const composite=weight([[ss,.28],[straight[l],.24],[turn[l],.20],[lap[l],.18],[exhibition[l],.10]]);
         const delta=round(clamp((composite-N)*.12+(b.entryCourse>=3?env*.08:b.entryCourse===1?-env*.08:0),-8,8));
-        b.attack=round(clamp(b.attack+delta));b.wall=round(clamp(b.wall+delta*.55));
+        if(b.attack!==null)b.attack=round(clamp(b.attack+delta));if(b.wall!==null)b.wall=round(clamp(b.wall+delta*.55));
       }
     }
     const pairs=[];
     for(let i=0;i<order.length;i++)for(let j=i+1;j<order.length;j++){
-      const insideLane=order[i],outsideLane=order[j],edge=boats[outsideLane].attack-boats[insideLane].wall;
-      pairs.push({insideLane,insideCourse:i+1,outsideLane,outsideCourse:j+1,attackWallEdge:round(edge),outsideAdvantage:round(sigmoid(edge/12)*100)});
+      const insideLane=order[i],outsideLane=order[j];
+      const a=boats[outsideLane].attack,w=boats[insideLane].wall;
+      const edge=a===null||w===null?null:a-w;
+      pairs.push({insideLane,insideCourse:i+1,outsideLane,outsideCourse:j+1,attackWallEdge:edge===null?null:round(edge),outsideAdvantage:edge===null?null:round(sigmoid(edge/12)*100)});
     }
+    const partial=Object.values(boats).some(b=>b.attack===null||b.wall===null);
     const candidates=[];
-    for(const lane of order){
+    if(!partial)for(const lane of order){
       if(lane===1||(withdrawnLane===1&&boats[lane].entryCourse===1))continue;
       const b=boats[lane],c=components[lane],idx=b.entryCourse-1;
       const breakthrough=mean(order.slice(0,idx).map(l=>sigmoid((b.attack-boats[l].wall)/12)*100));
@@ -187,21 +190,24 @@
       candidates.push([strength,lane]);
     }
     candidates.sort((a,b)=>b[0]-a[0]||b[1]-a[1]);
-    const primary=boats[candidates[0][1]],c=components[1],r=racers.find(r=>Number(r.lane)===1);
+    const primary=candidates.length?boats[candidates[0][1]]:null,c=components[1],r=racers.find(r=>Number(r.lane)===1);
     let defense=null,survival=null,head=null,complete=null;
-    if(withdrawnLane!==1){
+    if(withdrawnLane!==1&&[c.nationalAbility,c.grade,c.courseAptitude,c.start,c.motor].every(v=>v!==null)&&(!partial||num(r.boaters_escape_rate)!==null)){
     const vulnerability=mean([num(r.boaters_sashare_rate,20)||20,num(r.boaters_makurare_rate,15)||15,num(r.boaters_makurare_zashi_rate,15)||15]);
     defense=clamp(weight([[c.nationalAbility,.16],[c.grade,.10],[c.courseAptitude,.18],[c.start,.17],[rate(r.boaters_escape_rate,30,75),.17],[c.meetingForm,.10],[c.motor,.12]])-Math.max(0,vulnerability-20)*.35);
+    if(primary){
     const wallChain=mean(order.slice(1,primary.entryCourse-1).map(l=>boats[l].wall));
     survival=weight([[defense,.70],[wallChain,.30]]); const pressure=primary.candidateStrength;
     head=sigmoid(-.90+(pressure-defense)/18+(N-wallChain)/90)*100;
     complete=Math.min(head,head*sigmoid(-1.25+(pressure-survival)/22));
     }
-    return {status:"complete",scope,stage:final?"final":"morning",modelVersion,estimateStatus:"provisional_unverified_coefficients",headFlyProbability:head===null?null:round(head,1),completeFlyProbability:complete===null?null:round(complete,1),primaryAttacker:primary.lane,linkedAttacker:primary.linkedLanes[0]??null,lane1Defense:defense===null?null:round(defense,1),lane1Survival:survival===null?null:round(survival,1),withdrawnLane,entryOrder:withdrawnLane?[...order,withdrawnLane]:order,pairComparisonCount:pairs.length,pairComparisons:pairs,boats:order.map(l=>boats[l])};
+    }
+    return {status:partial?"partial":"complete",scope,stage:final?"final":"morning",modelVersion,estimateStatus:"provisional_unverified_coefficients",headFlyProbability:head===null?null:round(head,1),completeFlyProbability:complete===null?null:round(complete,1),primaryAttacker:primary?.lane??null,linkedAttacker:primary?.linkedLanes[0]??null,lane1Defense:defense===null?null:round(defense,1),lane1Survival:survival===null?null:round(survival,1),withdrawnLane,entryOrder:withdrawnLane?[...order,withdrawnLane]:order,pairComparisonCount:pairs.length,pairComparisons:pairs,boats:order.map(l=>boats[l])};
   }
   if(typeof module!=="undefined"&&module.exports)module.exports={evaluate,validDocument};
   else root.KaratsuAttackDisplay={evaluate,validDocument};
 })(typeof globalThis!=="undefined"?globalThis:this);
+
 
 
 
