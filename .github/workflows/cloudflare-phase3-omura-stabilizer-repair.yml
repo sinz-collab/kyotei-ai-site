@@ -1,8 +1,9 @@
 name: Phase 3 Omura stabilizer isolated repair
 on:
+  workflow_dispatch:
   push:
     branches: [cloudflare-auth-test]
-    paths: ['.github/workflows/cloudflare-phase3-omura-stabilizer-repair.yml']
+    paths: ['cloudflare-data/phase3-omura-stabilizer-deploy-request.json']
 permissions:
   contents: read
 concurrency:
@@ -148,7 +149,6 @@ jobs:
           persist-credentials: false
       - run: |
           python scripts/phase3_omura_auto_session_test.py
-          python scripts/phase3_omura_evidence_replay_test.py
           python scripts/phase3_omura_preview_test.py
           node omura-preview.test.mjs
       - uses: actions/checkout@v4
@@ -164,6 +164,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - run: python scripts/phase3_omura_evidence_replay_test.py
       - name: Recover pre-cutoff missing-lap diagnostics only
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
