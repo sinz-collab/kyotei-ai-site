@@ -1,0 +1,66 @@
+name: Phase 3 Omura isolated read-only engine failure probe
+on:
+  push:
+    branches: [cloudflare-auth-test]
+    paths: ['cloudflare-data/phase3-omura-engine-failure-probe.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: omura-read-only-failure-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/cloudflare-auth-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sinz-collab/kyotei-ai-data
+          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          path: current-engine
+          persist-credentials: false
+          sparse-checkout: |
+            automation
+            engines/omura
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - name: Diagnose existing pre-cutoff evidence offline (no R2 writes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          req=cloudflare-data/phase3-omura-engine-failure-probe.json
+          date=$(jq -er .date "$req")
+          race=$(jq -er .race "$req")
+          [[ "$date" == "$(TZ=Asia/Tokyo date +%F)" && "$race" =~ ^([1-9]|1[0-2])$ ]]
+          printf -v rr '%02d' "$race"
+          morning=$(jq -er --arg date "$date" 'select(.date==$date and .origin=="shared_existing_morning") | .source_commit' cloudflare-data/phase3-morning-provenance.json)
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          url="https://kyotei-phase3-omura-evidence-reader.sinz1981.workers.dev/source/$date/omura/$rr.json"
+          python - "$url" "$temp/evidence.json" <<'PY'
+          import sys,json
+          sys.path.insert(0,"scripts")
+          from phase3_omura_auto_session import get_json
+          from pathlib import Path
+          e=get_json(sys.argv[1])
+          Path(sys.argv[2]).write_text(json.dumps(e),encoding="utf-8")
+          print("Source reader transport verified")
+          PY
+          python scripts/phase3_omura_evidence_replay.py --engine-root current-engine --evidence "$temp/evidence.json" --date "$date" --morning-commit "$morning" --race "$race" --diagnostic-output "$temp/diagnostic.json"
+          python - "$temp/diagnostic.json" <<'PY'
+          import json,sys
+          from datetime import timedelta
+          sys.path.insert(0,"scripts")
+          from phase3_omura_preview import prepare,timestamp
+          d=json.load(open(sys.argv[1]))
+          # In-memory schema regression only; no file or publication and no claim of historical generation.
+          p=prepare(d,timestamp(d["source_fetched_at"])+timedelta(milliseconds=1))
+          print(json.dumps({"offline_schema_check":"pass","serialized_bytes":len(json.dumps(p,ensure_ascii=False).encode()),"publishable":False}))
+          PY
