@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261224-fukuoka-attack-display";
+const SITE_BUILD = "20261225-tokoname-attack-display";
 
 let manifest = null;
 let currentPayload = null;
@@ -788,7 +788,7 @@ async function loadLiveRace() {
   }));
   // Separate pre-deadline raw documents for independent attack map displays.
   // Do not pass results, odds, or normalized UI fields to the evaluator.
-  if (["karatsu", "kiryu", "toda", "fukuoka"].includes(currentVenueSlug) && currentPayload?.date === date && Number(currentRaceNo) === Number(raceNo)) {
+  if (["karatsu", "kiryu", "toda", "fukuoka", "tokoname"].includes(currentVenueSlug) && currentPayload?.date === date && Number(currentRaceNo) === Number(raceNo)) {
     const key = date + ":" + currentVenueSlug + ":" + Number(raceNo);
     const previous = independentAttackDocs.get(key) || {};
     const rawRace = currentVenuePayloadFreshness?.races?.find(row => Number(row.race) === Number(raceNo));
@@ -2180,10 +2180,10 @@ function motorPowerBadge(motorPower) {
 
 function renderAiAttackMap(prediction) {
   const venue = currentPayload?.venueId;
-  if (!["wakamatsu", "omura", "karatsu", "kiryu", "toda", "fukuoka"].includes(venue)) return "";
+  if (!["wakamatsu", "omura", "karatsu", "kiryu", "toda", "fukuoka", "tokoname"].includes(venue)) return "";
   let independent = null;
-  const independentVenueName = ({kiryu: "桐生", karatsu: "唐津", toda: "戸田", fukuoka: "福岡"})[venue];
-  if (["karatsu", "kiryu", "toda", "fukuoka"].includes(venue)) {
+  const independentVenueName = ({kiryu: "桐生", karatsu: "唐津", toda: "戸田", fukuoka: "福岡", tokoname: "常滑"})[venue];
+  if (["karatsu", "kiryu", "toda", "fukuoka", "tokoname"].includes(venue)) {
     try {
       // Use the untouched server prediction snapshot, not the UI-normalized live object.
       const snapshot = currentVenuePayloadFreshness;
@@ -2661,7 +2661,7 @@ function renderTide() {
 
 function renderPrediction() {
   if (!currentPredictionAvailable) {
-    const extra = ["karatsu", "kiryu", "toda", "fukuoka"].includes(currentVenueSlug) ? renderAiAttackMap({}) : "";
+    const extra = ["karatsu", "kiryu", "toda", "fukuoka", "tokoname"].includes(currentVenueSlug) ? renderAiAttackMap({}) : "";
     return `<div class="card"><h2>予想準備中</h2><div class="note">当日用予想データ未生成<br>架空の確率、SAB、買い目は表示しません。</div></div>${extra.includes("attack-map-row withdrawn") ? extra : ""}`;
   }
   let p = pred();
@@ -3268,6 +3268,7 @@ document.addEventListener?.("visibilitychange", () => {
 });
 
 init();
+
 
 
 

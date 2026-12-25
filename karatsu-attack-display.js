@@ -75,7 +75,7 @@
     return Number.isFinite(cutoff)&&Number.isFinite(fetched)&&fetched<cutoff&&fetched>=Date.parse(date+"T00:00:00+09:00")&&validOrder(live.actual_entry)&&Object.keys(entryMap(live.exhibition?.entries)).length===6;
   }
   const ALL=[1,2,3,4,5,6];
-  const SUPPORTED=["karatsu","kiryu","toda","fukuoka"];
+  const SUPPORTED=["karatsu","kiryu","toda","fukuoka","tokoname"];
   const sameLanes=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.map(Number).sort((x,y)=>x-y).join(",")===b.slice().sort((x,y)=>x-y).join(",");
   function validDocument(payload,race,doc) {
     if(!doc||doc.date!==payload.date||!SUPPORTED.includes(payload.venueId)||doc.venue!==payload.venueId||Number(doc.race_no)!==Number(race.race)||!["partial","complete","withdrawal"].includes(doc.status)||!doc.data)return false;
@@ -110,7 +110,7 @@
     const final=Boolean(direct&&ex&&exactEx&&exhibitionRows.some(r=>num(r.start_time)!==null||num(r.exhibition_time)!==null));
     return {lane,order,final,live:final?{weather:direct,exhibition:{entries:exhibitionRows},original:{entries:(orig?.entries||[]).filter(r=>Number(r.lane)!==lane)}}:{}};
   }
-  // Kiryu uses half-lap; Toda and Fukuoka use full-lap.
+  // Kiryu uses half-lap; Toda, Fukuoka and Tokoname use full-lap.
   // Use only the independent, timestamped pre-close LIVE documents.
   function independentLiveDocuments(payload,race,docs={}) {
     const live=race.live||{}, stamps=live.sourceFetchedAt||race.predictionFinal?.liveInput?.fetchedAt||{};
@@ -132,8 +132,8 @@
   }
   function evaluate(payload,race,docs={}) {
     if(!SUPPORTED.includes(payload?.venueId)||!race)return null;
-    const venue=payload.venueId, scope=venue+"_display_only", modelVersion=venue+"_attack_independent_v1_trial_20261224";
-    const rawLiveVenue=["kiryu","toda","fukuoka"].includes(venue);
+    const venue=payload.venueId, scope=venue+"_display_only", modelVersion=venue+"_attack_independent_v1_trial_"+(venue==="tokoname"?"20261225":"20261224");
+    const rawLiveVenue=["kiryu","toda","fukuoka","tokoname"].includes(venue);
     if(rawLiveVenue)docs=independentLiveDocuments(payload,race,docs);
     const absence=withdrawal(payload,race,docs);
     if(absence?.unsupported)return null;
@@ -202,6 +202,7 @@
   if(typeof module!=="undefined"&&module.exports)module.exports={evaluate,validDocument};
   else root.KaratsuAttackDisplay={evaluate,validDocument};
 })(typeof globalThis!=="undefined"?globalThis:this);
+
 
 
 
