@@ -72,6 +72,8 @@ def documents(evidence, morning, commit_time, race_no=RACE, date=DATE):
     starts = [st_value(x["start_raw"]) for x in rows]
     times = [number(x["exhibition_time"]) for x in rows]
     original, exhibition, racers = [], [], []
+    missing_lap = any(x["lap_time"] is None for x in rows)
+    require(not missing_lap or evidence.get("stabilizer") is True, "unverified unavailable lap time")
     for x, st, et in zip(rows, starts, times):
         base = {k: x[k] for k in ("lane", "player_id", "exhibition_course")}
         tilt = number(x["tilt"])
@@ -79,7 +81,8 @@ def documents(evidence, morning, commit_time, race_no=RACE, date=DATE):
         exhibition.append({**base, "start_raw": st, "start_label": x["start_raw"], "start_time": st,
                            "start_rank": rank(starts, st), "exhibition_time": et,
                            "exhibition_rank": rank(times, et), "exhibition_gap": round(et-min(times), 2), "tilt": tilt})
-        original.append({**base, **{k: number(x[k]) for k in ("lap_time", "turn_time", "straight_time", "exhibition_time")}})
+        original.append({**base, "lap_time": None if x["lap_time"] is None else number(x["lap_time"]),
+                         **{k: number(x[k]) for k in ("turn_time", "straight_time", "exhibition_time")}})
     # The engine's local file reader requires complete:true for direct/exhibition.
     # This is a temporary transport envelope only, not the publication completeness gate.
     # Missing safety/weather fields remain absent. The unchanged engine may apply defaults.
@@ -97,7 +100,8 @@ def documents(evidence, morning, commit_time, race_no=RACE, date=DATE):
               "trigger": "validation_replay", "diagnostic_only": True, "complete": True}
     return {"direct.json": {**common, "data": direct},
             "exhibition.json": {**common, "data": {"entries": exhibition}},
-            "original_exhibition.json": {**common, "data": {"entries": original}}}
+            "original_exhibition.json": {**common, **({"complete": False, "status": "partial"} if missing_lap else {}),
+                                         "data": {"entries": original}}}
 
 def main():
     p = argparse.ArgumentParser()

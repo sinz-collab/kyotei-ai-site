@@ -195,3 +195,13 @@ assert.equal(inspectOmura(racePage.replace("締切時刻","安定板使用なし
  assert.equal((await (await pipeline.captureSplit(splitReq,splitEnv,{clock:()=>splitNow})).json()).capture.state,"outside_window");
  assert.equal(splitMemory.size,1);
  console.log("Private parser pipeline: identical R2 evidence, deduplication, failure and cutoff passed");
+
+const missingLap=inspectOmura(racePage.replaceAll("36.70","測定不能").replace("締切時刻","安定板使用・周回短縮 締切時刻"));
+assert.equal(missingLap.exhibition_values_present,true);
+assert.equal(missingLap.race_conditions.stabilizer,true);
+const partialProbe={...joinedProbe,exhibition_rows:missingLap.exhibition_rows,race_conditions:missingLap.race_conditions};
+assert.equal(admitSourceCapture(partialProbe,now,{requireJoined:true}).state,"ready_evidence_only");
+assert.equal(admitSourceCapture({...partialProbe,race_conditions:null},now,{requireJoined:true}).state,"pending_data");
+assert.equal(admitSourceCapture({...partialProbe,race_conditions:{...missingLap.race_conditions,stabilizer:false}},now,{requireJoined:true}).state,"pending_data");
+assert.equal(inspectOmura(racePage.replaceAll("36.70","")).exhibition_values_present,false);
+assert.equal(inspectOmura(racePage.replaceAll("6.13","測定不能")).exhibition_values_present,false);

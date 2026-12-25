@@ -115,6 +115,7 @@ def main():
     p.add_argument("--last", type=int, required=True)
     p.add_argument("--engine-root", type=Path, required=True)
     p.add_argument("--only-grade", choices=["見"], help="Repair only engine pass grades rejected by the legacy runner")
+    p.add_argument("--only-missing-lap", action="store_true", help="Isolated recovery for stabilizer lap-unavailable evidence")
     a = p.parse_args()
     need(1 <= a.first <= a.last <= 12, "invalid race range")
     root = Path(__file__).resolve().parents[1]
@@ -148,6 +149,8 @@ def main():
     from phase3_omura_preview import prepare
 
     def generate(race,e,cutoff):
+        if a.only_missing_lap and not (e.get("stabilizer") is True and any(r.get("lap_time") is None for r in e["entries"])):
+            raise OtherGrade()
         sha = e["content_sha256"]
         with tempfile.TemporaryDirectory(prefix="omura-auto-") as folder:
             f = Path(folder)

@@ -422,7 +422,10 @@ function completeOriginalExhibitionRows(document) {
     : null;
 }
 
-function hasDisplayableOriginalExhibition(original, available, embeddedOriginal) {
+function hasDisplayableOriginalExhibition(original, available, embeddedOriginal, allowOmuraMissingLap = false) {
+  if (allowOmuraMissingLap && currentVenueSlug === "omura" && available === true) {
+    return [1,2,3,4,5,6].every(n => { const row = original[n] || {}; return [row.turn, row.line].every(v => positiveNumber(v) !== null); });
+  }
   if (["biwako", "kiryu", "naruto"].includes(currentVenueSlug)) {
     return available === true && [1, 2, 3, 4, 5, 6].some((laneNo) => {
       const row = original[String(laneNo)] || original[laneNo] || {};
@@ -797,7 +800,7 @@ async function loadPhase3OmuraEvidence() {
     const entries=d.entries, cutoff=Date.parse(date+"T"+d.deadline+":00+09:00"), captured=Date.parse(d.fetched_at);
     const ids=new Map((target.racers||[]).map(r=>[Number(r.lane),Number(r.player_id)]));
     const six=xs=>xs.length===6&&[...xs].sort((a,b)=>a-b).join(",")==="1,2,3,4,5,6";
-    if(d.date!==date||d.venue!=="omura"||d.race_no!==raceNo||d.status!=="verified_source_evidence"||d.engine_ready!==false||!Array.isArray(entries)||!six(entries.map(r=>r.lane))||!six(entries.map(r=>r.exhibition_course))||!entries.every(r=>ids.get(r.lane)===r.player_id&&["exhibition_time","lap_time","turn_time","straight_time","tilt"].every(k=>Number.isFinite(r[k]))&&/^(?:F|L)?(?:0?\.\d{2}|\d{1,2})$/.test(r.start_raw))||!Number.isFinite(cutoff)||!Number.isFinite(captured)||captured>=cutoff||captured>Date.now())throw Error("identity");
+    if(d.date!==date||d.venue!=="omura"||d.race_no!==raceNo||d.status!=="verified_source_evidence"||d.engine_ready!==false||!Array.isArray(entries)||!six(entries.map(r=>r.lane))||!six(entries.map(r=>r.exhibition_course))||!entries.every(r=>ids.get(r.lane)===r.player_id&&["exhibition_time","turn_time","straight_time","tilt"].every(k=>Number.isFinite(r[k]))&&(Number.isFinite(r.lap_time)||(r.lap_time===null&&d.stabilizer===true))&&/^(?:F|L)?(?:0?\.\d{2}|\d{1,2})$/.test(r.start_raw))||!Number.isFinite(cutoff)||!Number.isFinite(captured)||captured>=cutoff||captured>Date.now())throw Error("identity");
     const weather=d.weather;
     if(!weather||!["air_c","water_c","wind_mps","wave_cm"].every(k=>Number.isFinite(weather[k])))throw Error("weather");
     if(previous&&Date.parse(previous.fetched_at)>captured)return;
@@ -2663,6 +2666,7 @@ function renderRealtime() {
     original,
     rt.originalExhibitionAvailable,
     embeddedOriginal,
+    officialEvidence?.stabilizer===true,
   );
   return `<div class="card"><h2>直前情報</h2>
       <div class="refresh-row"><button class="refresh-btn" onclick="refreshCurrentVenue()">最新データを再読み込み</button></div>
@@ -2685,6 +2689,7 @@ function renderRealtime() {
       <div class="note">データが取得済みになると、このタブに自動で反映されます。</div>
     </div>
     <div class="card"><h2>オリジナル展示</h2>
+      ${officialEvidence?.stabilizer===true&&officialEvidence.entries.some(r=>r.lap_time===null)?'<div class="note">安定板使用：一周タイムは公式測定不能。合算・平均との差は欠測の艇では表示しません。</div>':""}
       ${hasOriginal ? `<div class="table-scroll"><table><tr><th>枠</th><th>${currentVenueSlug === "kiryu" ? "半周" : "1周"}</th><th>回り足</th><th>直線</th><th>展示</th><th>合算</th><th>平均との差</th></tr>
         ${[1,2,3,4,5,6].map((n) => {
           const firstMetric = currentVenueSlug === "kiryu"

@@ -33,6 +33,22 @@ class OmuraDateTests(unittest.TestCase):
                     self.assertIs(direct["stabilizer"], False)
                     self.assertNotIn("shortened_laps", direct)
 
+    def test_stabilizer_missing_lap(self):
+        date = "2026-12-17"
+        e, m, stamp = self.fixture(date, 1)
+        e["stabilizer"] = True
+        for row in e["entries"]:
+            row["lap_time"] = None
+        raw = documents(e, m, stamp, 1, date)
+        original = raw["original_exhibition.json"]
+        self.assertIs(original["complete"], False)
+        self.assertEqual(original["status"], "partial")
+        self.assertTrue(all(r["lap_time"] is None and r["turn_time"] == 5.7 for r in original["data"]["entries"]))
+        self.assertTrue(raw["exhibition.json"]["complete"])
+        e["stabilizer"] = False
+        with self.assertRaises(ValueError):
+            documents(e, m, stamp, 1, date)
+
     def test_reject_mismatches(self):
         date = "2026-12-17"
         for mutate in (

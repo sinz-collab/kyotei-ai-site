@@ -40,3 +40,10 @@ assert.equal((await readEvidence(request,bucket(preview,"2026-12-15T11:40:00Z"),
 assert.equal((await readEvidence(request,bucket({...preview,publishable:true},"2026-12-15T11:26:00Z"),{clock})).status,503);
 assert.equal((await readEvidence(request,bucket({...preview,evidence_sha256:"b".repeat(64)},"2026-12-15T11:26:00Z"),{clock})).status,503);
 console.log("Diagnostic read-only route, exact source and late upload guards passed");
+
+const partialRows=payload.exhibition_rows.map((r,i)=>i?[...r.slice(0,3),"測定不能",...r.slice(4)]:r);
+const partialConditions={basis:"official_current_race_section",stabilizer:true,shortened_laps:true};
+const partialResult=await projectNew({exhibition_rows:partialRows,race_conditions:partialConditions});
+assert(partialResult.entries.every(r=>r.lap_time===null&&r.turn_time===6&&r.straight_time===7));
+await assert.rejects(()=>projectNew({exhibition_rows:partialRows,race_conditions:{...partialConditions,stabilizer:false}}));
+await assert.rejects(()=>projectNew({exhibition_rows:partialRows,race_conditions:null}));

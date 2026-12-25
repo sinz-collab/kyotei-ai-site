@@ -64,7 +64,7 @@ export function inspectOmura(html,nativeTable=null,{deferConditions=false}={}){
  const lastMatch=(s,re)=>[...s.matchAll(re)].at(-1)?.[0]??null;
  const deadline=lastMatch(before,/締切時刻\s*[:：]?\s*\d{1,2}:\d{2}/g);
  const update=lastMatch(before,/更新時間\s*[:：]?\s*\d{1,2}:\d{2}/g);
- const complete=!!found&&found.lanes.length===6&&new Set(found.lanes.map(row=>normalized(row[0]))).size===6&&found.lanes.every(row=>/^(?:F|L)?(?:0?\.\d{2}|\d{1,2})$/.test(normalized(row[1]))&&row.slice(2,6).every(cell=>/^\d+\.\d+$/.test(normalized(cell))));
+ const complete=!!found&&found.lanes.length===6&&new Set(found.lanes.map(row=>normalized(row[0]))).size===6&&found.lanes.every(row=>/^(?:F|L)?(?:0?\.\d{2}|\d{1,2})$/.test(normalized(row[1]))&&[2,4,5].every(i=>/^\d+\.\d+$/.test(normalized(row[i])))&&(/^\d+\.\d+$/.test(normalized(row[3]))||normalized(row[3])==="測定不能"));
  const weather=inspectWeather(after);
  return {date_label:date,selected,has_exhibition_section:html.includes("直前予想・展示情報"),
          matching_tables:matches.length,exhibition_rows:found?.rows??[],exhibition_values_present:complete,
@@ -91,6 +91,8 @@ export function admitSourceCapture(probe,now=new Date(),{requireJoined=false,exp
    start.entries.every(e=>probe.card_player_ids?.includes(e.player_id)&&probe.exhibition_rows?.slice(1).some(r=>Number(r[0])===e.lane&&stValue(r[1])!==null&&stValue(r[1])===stValue(e.st_raw)));
  if((explicitDate&&explicitDate!==date)||((requireJoined||!explicitDate)&&!joined)||!chosen.length||chosen.some(n=>n!==probe.race))return {state:"pending_identity"};
  if(!probe.exhibition_values_present||!probe.weather)return {state:"pending_data"};
+ // Official measurements may be unavailable only when the current race independently confirms stabilizer use.
+ if(probe.exhibition_rows?.slice(1).some(r=>String(r[3]).normalize("NFKC").replace(/\s/g,"")==="測定不能")&&(!joined||probe.race_conditions?.basis!=="official_current_race_section"||probe.race_conditions?.stabilizer!==true))return {state:"pending_data"};
  const d=probe.deadline_label?.match(/(\d{1,2}):(\d{2})/),u=probe.update_label?.match(/(\d{1,2}):(\d{2})/);
  if(!d||!u)return {state:"pending_time_labels"};
  const time=m=>Date.parse(jst+"T"+m[1].padStart(2,"0")+":"+m[2]+":00+09:00");
