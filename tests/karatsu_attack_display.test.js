@@ -221,3 +221,48 @@ if(process.env.FUKUOKA_ACTUAL_JSON){
  assert.equal(JSON.stringify(p),before);
 }
 console.log("Fukuoka actual morning/LIVE, changed entry, weather, cutoff, withdrawal and isolation tests passed");
+
+
+// Tokoname: full-lap exhibition and raw pre-close LIVE only.
+const op={...payload,venueId:"tokoname",venue:"常滑"};
+const or=structuredClone(fr);
+const od=structuredClone(fd);for(const d of Object.values(od))d.venue="tokoname";
+const oBefore=JSON.stringify({op,or,od}),of=evaluate(op,or,od);
+assert.equal(of.scope,"tokoname_display_only");assert.equal(of.stage,"final");assert.deepEqual(of.entryOrder,changed);assert.equal(of.pairComparisonCount,15);
+assert.equal(JSON.stringify({op,or,od}),oBefore);
+const oSlow=structuredClone(od);oSlow.original_exhibition.data.entries[0].lap_time=99;
+assert.notEqual(evaluate(op,or,oSlow).boats[0].attack,of.boats[0].attack);
+const oWeather=structuredClone(od);oWeather.direct.data.wind_speed=9;oWeather.direct.data.wave_height=6;
+assert.notEqual(evaluate(op,or,oWeather).boats[0].attack,of.boats[0].attack);
+const oLate=structuredClone(od);oLate.direct.fetched_at="2026-12-24T08:35:00+09:00";
+assert.equal(evaluate(op,or,oLate).stage,"morning");
+const oCross=structuredClone(od);oCross.direct.venue="toda";assert.equal(evaluate(op,or,oCross).stage,"morning");
+const oPending=structuredClone(od);oPending.exhibition.status="pending";assert.equal(evaluate(op,or,oPending).stage,"morning");
+const oMissing=structuredClone(or);delete oMissing.racers[0].nat_win;assert.equal(evaluate(op,oMissing,od),null);
+for(const n of [1,2,3,4,5,6]){
+ const docs=withdrawalDocs(n,changed.filter(l=>l!==n));for(const d of Object.values(docs))d.venue="tokoname";
+ const f=evaluate(op,or,docs);assert.equal(f.withdrawnLane,n);assert.equal(f.entryOrder.at(-1),n);assert.equal(f.pairComparisonCount,10);
+ context.currentPayload=op;context.currentVenuePayloadFreshness={...op,races:[or]};context.independentAttackDocs=new Map([[op.date+":tokoname:1",docs]]);
+ const h=context.render(or.prediction);const withdrawn=h.slice(h.indexOf('class="attack-map-row withdrawn"'),h.indexOf('class="attack-map-legend"'));
+ assert(h.includes("艇間比較（10通り）"));assert(withdrawn.includes("6コース")&&withdrawn.includes("欠場"));assert(!/予測ST|機力|攻撃|防御/.test(withdrawn));
+ if(n===1)assert(h.includes("頭飛び確率 <b>対象外"));
+}
+context.currentPayload=op;context.currentVenuePayloadFreshness={...op,races:[or]};context.independentAttackDocs=new Map([[op.date+":tokoname:1",od]]);
+const oHtml=context.render(or.prediction);assert(oHtml.includes("常滑 独立評価（直前"));assert(oHtml.includes("tokoname_attack_independent_v1_trial_20261225"));assert(oHtml.includes("艇間比較（15通り）"));
+if(process.env.TOKONAME_ACTUAL_JSON){
+ const p=JSON.parse(fs.readFileSync(process.env.TOKONAME_ACTUAL_JSON,"utf8")),before=JSON.stringify(p);
+ const dir=process.env.TOKONAME_ACTUAL_LIVE_DIR;
+ for(const r of p.races){
+  const a=evaluate(p,r);
+  if([1,4,5,9].includes(r.race)){assert.equal(a,null);}else{assert.equal(a.boats.length,6);assert.equal(a.pairComparisonCount,15);}
+  if(dir&&r.race<=2){
+   const docs=Object.fromEntries(["direct","exhibition","original_exhibition"].map(k=>[k,JSON.parse(fs.readFileSync(dir+"/"+String(r.race).padStart(2,"0")+"/"+k+".json","utf8"))]));
+   const b=evaluate(p,r,docs);
+   assert.equal(b.stage,"final");assert.equal(b.pairComparisonCount,15);assert.deepEqual(b.entryOrder,docs.direct.data.actual_entry);
+   assert(b.completeFlyProbability<=b.headFlyProbability);
+   if(r.race===1)assert.deepEqual(b.entryOrder,[1,2,3,5,6,4]);
+  }
+ }
+ assert.equal(JSON.stringify(p),before);
+}
+console.log("Tokoname actual morning/LIVE, changed entry, weather, cutoff, withdrawal and isolation tests passed");
