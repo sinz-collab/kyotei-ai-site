@@ -271,7 +271,7 @@ console.log("Tokoname actual morning/LIVE, changed entry, weather, cutoff, withd
 
 // Partial scores: preserve each independently calculable metric, never use
 // existing fly probabilities as a replacement, and keep confirmed withdrawal.
-for(const venue of ["karatsu","kiryu","toda","fukuoka","tokoname"]){
+for(const venue of ["karatsu","kiryu","toda","fukuoka","tokoname","heiwajima"]){
  const p={...payload,venueId:venue},r=structuredClone(five);
  const docs=structuredClone(od);for(const d of Object.values(docs))d.venue=venue;
  const missingBoat=r.racers[5];
