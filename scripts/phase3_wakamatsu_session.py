@@ -85,7 +85,9 @@ def main():
             # A saved fallback comparison is not a complete attack map. Retry
             # only while the official cutoff is still in the future.
         deadline=c.strftime("%H:%M")
-        if (c-now()).total_seconds()<35:return False
+        # Capture is independent of the engine safety budget; even a late official
+        # original exhibition is useful for display if observed before cutoff.
+        if not in_window(now(),c):return False
         raw={}
         previous=[existing(r,k,c) for k in ("direct","exhibition","original_exhibition")]
         if all(previous) and all(in_window(datetime.fromisoformat(x["fetched_at"]),c) for x in previous) and all(any(y["lane"]==x["lane"] and y["player_id"]==x["player_id"] and y["exhibition_time"]==x["exhibition_time"] and y["tilt"]==x["tilt"] for y in previous[1]["data"]["entries"]) for x in previous[2]["data"]["entries"]):
@@ -102,9 +104,16 @@ def main():
                     raw[k+".json"]=prior;continue
                 doc=envelope(r,c,data,stamp);doc["source"]="official_wakamatsu_venue";raw[k+".json"]=doc;put(key(r,k),doc,c)
             # Original exhibition may arrive later; already verified LIVE remains visible.
-            o=original(native_html,ex,ROOT)
+            report(r,"direct","verified direct/exhibition R2 readback")
+            try:
+                o=original(native_html,ex,ROOT)
+            except Exception as e:
+                report(r,"original",str(e)[:200])
+                raise
             doc=envelope(r,c,{"entries":o},stamp);doc["source"]="official_wakamatsu_venue";raw["original_exhibition.json"]=doc;put(key(r,"original_exhibition"),doc,c)
         report(r,"live","verified direct/exhibition/original R2 readback")
+        # Never spend the prediction reserve on late execution, but retain all actual LIVE captured above.
+        if (c-now()).total_seconds()<=35:return False
         record=get(f"phase3/wakamatsu/tide/{day}.json")
         if record:
             need(record.get("morning_commit")==commit and record.get("date")==day and record.get("venue")=="wakamatsu","verified day tide identity mismatch")
@@ -166,7 +175,8 @@ def main():
                         retry_at[r]=time.monotonic()+min(60,max(1,remaining-1500));continue
                     if run_prediction(r,c,h,stamp):pending.remove(r);continue
                     if (c-now()).total_seconds()<35:
-                        report(r,"prediction","insufficient safe time");pending.remove(r);continue
+                        report(r,"prediction","insufficient safe time; continuing pre-cutoff LIVE capture")
+                        retry_at[r]=time.monotonic()+10;continue
                 except PermissionError as e:report(r,"prediction",str(e));return
                 except Exception as e:
                     report(r,"prediction",str(e)[:200])
