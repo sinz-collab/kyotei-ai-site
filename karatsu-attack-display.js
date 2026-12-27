@@ -75,7 +75,7 @@
     return Number.isFinite(cutoff)&&Number.isFinite(fetched)&&fetched<cutoff&&fetched>=Date.parse(date+"T00:00:00+09:00")&&validOrder(live.actual_entry)&&Object.keys(entryMap(live.exhibition?.entries)).length===6;
   }
   const ALL=[1,2,3,4,5,6];
-  const SUPPORTED=["karatsu","kiryu","toda","fukuoka","tokoname"];
+  const SUPPORTED=["karatsu","kiryu","toda","fukuoka","tokoname","heiwajima"];
   const sameLanes=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.map(Number).sort((x,y)=>x-y).join(",")===b.slice().sort((x,y)=>x-y).join(",");
   function validDocument(payload,race,doc) {
     if(!doc||doc.date!==payload.date||!SUPPORTED.includes(payload.venueId)||doc.venue!==payload.venueId||Number(doc.race_no)!==Number(race.race)||!["partial","complete","withdrawal"].includes(doc.status)||!doc.data)return false;
@@ -132,8 +132,8 @@
   }
   function evaluate(payload,race,docs={}) {
     if(!SUPPORTED.includes(payload?.venueId)||!race)return null;
-    const venue=payload.venueId, scope=venue+"_display_only", modelVersion=venue+"_attack_independent_v1_trial_"+(venue==="tokoname"?"20261225":"20261224");
-    const rawLiveVenue=["kiryu","toda","fukuoka","tokoname"].includes(venue);
+    const venue=payload.venueId, scope=venue+"_display_only", modelVersion=venue+"_attack_independent_v1_trial_"+(venue==="heiwajima"?"20261227":venue==="tokoname"?"20261225":"20261224");
+    const rawLiveVenue=["kiryu","toda","fukuoka","tokoname","heiwajima"].includes(venue);
     if(rawLiveVenue)docs=independentLiveDocuments(payload,race,docs);
     const absence=withdrawal(payload,race,docs);
     if(absence?.unsupported)return null;
