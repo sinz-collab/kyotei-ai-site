@@ -32,3 +32,37 @@ jobs:
                   v=json.loads(raw)
                   print(stage,{k:v.get(k) for k in ("date","deadline","fetched_at","at","message","status")}, "odds_count",len(v.get("data",{}).get("odds",{})) if stage=="odds" else "")
           PY
+
+      - name: Diagnose R1 archive only, no prediction or R2 writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(TZ=Asia/Tokyo date +%F)" == 2026-12-27 ]] || exit 0
+          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "Authorization: Bearer $CF_TOKEN" 'https://api.cloudflare.com/client/v4/accounts?per_page=50' | jq -er 'select(.success and (.result|length)==1)|.result[0].id'); fi
+          export CF_ACCOUNT
+          echo "::add-mask::$CF_ACCOUNT"
+          worker=kyotei-phase3-wakamatsu-src-52063538567-1
+          settings=$(curl -fsS --max-time 20 -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/$worker/settings")
+          key=$(jq -er '.result.bindings[]|select(.name=="PROBE_KEY" and .type=="plain_text")|.text' <<< "$settings")
+          echo "::add-mask::$key"
+          export LIVE_URL="https://$worker.sinz1981.workers.dev" LIVE_KEY="$key"
+          python -m pip install beautifulsoup4 psutil
+          PYTHONPATH=scripts python -u - <<'PY'
+          import json
+          from phase3_wakamatsu_tide import r2,ROOT,worker_json
+          from phase3_wakamatsu_sources import original
+          day="2026-12-27"
+          import os,subprocess
+          x=worker_json(os.environ["LIVE_URL"]+"/source?date="+day+"&race=1&page=native","x-probe-key",os.environ["LIVE_KEY"])
+          assert (x["date"],x["race"],x["page"])==(day,1,"native")
+          raw=r2("phase3/wakamatsu/live/"+day+"/01/exhibition.json")
+          assert raw
+          ex=json.loads(raw)["data"]["entries"]
+          print("Archived source only; compare to stored pre-cutoff exhibition")
+          try: print("Original parser result count",len(original(x["html"],ex,ROOT)))
+          except Exception as e: print("Original parser error:",str(e)[:200])
+          code='import fs from "node:fs";import {parseOriginalRows,parseBeforeRows} from "./cloudflare-collector/kyushu.mjs";const h=fs.readFileSync(0,"utf8");console.log(JSON.stringify({o:parseOriginalRows(h,"wakamatsu"),b:parseBeforeRows(h,"wakamatsu")}));'
+          parsed=json.loads(subprocess.check_output(["node","--input-type=module","-e",code],input=x["html"],text=True,cwd=ROOT,timeout=10))
+          for name,rows in [('precutoff',ex),('before',parsed['b']),('original',parsed['o'])]:
+              print(name,[{k:r.get(k) for k in ("lane","exhibition_course","start_time","exhibition_time","tilt","lap_time","turn_time","straight_time","player_id")} for r in rows])
+          PY
