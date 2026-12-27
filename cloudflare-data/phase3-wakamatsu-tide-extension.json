@@ -1,65 +1,59 @@
 {
   "schema": 1,
   "venue": "wakamatsu",
-  "date": "2026-12-24",
-  "morning_commit": "7a1972c7d66cf52d2a3217ba3d4bfe74f1507462",
+  "date": "2026-12-27",
+  "morning_commit": "3ce14646a8c2cade6bd366a517e21aaa59dd7306",
   "origin": "validated_morning_tide_display_only",
   "tide": {
     "status": "ok",
     "reason": "validated_fresh_fetch",
-    "targetDate": "2026-12-24",
-    "sourceDate": "2026-12-24",
-    "fetchedAt": "2026-12-24T08:12:05.651504+09:00",
+    "targetDate": "2026-12-27",
+    "sourceDate": "2026-12-27",
+    "fetchedAt": "2026-12-27T09:22:21.889838+09:00",
     "sourceUrl": "https://tide.chowari.jp/40/401005/20852/",
     "fresh": true,
     "events": [
       {
-        "date": "2026-12-24",
+        "date": "2026-12-27",
         "type": "low",
-        "time": "04:19",
-        "level": -12
+        "time": "06:30",
+        "level": -8
       },
       {
-        "date": "2026-12-24",
+        "date": "2026-12-27",
         "type": "high",
-        "time": "10:29",
-        "level": 109
+        "time": "12:30",
+        "level": 106
       },
       {
-        "date": "2026-12-24",
+        "date": "2026-12-27",
         "type": "low",
-        "time": "15:40",
-        "level": 37
+        "time": "18:00",
+        "level": 31
       },
       {
-        "date": "2026-12-24",
+        "date": "2026-12-28",
         "type": "high",
-        "time": "22:00",
-        "level": 151
+        "time": "00:20",
+        "level": 139
       },
       {
-        "date": "2026-12-25",
+        "date": "2026-12-28",
         "type": "low",
-        "time": "05:00",
-        "level": -16
+        "time": "07:10",
+        "level": 1
       },
       {
-        "date": "2026-12-25",
+        "date": "2026-12-28",
         "type": "high",
-        "time": "11:10",
-        "level": 110
+        "time": "13:10",
+        "level": 102
       },
       {
-        "date": "2026-12-25",
+        "date": "2026-12-28",
         "type": "low",
-        "time": "16:30",
-        "level": 34
-      },
-      {
-        "date": "2026-12-25",
-        "type": "high",
-        "time": "22:49",
-        "level": 152
+        "time": "18:59",
+        "level": 33
       }
     ]
   }
