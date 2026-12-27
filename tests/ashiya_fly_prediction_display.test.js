@@ -14,7 +14,7 @@ assert.match(app, /scoresFlyVenue\(currentVenueSlug\)/);
 assert.match(scores, /SCORES_FLY_VENUES = new Set\(\['toda', 'fukuoka', 'ashiya', 'tokoname', 'wakamatsu', 'biwako', 'naruto'\]\)/);
 assert.match(app, /safe\(currentTrifectaOdds\(t\.combo\)\)/);
 assert.match(app, /const lane1FlyProbability = firstValue\(p\.lane1FlyProbability, p\.flyPrediction\?\.probability\)/);
-assert.match(app, /currentPayload\?\.venueId === "ashiya"\s*\? pct1\(lane1FlyProbability\)/);
+assert.match(app, /const lane1FlyProbabilityValue = lane1FlyProbabilityText\(lane1FlyProbability\);/);
 assert.match(app, /const flyProbabilityCard = `<div class="probcard lane1-fly \$\{lane1FlyClass\}"/);
 
 const scoreStart = app.indexOf("function ticketSelectionScorePercent");

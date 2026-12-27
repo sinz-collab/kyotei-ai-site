@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261227-heiwajima-attack-display";
+const SITE_BUILD = "20261227-lane1-fly-decimal1";
 
 let manifest = null;
 let currentPayload = null;
@@ -101,19 +101,11 @@ function uniqueTicketsByCombo(rows) {
 
 const lane1FlyProbabilityText = (v) => {
   if (v === undefined || v === null || v === "") return "—";
-  return typeof v === "number" && Number.isFinite(v) ? `${v}%` : esc(v);
-};
-
-const narutoFlyProbabilityText = (v) => {
-  if (v === undefined || v === null || v === "") return "—";
-  const value = Number(v);
-  return Number.isFinite(value) ? `${value.toFixed(2)}%` : "—";
-};
-
-const kiryuFlyProbabilityText = (v) => {
-  if (v === undefined || v === null || v === "") return "—";
-  const value = Number(v);
-  return Number.isFinite(value) ? `${value.toFixed(2)}%` : "—";
+  if (typeof v !== "number" && typeof v !== "string") return "—";
+  const raw = String(v).trim().replace(/%$/, "").trim();
+  if (!raw) return "—";
+  const value = Number(raw);
+  return Number.isFinite(value) ? `${value.toFixed(1)}%` : "—";
 };
 
 const WIND_DIRECTIONS = [
@@ -2877,13 +2869,7 @@ function renderPrediction() {
       : (isFinalStage
         ? `<div class="note">本予想データを表示中です。再精査成功情報は確認できていません。</div>`
         : `<div class="note">現在は前データでの仮予想です。展示・スリット・直前情報が入り、再精査済みになると上段に修正後、下段に修正前を表示します。</div>`));
-  const lane1FlyProbabilityValue = currentPayload?.venueId === "naruto"
-    ? narutoFlyProbabilityText(lane1FlyProbability)
-    : (currentPayload?.venueId === "kiryu"
-      ? kiryuFlyProbabilityText(lane1FlyProbability)
-    : (currentPayload?.venueId === "ashiya"
-      ? pct1(lane1FlyProbability)
-      : lane1FlyProbabilityText(lane1FlyProbability)));
+  const lane1FlyProbabilityValue = lane1FlyProbabilityText(lane1FlyProbability);
   const flyProbabilityCard = `<div class="probcard lane1-fly ${lane1FlyClass}" title="${lane1FlyLevel}"><span>1号艇飛び確率${lane1FlyStageLabel ? ` <small>${lane1FlyStageLabel}</small>` : ""}</span><b>${lane1FlyProbabilityValue}</b>${todaFly ? `<em>${todaFly.isFly ? "飛び優勢" : "逃げ優勢"}</em>` : ""}</div>`;
   const displayedFlyProbabilityCard = displayedAttack
     ? `<div class="probcard lane1-fly warning"><span>頭飛び確率 <small>${omuraAttack ? (omuraAttack.stage === "final" ? "直前" : "朝") : "LIVE"}</small></span><b>${pct1(displayedAttack.headFlyProbability)}</b>${omuraAttack ? "<em>研究候補</em>" : ""}</div>`

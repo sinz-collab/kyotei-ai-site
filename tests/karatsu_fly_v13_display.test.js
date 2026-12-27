@@ -96,7 +96,7 @@ context.setDisplayState(payload, 5, "ai");
 const normalHtml = context.renderPredictionForTest();
 assert.match(normalHtml, /AI買い目<span>10点<\/span>/);
 assert.match(normalHtml, /1号艇飛び買い目<span>10点<\/span>/);
-assert.match(normalHtml, /50\.7012%/);
+assert.match(normalHtml, /50\.7%/);
 assert.equal((normalHtml.match(/class="ticket"/g) || []).length, 10);
 assert.match(normalHtml, /1-2-3/);
 assert.doesNotMatch(normalHtml, /9-9-9/);
@@ -108,7 +108,7 @@ assert.match(flyHtml, /2-1-3/);
 assert.doesNotMatch(flyHtml, /8-8-8/);
 
 context.setDisplayState(payload, 6, "aiUpset");
-assert.match(context.renderPredictionForTest(), /43\.1559%/);
+assert.match(context.renderPredictionForTest(), /43\.2%/);
 
 context.setDisplayState(payload, 1, "ai");
 const legacyHtml = context.renderPredictionForTest();

@@ -12,7 +12,7 @@ assert.match(app, /旧モデル使用中/);
 assert.match(css, /\.attack-map-model span\{[^}]*min-width:0[^}]*overflow-wrap:anywhere[^}]*word-break:break-word/);
 assert.match(css, /@media\(max-width:520px\)\{[\s\S]*?\.attack-map-model\{[^}]*flex-direction:column/);
 assert.match(html, /styles\.css\?v=20261227-heiwajima-attack-display/);
-assert.match(app, /const SITE_BUILD = "20261227-heiwajima-attack-display";/);
+assert.match(app, /const SITE_BUILD = "20261227-lane1-fly-decimal1";/);
 assert.match(app, /rcCompleteFlyProbabilityPct/);
 assert.match(app, /wakamatsuAttack\?\.scope === "wakamatsu_rc1_internal"/);
 assert.match(app, /wakamatsuSlitDisplay\?\.scope === "wakamatsu_display_only"/);
