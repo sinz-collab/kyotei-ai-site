@@ -11,7 +11,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261227-lane1-fly-decimal1";
+const SITE_BUILD = "20261228-naruto-attack-display";
 
 let manifest = null;
 let currentPayload = null;
@@ -808,7 +808,7 @@ async function loadLiveRace() {
   }));
   // Separate pre-deadline raw documents for independent attack map displays.
   // Do not pass results, odds, or normalized UI fields to the evaluator.
-  if (["karatsu", "kiryu", "toda", "fukuoka", "tokoname", "heiwajima"].includes(currentVenueSlug) && currentPayload?.date === date && Number(currentRaceNo) === Number(raceNo)) {
+  if (["karatsu", "kiryu", "toda", "fukuoka", "tokoname", "heiwajima", "naruto"].includes(currentVenueSlug) && currentPayload?.date === date && Number(currentRaceNo) === Number(raceNo)) {
     const key = date + ":" + currentVenueSlug + ":" + Number(raceNo);
     const previous = independentAttackDocs.get(key) || {};
     const rawRace = currentVenuePayloadFreshness?.races?.find(row => Number(row.race) === Number(raceNo));
@@ -1003,7 +1003,7 @@ function startLiveRefresh() {
     if (document.hidden || !currentVenueSlug || !currentPayload || refreshInFlight) return;
     refreshInFlight = true;
     try {
-      if (["ashiya", "tokoname", "wakamatsu", "karatsu", "kiryu", "toda", "fukuoka", "heiwajima"].includes(currentVenueSlug) && await refreshSiteBuildIfStale()) return;
+      if (["ashiya", "tokoname", "wakamatsu", "karatsu", "kiryu", "toda", "fukuoka", "heiwajima", "naruto"].includes(currentVenueSlug) && await refreshSiteBuildIfStale()) return;
       await refreshWakamatsuVenuePayload();
       await loadLiveRace();
       renderPane();
@@ -2201,10 +2201,10 @@ function motorPowerBadge(motorPower) {
 
 function renderAiAttackMap(prediction) {
   const venue = currentPayload?.venueId;
-  if (!["wakamatsu", "omura", "karatsu", "kiryu", "toda", "fukuoka", "tokoname", "heiwajima"].includes(venue)) return "";
+  if (!["wakamatsu", "omura", "karatsu", "kiryu", "toda", "fukuoka", "tokoname", "heiwajima", "naruto"].includes(venue)) return "";
   let independent = null;
-  const independentVenueName = ({kiryu: "桐生", karatsu: "唐津", toda: "戸田", fukuoka: "福岡", tokoname: "常滑", heiwajima: "平和島"})[venue];
-  if (["karatsu", "kiryu", "toda", "fukuoka", "tokoname", "heiwajima"].includes(venue)) {
+  const independentVenueName = ({kiryu: "桐生", karatsu: "唐津", toda: "戸田", fukuoka: "福岡", tokoname: "常滑", heiwajima: "平和島", naruto: "鳴門"})[venue];
+  if (["karatsu", "kiryu", "toda", "fukuoka", "tokoname", "heiwajima", "naruto"].includes(venue)) {
     try {
       // Use the untouched server prediction snapshot, not the UI-normalized live object.
       const snapshot = currentVenuePayloadFreshness;
@@ -2682,7 +2682,7 @@ function renderTide() {
 
 function renderPrediction() {
   if (!currentPredictionAvailable) {
-    const extra = ["karatsu", "kiryu", "toda", "fukuoka", "tokoname", "heiwajima"].includes(currentVenueSlug) ? renderAiAttackMap({}) : "";
+    const extra = ["karatsu", "kiryu", "toda", "fukuoka", "tokoname", "heiwajima", "naruto"].includes(currentVenueSlug) ? renderAiAttackMap({}) : "";
     return `<div class="card"><h2>予想準備中</h2><div class="note">当日用予想データ未生成<br>架空の確率、SAB、買い目は表示しません。</div></div>${extra.includes("attack-map-row withdrawn") ? extra : ""}`;
   }
   let p = pred();

@@ -38,8 +38,8 @@ assert.match(source, /compareCell\(rows,row,"grade"\)[^\n]*<td class="compare-f-
 assert.doesNotMatch(source, /class="compare-f-wrap"/);
 assert.match(styles, /\.f-badge\{[^}]*background:#dc2626[^}]*color:#fff[^}]*white-space:nowrap/);
 assert.match(styles, /\.compare-wrap\{[^}]*overflow-x:auto/);
-assert.match(index, /styles\.css\?v=20261227-heiwajima-attack-display/);
-assert.match(index, /app\.js\?v=20261227-lane1-fly-decimal1/);
+assert.match(index, /styles\.css\?v=20261228-naruto-attack-display/);
+assert.match(index, /app\.js\?v=20261228-naruto-attack-display/);
 
 console.log("F display tests passed");
 
