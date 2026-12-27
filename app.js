@@ -937,15 +937,16 @@ async function fetchWakamatsuShadow(date,raceNo,kind,payload,target){
     const url="https://kyotei-phase3-wakamatsu-live-reader.sinz1981.workers.dev/live/"+date+"/"+raceNo+"/"+kind+".json";
     const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(5000)});if(!r.ok)return null;
     const d=await r.json(),cut=Date.parse(date+"T"+d.deadline+":00+09:00"),t=Date.parse(d.fetched_at);
-    if(currentPayload!==payload||race()!==target||d.schema!==1||d.venue!=="wakamatsu"||d.date!==date||Number(d.race_no)!==Number(raceNo)||d.morning_commit!==manifest.phase3MorningCommit||d.status!=="complete"||!d.complete||!d.data||!Number.isFinite(t)||t>Date.now())return null;
+    if(currentPayload!==payload||race()!==target||d.schema!==1||d.venue!=="wakamatsu"||d.date!==date||Number(d.race_no)!==Number(raceNo)||d.morning_commit!==manifest.phase3MorningCommit||!(kind==="original_exhibition_partial"?d.status==="partial"&&d.complete===false&&d.source==="official_wakamatsu_venue":d.status==="complete"&&d.complete===true)||!d.data||!Number.isFinite(t)||t>Date.now())return null;
     const officialFinal=kind==="result"&&d.source==="official_wakamatsu_result"&&d.official_result_final===true&&d.deadline===null;
     if(!officialFinal&&(!Number.isFinite(cut)||!(kind==="result"?t>=cut+9*60000:cut-25*60000<=t&&t<cut)))return null;
     if(officialFinal){const v=d.data;if(v.entries?.length!==6||v.order?.length!==3||v.order.join("-")!==v.entries.slice(0,3).map(x=>x.lane).join("-")||v.entries.some((x,i)=>x.place!==i+1&&!(i>=3&&x.place===null&&["転","落","沈","失","妨","エ","不"].includes(x.finish_status)))||v.entries.some((x,i)=>x.place!==null&&v.entries.slice(0,i).some(y=>y.place===null))||!Number.isInteger(v.payout3t)||v.payout3t<=0||!Number.isInteger(v.popularity3t)||v.popularity3t<1||v.popularity3t>120)return null;}
-    if(["direct","exhibition","original_exhibition","result"].includes(kind)){
+    if(["direct","exhibition","original_exhibition","original_exhibition_partial","result"].includes(kind)){
       const rows=kind==="direct"?d.data.racers:d.data.entries;
       const ids=new Map((target.racers||[]).map(x=>[Number(x.lane),Number(x.player_id)]));
       if(!Array.isArray(rows)||rows.length!==6||new Set(rows.map(x=>x.lane)).size!==6||rows.some(x=>ids.get(x.lane)!==x.player_id))return null;
     }
+    if(kind==="original_exhibition_partial"&&(!d.data.entries.every(x=>["lap_time","turn_time","straight_time"].every(k=>x[k]===null||(Number.isFinite(x[k])&&x[k]>0))&&["lap_time","turn_time","straight_time"].some(k=>Number.isFinite(x[k])))||!d.data.entries.some(x=>["lap_time","turn_time","straight_time"].some(k=>x[k]===null))))return null;
     if(kind==="odds"&&(Object.keys(d.data.odds||{}).length!==120||Object.values(d.data.odds).some(x=>!Number.isFinite(x)||x<1)))return null;
     if(kind==="prediction"){
       const end=Date.parse(d.completed_at),p=d.data.predictionFinal;
@@ -964,7 +965,7 @@ async function loadLiveRace() {
   const root = `${date}/${currentVenueSlug}/${raceNo}`;
   const wakaShadow=window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&currentVenueSlug==="wakamatsu";
   const payload=currentPayload,target=race();
-  const names = ["direct", "exhibition", "original_exhibition", "odds", "result",...(wakaShadow?["prediction"]:[])];
+  const names = ["direct", "exhibition", "original_exhibition", "odds", "result",...(wakaShadow?["prediction","original_exhibition_partial"]:[])];
   const documents = {};
   await Promise.all(names.map(async (name) => {
     try {
@@ -1029,11 +1030,14 @@ async function loadLiveRace() {
       },
     ]));
   }
-  const originalRows = completeOriginalExhibitionRows(original);
+  const fullOriginalRows = completeOriginalExhibitionRows(original);
+  const partialOriginalRows = wakaShadow && !fullOriginalRows ? documents.original_exhibition_partial?.data?.entries : null;
+  const originalRows = fullOriginalRows || partialOriginalRows;
+  realtime.originalPartial = Boolean(partialOriginalRows);
   realtime.originalExhibitionAvailable = Boolean(originalRows);
   if (originalRows) {
     realtime.original = mergeOriginalExhibitionRows(
-      realtime.original || {},
+      partialOriginalRows ? {} : realtime.original || {},
       originalRows,
       validLiveDocument(exhibition, "exhibition") ? exhibition.data.entries : [],
     );
@@ -2662,7 +2666,8 @@ function renderRealtime() {
   const windSpeed = firstValue(weather.wind, weather.windSpeed, weather.wind_speed);
   const waveHeight = firstValue(weather.wave, weather.waveHeight, weather.wave_height);
   const hasLast = Object.keys(last).length > 0;
-  const hasOriginal = hasDisplayableOriginalExhibition(
+  const partialWaka = window.KYOTEI_VALIDATION_MODE && currentVenueSlug === "wakamatsu" && rt.originalPartial === true;
+  const hasOriginal = partialWaka || hasDisplayableOriginalExhibition(
     original,
     rt.originalExhibitionAvailable,
     embeddedOriginal,
@@ -2689,6 +2694,7 @@ function renderRealtime() {
       <div class="note">データが取得済みになると、このタブに自動で反映されます。</div>
     </div>
     <div class="card"><h2>オリジナル展示</h2>
+      ${partialWaka?'<div class="note">公式未計測の項目は「-」で表示します。本予想には未使用です。</div>':""}
       ${officialEvidence?.stabilizer===true&&officialEvidence.entries.some(r=>r.lap_time===null)?'<div class="note">安定板使用：一周タイムは公式測定不能。合算・平均との差は欠測の艇では表示しません。</div>':""}
       ${hasOriginal ? `<div class="table-scroll"><table><tr><th>枠</th><th>${currentVenueSlug === "kiryu" ? "半周" : "1周"}</th><th>回り足</th><th>直線</th><th>展示</th><th>合算</th><th>平均との差</th></tr>
         ${[1,2,3,4,5,6].map((n) => {

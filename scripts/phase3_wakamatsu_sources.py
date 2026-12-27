@@ -66,9 +66,9 @@ def direct(html,date,r,deadline,ids):
     short="1200m" in heads[0];need(short or not re.search(r"周回短縮|2周レース",flags),"distance ambiguous")
     order=[x["lane"] for x in ex]
     return {"racers":[{k:v for k,v in boats[i].items() if k!="exhibition_time"} for i in range(1,7)],"actual_entry":order,"entry_changed":order!=list(range(1,7)),"weather":txt(wx[0]),"wind_direction":d[0],"wind_speed":weather("is-wind",r"\d+(?:\.\d+)?m"),"wave_height":weather("is-wave",r"\d+(?:\.\d+)?cm"),"air_temperature":weather("is-direction",r"-?\d+(?:\.\d+)?(?:℃|°C)"),"water_temperature":weather("is-waterTemperature",r"-?\d+(?:\.\d+)?(?:℃|°C)"),"stabilizer":stabilizer,"lap_shortened":short},ex
-def original(html,ex,root):
-    code='import fs from "node:fs";import {parseOriginalRows,parseBeforeRows} from "./cloudflare-collector/kyushu.mjs";const h=fs.readFileSync(0,"utf8");console.log(JSON.stringify({o:parseOriginalRows(h,"wakamatsu"),b:parseBeforeRows(h,"wakamatsu")}));'
-    parsed=json.loads(subprocess.check_output(["node","--input-type=module","-e",code],input=html,text=True,cwd=root,timeout=10))
+def original(html,ex,root,allow_partial=False):
+    code='import fs from "node:fs";import {parseOriginalRows,parseBeforeRows} from "./cloudflare-collector/kyushu.mjs";const h=fs.readFileSync(0,"utf8");console.log(JSON.stringify({o:parseOriginalRows(h,"wakamatsu",{allowPartial:process.argv[1]==="partial"}),b:parseBeforeRows(h,"wakamatsu")}));'
+    parsed=json.loads(subprocess.check_output(["node","--input-type=module","-e",code,"partial" if allow_partial else "complete"],input=html,text=True,cwd=root,timeout=10))
     b={x["lane"]:x for x in parsed["b"]};e={x["lane"]:x for x in ex};out=[]
     for o in parsed["o"]:
         x=e[o["lane"]];n=b.get(o["lane"],{})

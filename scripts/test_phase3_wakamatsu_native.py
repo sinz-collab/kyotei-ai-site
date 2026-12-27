@@ -27,4 +27,18 @@ class VenueIdentityTest(unittest.TestCase):
         self.assertEqual([e["start_time"] for e in entries],[-.09,-.04,.07,.06,.23,.18])
         self.assertTrue(all("start_style" not in e for e in entries))
         self.assertTrue(all("start_time" not in e for e in parse(raw.replace(" .18",""))))
+    def test_original_explicit_unmeasured(self):
+        head="<table><tr><th>枠</th><th>選手名</th><th>体重</th><th>チルト</th><th>展示タイム</th><th>一周</th><th>まわり足</th><th>直線</th></tr>"
+        html=head+''.join(f"<tr><td>{n}</td><td>選手{n}</td><td>52.0</td><td>-0.5</td><td>6.85</td><td>--.--</td><td>5.42</td><td>-.--</td></tr>" for n in range(1,7))+"</table>"
+        code='import fs from "node:fs";import {parseOriginalRows} from "./cloudflare-collector/kyushu.mjs";const h=fs.readFileSync(0,"utf8");console.log(JSON.stringify(parseOriginalRows(h,"wakamatsu",{allowPartial:process.argv[1]==="partial"})));'
+        root=Path(__file__).resolve().parent.parent
+        parse=lambda h,mode:json.loads(subprocess.check_output(["node","--input-type=module","-e",code,mode],input=h,text=True,cwd=root))
+        self.assertEqual(parse(html,"complete"),[])
+        entries=parse(html,"partial")
+        self.assertEqual(len(entries),6)
+        self.assertTrue(all(x["lap_time"] is None and x["straight_time"] is None and x["turn_time"]==5.42 for x in entries))
+        self.assertEqual(parse(html.replace("--.--","unknown"),"partial"),[])
+        self.assertEqual(parse(html.replace("5.42","-.--"),"partial"),[])
+        complete=html.replace("--.--","36.9").replace("-.--","5.9")
+        self.assertEqual(parse(complete,"complete"),parse(complete,"partial"))
 if __name__=="__main__":unittest.main()

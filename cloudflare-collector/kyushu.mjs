@@ -10,7 +10,7 @@ export function inspectOfficial(html,venue){
   const candidates=t.filter(x=>/展示\s*タイム|スタート展示|まわり足|回り足|登録番号/.test(x.text));
   return {venue,tables:candidates.map(x=>({header:x.rows.slice(0,2),rows:x.rows.slice(2,10)})),table_count:t.length};
 }
-export function parseOriginalRows(html,venue){
+export function parseOriginalRows(html,venue,{allowPartial=false}={}){
   const t=tables(html).find(x=>/一周/.test(x.text)&&/まわり足|回り足/.test(x.text)&&/直線/.test(x.text)&&/チルト/.test(x.text));
   if(!t)return [];
   const out=[];
@@ -25,7 +25,11 @@ export function parseOriginalRows(html,venue){
     const hits=[];
     for(let i=0;i+4<flat.length;i++){
       const a=flat.slice(i,i+5).map(num);
-      if(a.every(Number.isFinite)&&a[0]>=-1&&a[0]<=3&&a[1]>=5&&a[1]<=9&&a[2]>=30&&a[2]<=50&&a[3]>=3&&a[3]<=9&&a[4]>=4&&a[4]<=10)hits.push(a);
+      const raw=flat.slice(i,i+5),bounds=[[30,50],[3,9],[4,10]];
+      const measured=(v,k)=>Number.isFinite(v)&&v>=bounds[k][0]&&v<=bounds[k][1];
+      const partial=allowPartial&&venue==="wakamatsu";
+      const valid=bounds.every((_,k)=>measured(a[k+2],k)||(partial&&a[k+2]===null&&/^-+\.-+$/.test(raw[k+2])));
+      if(Number.isFinite(a[0])&&a[0]>=-1&&a[0]<=3&&Number.isFinite(a[1])&&a[1]>=5&&a[1]<=9&&valid&&a.slice(2).some((v,k)=>measured(v,k)))hits.push(a);
     }
     if(hits.length!==1)continue;
     const [tilt,exhibition_time,lap_time,turn_time,straight_time]=hits[0];

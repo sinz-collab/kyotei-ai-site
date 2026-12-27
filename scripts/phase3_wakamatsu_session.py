@@ -109,7 +109,15 @@ def main():
                 o=original(native_html,ex,ROOT)
             except Exception as e:
                 report(r,"original",str(e)[:200])
-                raise
+                # Keep explicitly unmeasured official values null, never pass partial rows to the engine.
+                partial=original(native_html,ex,ROOT,allow_partial=True)
+                need(any(x[k] is None for x in partial for k in ("lap_time","turn_time","straight_time")),"partial evidence required")
+                doc=envelope(r,c,{"entries":partial},stamp)
+                doc.update(source="official_wakamatsu_venue",complete=False,status="partial")
+                prior=existing(r,"original_exhibition_partial",c)
+                if not prior or prior.get("data")!=doc["data"]:put(key(r,"original_exhibition_partial"),doc,c)
+                report(r,"original","verified partial original exhibition; engine waits for complete measurements")
+                return False
             doc=envelope(r,c,{"entries":o},stamp);doc["source"]="official_wakamatsu_venue";raw["original_exhibition.json"]=doc;put(key(r,"original_exhibition"),doc,c)
         report(r,"live","verified direct/exhibition/original R2 readback")
         # Never spend the prediction reserve on late execution, but retain all actual LIVE captured above.
