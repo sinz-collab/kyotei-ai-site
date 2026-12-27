@@ -14,25 +14,6 @@ jobs:
       CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
-      - name: Read shadow R2 status (no writes)
-        run: |
-          set -euo pipefail
-          if [[ -z "$CF_ACCOUNT" ]]; then CF_ACCOUNT=$(curl -fsS --max-time 20 -H "Authorization: Bearer $CF_TOKEN" 'https://api.cloudflare.com/client/v4/accounts?per_page=50' | jq -er 'select(.success and (.result|length)==1)|.result[0].id'); fi
-          export CF_ACCOUNT
-          echo "::add-mask::$CF_ACCOUNT"
-          PYTHONPATH=scripts python -u - <<'PY'
-          import json
-          from phase3_wakamatsu_tide import r2,now
-          day=now().date().isoformat()
-          for race in range(1,13):
-              print("Race",race)
-              for stage in ("direct","exhibition","original_exhibition","status-live","status-prediction","prediction","odds","status-market","result"):
-                  raw=r2(f"phase3/wakamatsu/live/{day}/{race:02d}/{stage}.json")
-                  if raw is None: print(stage,"missing");continue
-                  v=json.loads(raw)
-                  print(stage,{k:v.get(k) for k in ("date","deadline","fetched_at","at","message","status")}, "odds_count",len(v.get("data",{}).get("odds",{})) if stage=="odds" else "")
-          PY
-
       - name: Diagnose R1 archive only, no prediction or R2 writes
         shell: bash
         run: |
@@ -58,6 +39,12 @@ jobs:
           raw=r2("phase3/wakamatsu/live/"+day+"/01/exhibition.json")
           assert raw
           ex=json.loads(raw)["data"]["entries"]
+          from bs4 import BeautifulSoup
+          soup=BeautifulSoup(x["html"],"html.parser")
+          for table in soup.find_all("table"):
+              content=table.get_text(" ",strip=True)
+              if any(term in content for term in ("一周","1周","回り足","まわり足","直線","オリジナル")):
+                  print("OFFICIAL-TABLE",content[:1800])
           print("Archived source only; compare to stored pre-cutoff exhibition")
           try: print("Original parser result count",len(original(x["html"],ex,ROOT)))
           except Exception as e: print("Original parser error:",str(e)[:200])
