@@ -130,13 +130,14 @@ def main():
         data=parse_result(d["html"],day,r,c.strftime("%H:%M"),ids(r))
         put(r,"result",envelope(r,c,t,data));report(r,"result","verified");return True
     def lane(kind):
-        pending=set(rs)
+        pending=set(rs);schedule_failures=0
         while pending and not stop.is_set() and now().date().isoformat()==day and (now().hour,now().minute)<(23,50):
-            try:cs=schedule()
+            try:cs=schedule();schedule_failures=0
             except PermissionError as e:report(first,kind,e);return
             except Exception as e:
                 report(first,kind,e)
-                if all(now()>deadlines[r]+timedelta(minutes=60) for r in pending):break
+                schedule_failures+=1
+                if schedule_failures>=4 and all(now()>deadlines[r]+timedelta(minutes=60) for r in pending):break
                 stop.wait(30);continue
             for r in sorted(pending.copy()):
                 c=cs[r];t=now()

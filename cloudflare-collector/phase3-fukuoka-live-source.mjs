@@ -6,6 +6,7 @@ export default {async fetch(req,env){
  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
  if(req.method!=="GET"||req.headers.get("x-probe-key")!==env.PROBE_KEY||date!==today||Date.now()>Number(env.EXPIRES))return new Response("Not found",{status:404});
  try{
+ if(u.pathname==="/health")return Response.json({status:"ready",venue:"fukuoka",date});
  if(u.pathname==="/schedule")return Response.json(await collectNationalDeadlines("fukuoka",date));
  if(u.pathname!=="/source"||!Number.isInteger(race)||race<1||race>12||!["beforeinfo","odds3t","raceresult","native"].includes(page))return new Response("Not found",{status:404});
  const base={date,venue:"fukuoka",race,page};

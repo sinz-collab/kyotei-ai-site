@@ -100,7 +100,12 @@ jobs:
           curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/fuku-reader.json;type=application/json" -F "phase3-fukuoka-live-reader.mjs=@cloudflare-collector/phase3-fukuoka-live-reader.mjs;type=application/javascript+module" "$reader" | jq -e '.success' >/dev/null
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$reader/subdomain" | jq -e '.success' >/dev/null
           export LIVE_URL="https://$worker.$sub.workers.dev" LIVE_KEY="$key"
-          sleep 5
+          ready=0
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 -H "x-probe-key: $LIVE_KEY" "$LIVE_URL/health?date=$TARGET_DATE" | jq -e --arg d "$TARGET_DATE" '.status=="ready" and .venue=="fukuoka" and .date==$d' >/dev/null; then ready=1; break; fi
+            sleep 5
+          done
+          [[ "$ready" == 1 ]] || { echo "Fukuoka Worker readiness not confirmed"; exit 1; }
           python -u scripts/phase3_fukuoka_session.py
 
   # One-time verification of the meeting already ended before deployment.
@@ -174,5 +179,10 @@ jobs:
           curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/fuku-reader.json;type=application/json" -F "phase3-fukuoka-live-reader.mjs=@cloudflare-collector/phase3-fukuoka-live-reader.mjs;type=application/javascript+module" "$reader" | jq -e '.success' >/dev/null
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$reader/subdomain" | jq -e '.success' >/dev/null
           export LIVE_URL="https://$worker.$sub.workers.dev" LIVE_KEY="$key"
-          sleep 5
+          ready=0
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 -H "x-probe-key: $LIVE_KEY" "$LIVE_URL/health?date=$TARGET_DATE" | jq -e --arg d "$TARGET_DATE" '.status=="ready" and .venue=="fukuoka" and .date==$d' >/dev/null; then ready=1; break; fi
+            sleep 5
+          done
+          [[ "$ready" == 1 ]] || { echo "Fukuoka Worker readiness not confirmed"; exit 1; }
           python -u scripts/phase3_fukuoka_session.py
