@@ -23,8 +23,33 @@ def parse_odds(html,date,r,deadline,names):
     verified_identity(BeautifulSoup(html,"html.parser"),date,r,deadline,"odds3t")
     return common.parse_odds(html,date,r,deadline,names)
 def parse_result(html,date,r,deadline,ids):
-    verified_identity(BeautifulSoup(html,"html.parser"),date,r,deadline,"raceresult")
-    return common.parse_result(html,r,deadline,ids)
+    s=BeautifulSoup(html,"html.parser");verified_identity(s,date,r,deadline,"raceresult")
+    finish=table(s,["着","枠","ボートレーサー","レースタイム"])
+    start=table(s,["スタート情報"])
+    need(len(finish)==len(start)==7,"six finish and start rows required")
+    starts={}
+    for course,row in enumerate(start[1:],1):
+        need(len(row)==1,"start row")
+        m=re.fullmatch(r"([1-6])((?:F|L)?0?\.\d{2})(逃げ|差し|まくり|まくり差し|抜き|恵まれ)?",txt(row[0]))
+        need(m is not None,"start format");lane=int(m[1]);need(lane not in starts,"start duplicate")
+        starts[lane]={"course":course,"start_raw":m[2]}
+    entries=[]
+    for place,row in enumerate(finish[1:],1):
+        finish_status=txt(row[0]);exceptional=finish_status in ("転","落","沈","失","妨","エ","不","F","L","欠")
+        need(len(row)==4 and (finish_status==str(place) or (place>3 and exceptional)),"nonstandard finish")
+        need(not any(x["place"] is None for x in entries) or exceptional,"rank after nonfinish")
+        lane=int(txt(row[1]));match=re.match(r"(\d{4})(\D.+)",txt(row[2]));need(match is not None,"racer registration")
+        player=int(match[1]);need(ids.get(lane)==player and lane in starts and lane not in [x["lane"] for x in entries],"racer mismatch")
+        entries.append({"place":None if exceptional else place,"lane":lane,"player_id":player,**starts[lane],"race_time":txt(row[3]) or None,**({"finish_status":finish_status} if exceptional else {})})
+    order=[x["lane"] for x in entries[:3]]
+    payout=table(s,["勝式","組番","払戻金","人気"])
+    need(len(payout)>=3 and len(payout[1])==4 and txt(payout[1][0])=="3連単" and len(payout[2])==3 and all(not txt(x) for x in payout[2]),"ambiguous trifecta payout")
+    need(txt(payout[1][1])=="-".join(map(str,order)),"payout/order mismatch")
+    money=re.fullmatch(r"[¥￥]([\d,]+)",txt(payout[1][2]));need(money is not None,"payout")
+    amount=int(money[1].replace(",",""));pop=int(txt(payout[1][3]));need(amount>0 and 1<=pop<=120,"payout/popularity")
+    k=table(s,["決まり手"]);need(len(k)==2 and len(k[1])==1,"kimarite table")
+    kimarite=txt(k[1][0]);need(kimarite in ("逃げ","差し","まくり","まくり差し","抜き","恵まれ"),"kimarite")
+    return {"entries":entries,"order":order,"payout3t":amount,"popularity3t":pop,"kimarite":kimarite}
 common.identity=identity
 def number(s,pattern):
     need(re.fullmatch(pattern,s) is not None,"invalid number "+s)

@@ -43,7 +43,7 @@ def main():
     commit,card=m;first=int(os.environ["FIRST"]);need(first in (1,7),"segment")
     racers={r["race"]:r for r in card["races"]};rs=list(range(first,first+6))
     base=f"phase3/fukuoka/live/{day}/";lock=threading.Lock();stamps={};deadlines={r:cutoff(day,racers[r]["deadline"]) for r in racers};last_schedule=0
-    denied=set();checked=set();stop=threading.Event()
+    denied=set();stop=threading.Event()
     def key(r,k):return base+f"{r:02d}/{k}.json"
     def read(r,k):
         raw=r2(key(r,k))
@@ -63,10 +63,8 @@ def main():
             print(f"{now().isoformat()} {r}R {k}: {v}",flush=True);stamps[(r,k)]=v
     def guard(host):
         if host in denied:raise PermissionError("source blocked")
-        if host in checked:return
         if r2(base+"blocked-"+host+".json"):
             denied.add(host);raise PermissionError("source blocked earlier today")
-        checked.add(host)
     def block(host):
         denied.add(host);r2(base+"blocked-"+host+".json",encode({"date":day,"venue":"fukuoka","source":host,"at":now().isoformat()}))
     def schedule(force=False):
@@ -130,7 +128,7 @@ def main():
         data=parse_result(d["html"],day,r,c.strftime("%H:%M"),ids(r))
         put(r,"result",envelope(r,c,t,data));report(r,"result","verified");return True
     def lane(kind):
-        pending=set(rs);schedule_failures=0
+        pending=set(rs);schedule_failures=0;late_rounds=0
         while pending and not stop.is_set() and now().date().isoformat()==day and (now().hour,now().minute)<(23,50):
             try:cs=schedule();schedule_failures=0
             except PermissionError as e:report(first,kind,e);return
@@ -157,7 +155,9 @@ def main():
                     # Venue original denied: still capture independent national LIVE.
                     if kind=="live" and existing(r,"exhibition",c):pending.remove(r)
                 except Exception as e:report(r,kind,e)
-            if kind=="result" and pending and all(now()>cs[r]+timedelta(minutes=45) for r in pending):break
+            if kind=="result" and pending and all(now()>cs[r]+timedelta(minutes=45) for r in pending):
+                late_rounds+=1
+                if late_rounds>=3:break
             stop.wait(12 if kind=="odds" else 24)
     result_only=os.environ.get("RESULT_ONLY")=="1"
     threads=[threading.Thread(target=lane,args=(k,),daemon=True) for k in (("result",) if result_only else ("live","odds","result"))]
