@@ -587,7 +587,7 @@ jobs:
     if: ${{ !cancelled() && needs.prepare.outputs.fuku_live1 != '' }}
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-fukuoka-live.yml@316d5601ef1c4f95c29f96c6e63c911ca3252082
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-fukuoka-live.yml@3ddfafd69b5697968d3c485d94203ee33a4f4537
     with:
       shadow_sha: ${{ needs.prepare.outputs.fuku_live1 }}
       date: ${{ needs.prepare.outputs.wake_date }}
@@ -599,7 +599,7 @@ jobs:
     if: ${{ !cancelled() && needs.prepare.outputs.fuku_live7 != '' }}
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-fukuoka-live.yml@316d5601ef1c4f95c29f96c6e63c911ca3252082
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-fukuoka-live.yml@3ddfafd69b5697968d3c485d94203ee33a4f4537
     with:
       shadow_sha: ${{ needs.prepare.outputs.fuku_live7 }}
       date: ${{ needs.prepare.outputs.wake_date }}
