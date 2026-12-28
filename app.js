@@ -932,12 +932,12 @@ async function loadPhase3AshiyaEngine(){
     target._phase3AshiyaEngine={...v,predictionStage:{...v.predictionStage,label:"本予想（検証）",badge:"本予想（検証）"}};
   }catch(_){}
 }
-async function fetchWakamatsuShadow(date,raceNo,kind,payload,target){
+async function fetchWakamatsuShadow(date,raceNo,kind,payload,target,venue="wakamatsu"){
   try{
-    const url="https://kyotei-phase3-wakamatsu-live-reader.sinz1981.workers.dev/live/"+date+"/"+raceNo+"/"+kind+".json";
+    const url="https://kyotei-phase3-"+venue+"-live-reader.sinz1981.workers.dev/live/"+date+"/"+raceNo+"/"+kind+".json";
     const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(5000)});if(!r.ok)return null;
     const d=await r.json(),cut=Date.parse(date+"T"+d.deadline+":00+09:00"),t=Date.parse(d.fetched_at);
-    if(currentPayload!==payload||race()!==target||d.schema!==1||d.venue!=="wakamatsu"||d.date!==date||Number(d.race_no)!==Number(raceNo)||d.morning_commit!==manifest.phase3MorningCommit||!(kind==="original_exhibition_partial"?d.status==="partial"&&d.complete===false&&d.source==="official_wakamatsu_venue":d.status==="complete"&&d.complete===true)||!d.data||!Number.isFinite(t)||t>Date.now())return null;
+    if(currentPayload!==payload||race()!==target||d.schema!==1||d.venue!==venue||d.date!==date||Number(d.race_no)!==Number(raceNo)||d.morning_commit!==manifest.phase3MorningCommit||!(kind==="original_exhibition_partial"?d.status==="partial"&&d.complete===false&&d.source==="official_wakamatsu_venue":d.status==="complete"&&d.complete===true)||!d.data||!Number.isFinite(t)||t>Date.now())return null;
     const officialFinal=kind==="result"&&d.source==="official_wakamatsu_result"&&d.official_result_final===true&&d.deadline===null;
     if(!officialFinal&&(!Number.isFinite(cut)||!(kind==="result"?t>=cut+9*60000:cut-25*60000<=t&&t<cut)))return null;
     if(officialFinal){const v=d.data;if(v.entries?.length!==6||v.order?.length!==3||v.order.join("-")!==v.entries.slice(0,3).map(x=>x.lane).join("-")||v.entries.some((x,i)=>x.place!==i+1&&!(i>=3&&x.place===null&&["転","落","沈","失","妨","エ","不"].includes(x.finish_status)))||v.entries.some((x,i)=>x.place!==null&&v.entries.slice(0,i).some(y=>y.place===null))||!Number.isInteger(v.payout3t)||v.payout3t<=0||!Number.isInteger(v.popularity3t)||v.popularity3t<1||v.popularity3t>120)return null;}
@@ -950,7 +950,7 @@ async function fetchWakamatsuShadow(date,raceNo,kind,payload,target){
     if(kind==="odds"&&(Object.keys(d.data.odds||{}).length!==120||Object.values(d.data.odds).some(x=>!Number.isFinite(x)||x<1)))return null;
     if(kind==="prediction"){
       const end=Date.parse(d.completed_at),p=d.data.predictionFinal;
-      if(d.engine_commit!=="9e1629ff437d120aec7a691cad25fad3aa748948"||d.prediction_input_before_cutoff!==true||!(t<=end&&end<cut&&end<=Date.now())||p?.finalPredictionStatus!=="complete"||p.tickets?.length!==10||p.flyPrediction?.tickets?.length!==10)return null;
+      if(d.engine_commit!==(venue==="fukuoka"?"08c69cf039a56d159eeec48e4f684a1f5896ff21":"9e1629ff437d120aec7a691cad25fad3aa748948")||d.prediction_input_before_cutoff!==true||!(t<=end&&end<cut&&end<=Date.now())||p?.finalPredictionStatus!=="complete"||p.tickets?.length!==10||(venue==="wakamatsu"&&p.flyPrediction?.tickets?.length!==10))return null;
     }
     return d;
   }catch(_){return null;}
@@ -963,13 +963,13 @@ async function loadLiveRace() {
   const date = currentPayload.date;
   const raceNo = String(currentRaceNo).padStart(2, "0");
   const root = `${date}/${currentVenueSlug}/${raceNo}`;
-  const wakaShadow=window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&currentVenueSlug==="wakamatsu";
+  const wakaShadow=window.KYOTEI_VALIDATION_MODE&&manifest?.phase3Origin==="shared_existing_morning"&&["wakamatsu","fukuoka"].includes(currentVenueSlug);
   const payload=currentPayload,target=race();
-  const names = ["direct", "exhibition", "original_exhibition", "odds", "result",...(wakaShadow?["prediction","original_exhibition_partial"]:[])];
+  const names = ["direct", "exhibition", "original_exhibition", "odds", "result",...(wakaShadow?["prediction",...(currentVenueSlug==="wakamatsu"?["original_exhibition_partial"]:[])]:[])];
   const documents = {};
   await Promise.all(names.map(async (name) => {
     try {
-      documents[name] = wakaShadow?await fetchWakamatsuShadow(date,raceNo,name,payload,target):await fetchLiveJson(`${root}/${name}.json`);
+      documents[name] = wakaShadow?await fetchWakamatsuShadow(date,raceNo,name,payload,target,currentVenueSlug):await fetchLiveJson(`${root}/${name}.json`);
     } catch (_) {
       documents[name] = null;
     }

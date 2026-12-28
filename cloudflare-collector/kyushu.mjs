@@ -50,7 +50,7 @@ export async function collectKyushu(venue,date,race){
   else{
     const pageUrl=root+"index.php?page=yosou-cyokuzen&race="+race;
     const p=await fetch(pageUrl,{signal:AbortSignal.timeout(12000)});
-    if(!p.ok)throw Error("race page unavailable");
+    if(!p.ok)throw Error("race page unavailable HTTP "+p.status);
     page=await p.text();
     const vars=["prmD","targetD","prmR"].map(k=>page.match(new RegExp("\\b"+k+"\\s*=\\s*[\"']([^\"']*)[\"']"))?.[1]??null);
     if(vars.some(x=>x===null)||vars[2]!=="&race="+race||/[<>\s]/.test(vars.join("")))throw Error("query identity mismatch");
@@ -67,7 +67,7 @@ export async function collectKyushu(venue,date,race){
     }
   }
   const r=await fetch(url,{headers:headers(venue==="fukuoka"?root+"index.php?page=yosou-cyokuzen&race="+race:root),signal:AbortSignal.timeout(12000)});
-  const html=await r.text();if(!r.ok||!html.trim())throw Error("empty official response");
+  const html=await r.text();if(!r.ok||!html.trim())throw Error("empty official response"+(venue==="fukuoka"?" HTTP "+r.status:""));
   let original=parseOriginalRows(html,venue);
   const before=parseBeforeRows(html,venue);
   if(venue==="fukuoka"){

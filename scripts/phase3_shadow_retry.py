@@ -10,6 +10,8 @@ REPO = "sinz-collab/kyotei-ai-site"
 def expected_names(venue, first=1):
     if venue == "wakamatsu" and first in (1, 7):
         return {f"wakamatsu_live{first} / session", f"wakamatsu_live{first} / test"}
+    if venue == "fukuoka" and first in (1, 7):
+        return {f"fukuoka_live{first} / session", f"fukuoka_live{first} / test"}
     if venue == "ashiya" and first in (1, 7):
         return {"ashiya / capture", "ashiya / engine", "ashiya / odds_results"}
     if venue == "omura":
