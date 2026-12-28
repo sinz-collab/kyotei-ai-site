@@ -14,7 +14,7 @@ on:
         type: boolean
         default: true
       wake_target:
-        description: 'Morning event: all, omura, ashiya1, ashiya7, wakamatsu, wakamatsu7, or none'
+        description: 'Morning event: all, omura, ashiya1, ashiya7, wakamatsu, wakamatsu7, fukuoka1, fukuoka7, or none'
         type: string
         default: none
       request_id:
@@ -50,6 +50,8 @@ jobs:
       waka_live7: ${{ steps.waka_live.outputs.first7 }}
       wake_date: ${{ steps.source.outputs.date }}
       waka_sweep: ${{ steps.waka_sweep.outputs.sha }}
+      fuku_live1: ${{ steps.fuku_live.outputs.first1 }}
+      fuku_live7: ${{ steps.fuku_live.outputs.first7 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -400,6 +402,49 @@ jobs:
           sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
           with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("sha="+sha+"\n")
           PY
+      - name: Arm Fukuoka independent six-race segments
+        id: fuku_live
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          python - <<'PY'
+          import hashlib,json,os,subprocess,sys
+          from datetime import datetime,timedelta
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          sys.path.insert(0,"scripts")
+          from phase3_shadow_retry import state as lane_state
+          now=datetime.now(ZoneInfo("Asia/Tokyo"));date=now.date().isoformat()
+          root=Path("cloudflare-data");p=json.loads((root/"phase3-morning-provenance.json").read_text())
+          v=p.get("venues",{}).get("fukuoka",{})
+          if p.get("date")!=date or p.get("origin")!="shared_existing_morning" or v.get("status")!="shared_morning_ready":raise SystemExit(0)
+          raw=(root/"venues"/"fukuoka"/(date.replace("-","")+".json")).read_bytes()
+          if hashlib.sha256(raw).hexdigest()!=v["sha256"]:raise ValueError("Fukuoka morning hash mismatch")
+          races=json.loads(raw)["races"]
+          if [int(r["race"]) for r in races]!=list(range(1,13)):raise ValueError("race identity")
+          armed=[]
+          for n in (1,7):
+              cut=datetime.fromisoformat(date+"T"+races[n-1]["deadline"]+":00+09:00")
+              if now<cut-timedelta(minutes=45) or (now.hour,now.minute)>=(23,45):continue
+              marker=root/f"phase3-fukuoka-live-{n}-request.json";attempt=1
+              if marker.exists():
+                  old=json.loads(marker.read_text())
+                  if old.get("date")==date:
+                      prior=str(old.get("bootstrap_run_id",""))
+                      if old.get("attempt",1)>=3 or not prior.isdigit() or prior==os.environ["GITHUB_RUN_ID"]:continue
+                      if lane_state(prior,"fukuoka",n)!="failed":continue
+                      attempt=int(old.get("attempt",1))+1
+              marker.write_text(json.dumps({"date":date,"venue":"fukuoka","scope":"shadow_only","first":n,"last":n+5,"attempt":attempt,"bootstrap_run_id":os.environ["GITHUB_RUN_ID"]})+"\n")
+              subprocess.run(["git","add",str(marker)],check=True);armed.append(n)
+          if armed:
+              subprocess.run(["git","commit","-m","Phase 3: arm Fukuoka shadow segments"],check=True)
+              subprocess.run(["git","push","origin","HEAD:refs/heads/cloudflare-auth-test"],check=True)
+              sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+              with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+                  for n in armed:f.write(f"first{n}={sha}\n")
+          PY
       - name: Plan independent wake-ups after morning validation (notification or schedule)
         id: wake
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.wake_target != 'none')
@@ -421,7 +466,7 @@ jobs:
               next_check=max(now+timedelta(minutes=5),now.replace(hour=6,minute=5,second=0,microsecond=0))
               targets.append(dict(target="morning",wake=int(next_check.timestamp()),date=date))
           if morning_ready:
-              for name,venue,first in (("omura","omura",1),("ashiya1","ashiya",1),("ashiya7","ashiya",7),("wakamatsu","wakamatsu",1),("wakamatsu7","wakamatsu",7)):
+              for name,venue,first in (("omura","omura",1),("ashiya1","ashiya",1),("ashiya7","ashiya",7),("wakamatsu","wakamatsu",1),("wakamatsu7","wakamatsu",7),("fukuoka1","fukuoka",1),("fukuoka7","fukuoka",7)):
                   if os.environ["TARGET"] not in ("all",name):continue
                   v=p.get("venues",{}).get(venue,{})
                   if v.get("status")!="shared_morning_ready":continue
@@ -535,4 +580,28 @@ jobs:
     with:
       shadow_sha: ${{ needs.prepare.outputs.waka_sweep }}
       date: ${{ needs.prepare.outputs.wake_date }}
+    secrets: inherit
+
+  fukuoka_live1:
+    needs: prepare
+    if: ${{ !cancelled() && needs.prepare.outputs.fuku_live1 != '' }}
+    permissions:
+      contents: read
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-fukuoka-live.yml@316d5601ef1c4f95c29f96c6e63c911ca3252082
+    with:
+      shadow_sha: ${{ needs.prepare.outputs.fuku_live1 }}
+      date: ${{ needs.prepare.outputs.wake_date }}
+      first: 1
+    secrets: inherit
+
+  fukuoka_live7:
+    needs: prepare
+    if: ${{ !cancelled() && needs.prepare.outputs.fuku_live7 != '' }}
+    permissions:
+      contents: read
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-fukuoka-live.yml@316d5601ef1c4f95c29f96c6e63c911ca3252082
+    with:
+      shadow_sha: ${{ needs.prepare.outputs.fuku_live7 }}
+      date: ${{ needs.prepare.outputs.wake_date }}
+      first: 7
     secrets: inherit
