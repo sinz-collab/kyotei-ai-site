@@ -158,12 +158,13 @@ def main():
                 except Exception as e:report(r,kind,e)
             if kind=="result" and pending and all(now()>cs[r]+timedelta(minutes=45) for r in pending):break
             stop.wait(12 if kind=="odds" else 24)
-    threads=[threading.Thread(target=lane,args=(k,),daemon=True) for k in ("live","odds","result")]
+    result_only=os.environ.get("RESULT_ONLY")=="1"
+    threads=[threading.Thread(target=lane,args=(k,),daemon=True) for k in (("result",) if result_only else ("live","odds","result"))]
     for t in threads:t.start()
     for t in threads:t.join()
     missing=[]
     for r in rs:
-        for k in ("direct","exhibition","original_exhibition","prediction","odds","result"):
+        for k in (("result",) if result_only else ("direct","exhibition","original_exhibition","prediction","odds","result")):
             if not read(r,k):missing.append(f"{r}R:{k}")
     print("Incomplete shadow lanes: "+", ".join(missing) if missing else "All requested shadow lanes verified")
     if missing:raise SystemExit(1)
