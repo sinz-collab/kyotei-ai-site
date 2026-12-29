@@ -38,7 +38,7 @@ jobs:
             /data/venues/karatsu/20261229.json
             /data/venues/shimonoseki/20261229.json
             /data/venues/wakamatsu/20261229.json
-      - name: Validate and publish safe venues to shadow only
+      - name: Validate and publish safe venues and re-arm isolated bootstrap
         run: |
           set -euo pipefail
           [[ "$(TZ=Asia/Tokyo date +%F)" == "$MORNING_DATE" ]] || exit 0
