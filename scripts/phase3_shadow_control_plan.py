@@ -30,6 +30,9 @@ def make_plan(root,day):
         if card.get("date")!=day or card.get("venueId")!=venue:raise ValueError("card identity "+venue)
         races=[{"race":int(x["race"]),"candidate_deadline":x["deadline"]} for x in card["races"]]
         if [x["race"] for x in races]!=list(range(1,13)) or not all(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",x["candidate_deadline"]) for x in races):raise ValueError("race identity "+venue)
+        if "ready_races" in v:
+            for row in races:
+                if row["race"] not in v["ready_races"]:row["prediction_admitted"]=False
         venues[venue]={"held":True,"races":races}
     return {"schema":1,"scope":"shadow_control_observe_only","date":day,"morning_commit":commit,"venues":venues}
 
@@ -41,7 +44,16 @@ def main():
     key=f"phase3/control/v1/plans/{day}.json"
     old=r2(key)
     if old==body:print("Control plan already current");return
-    if old is not None:raise ValueError("immutable control morning changed; needs explicit reconciliation")
+    if old is not None:
+        previous=json.loads(old)
+        # Only admit a previously blocked venue from the same pinned source.
+        if any(previous.get(k)!=plan.get(k) for k in ("schema","scope","date","morning_commit")) or set(previous["venues"])!=set(plan["venues"]):
+            raise ValueError("immutable control morning changed")
+        for venue, before in previous["venues"].items():
+            after=plan["venues"][venue]
+            if before!=after and not (before.get("morning_status")=="not_ready" and after.get("held") is True and venue=="ashiya"):
+                raise ValueError("unsafe control plan change")
+
     r2(key,body)
     if r2(key)!=body:raise ValueError("control plan readback mismatch")
     print("Verified shadow control plan published",day,[(v,x["held"]) for v,x in plan["venues"].items()])

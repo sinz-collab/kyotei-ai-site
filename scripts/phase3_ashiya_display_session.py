@@ -23,7 +23,9 @@ for r in doc["races"]:
 assert [x[1]["race"] for x in races]==list(range(1,13))
 first=int(os.environ.get("ASHIYA_FIRST","1"));last=int(os.environ.get("ASHIYA_LAST","12"))
 assert 1<=first<=last<=12
-races=[x for x in races if first<=x[1]["race"]<=last]
+from phase3_shared_morning import admitted
+races=[x for x in races if first<=x[1]["race"]<=last and admitted(prov["venues"]["ashiya"],x[1]["race"])]
+if not races:raise SystemExit(0)
 assert all(a[0]<b[0] for a,b in zip(races,races[1:]))
 strict=os.environ.get("ASHIYA_PRE_CUTOFF_ONLY")=="1"
 done=set();failed=set();post_attempts={}

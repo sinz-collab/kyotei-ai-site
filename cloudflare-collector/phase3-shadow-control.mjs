@@ -25,8 +25,11 @@ export function observe(plan,v,keys,ms){
  if(!x.held)return [{...base,race:0,candidate_deadline:null,state:x.morning_status==="not_ready"?"morning_not_ready":"not_held",artifacts:{},missing:[],source_blocked:false}];
  const blocked=v==="wakamatsu"&&keys.has(prefixes(v,plan.date)[0]+"market-source-blocked.json");
  const resultBlocked=v==="wakamatsu"&&keys.has(prefixes(v,plan.date)[0]+"result-source-blocked.json");
- return x.races.map(({race,candidate_deadline})=>{
+ return x.races.map(({race,candidate_deadline,prediction_admitted})=>{
   const cut=Date.parse(plan.date+"T"+candidate_deadline+":00+09:00"),artifacts=evidence(v,plan.date,race,keys),missing=Object.keys(artifacts).filter(k=>!artifacts[k]);
+  if(prediction_admitted===false){
+   return {...base,race,candidate_deadline,state:artifacts.result?"result_only_complete":"result_only_pending",artifacts,missing:artifacts.result?[]:["result"],source_blocked:false};
+  }
   const preMissing=missing.filter(k=>k!=="result");
   let state=missing.length===0?"artifacts_present":ms<cut-25*60000?"waiting_candidate_window":ms<cut?"candidate_live_window":ms<cut+80*60000?"after_candidate_cutoff":"needs_review";
   // No deadline authority here; missing evidence is a review signal, never permission to predict late.

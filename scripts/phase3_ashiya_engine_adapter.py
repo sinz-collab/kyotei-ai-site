@@ -68,12 +68,12 @@ def documents(e,gate,morning,prov,now,source_sha):
 def main():
     p=argparse.ArgumentParser();p.add_argument("--engine-root",type=Path,required=True);p.add_argument("--evidence",type=Path,required=True);p.add_argument("--gate",type=Path,required=True);p.add_argument("--output",type=Path,required=True);a=p.parse_args()
     from phase3_replay import execute_adopted,prediction
-    from phase3_shared_morning import guard
+    from phase3_shared_morning import guard_partial
     root=Path(__file__).resolve().parents[1]/"cloudflare-data"
     raw=a.evidence.read_bytes();e=json.loads(raw);gate=json.loads(a.gate.read_bytes());prov=json.loads((root/"phase3-morning-provenance.json").read_bytes())
     mraw=(root/"venues/ashiya"/(e["date"].replace("-","")+".json")).read_bytes()
     need(digest(mraw)==prov["venues"]["ashiya"]["sha256"],"morning hash mismatch")
-    m=json.loads(mraw);guard(m,"ashiya",e["date"],stamp(prov["source_commit_time"]))
+    m=json.loads(mraw);guard_partial(m,"ashiya",e["date"],stamp(prov["source_commit_time"]),prov["venues"]["ashiya"],e["race_no"])
     head=subprocess.check_output(["git","-C",str(a.engine_root),"rev-parse","HEAD"],text=True).strip()
     need(head==PIN,"engine pin mismatch")
     raw_docs=documents(e,gate,m,prov,datetime.now(JST),digest(raw))

@@ -37,14 +37,26 @@ class AshiyaMorningTests(unittest.TestCase):
                 rel=f"venues/{slug}/20261229.json"
                 venues.append(dict(slug=slug,open=True,predictionAvailable=True,dataPath=rel,firstDeadline=deadline))
                 src=root/"data"/rel;src.parent.mkdir(parents=True)
-                doc=dict(venueId=slug,date=date,races=[dict(race=i,deadline=deadline,racers=[dict(lane=n) for n in range(1,7)],prediction={"valid":True}) for i in range(1,13)])
+                doc=dict(venueId=slug,date=date,races=[dict(race=i,deadline=("10:20" if slug=="karatsu" and i>=3 else deadline),racers=[dict(lane=n,player_id=n,name=str(n)) for n in range(1,7)],prediction={"valid":True},**({"live":{"bad":True},"result":{"bad":True}} if slug=="karatsu" and i<=2 else {"live":{"bad":True}} if slug=="karatsu" and i==3 else {})) for i in range(1,13)])
                 src.write_text(json.dumps(doc))
             (root/"data/manifest.json").write_text(json.dumps(dict(date=date,venues=venues)))
             with patch("sys.argv",["mirror","--source",str(root),"--commit",sha,"--date",date,"--output",str(out)]),patch("subprocess.check_output",side_effect=[sha,date+"T09:40:00+09:00"]):
                 main()
             p=json.loads((out/"phase3-morning-provenance.json").read_text())
-            self.assertEqual(p["venues"]["karatsu"]["reason"],"source_commit_after_deadline")
+            v=p["venues"]["karatsu"]
+            self.assertEqual(v["ready_races"],list(range(4,13)))
+            self.assertEqual(v["blocked_races"],{"1":"source_commit_after_deadline","2":"source_commit_after_deadline","3":"unexpected_live_or_result"})
             self.assertEqual(p["venues"]["fukuoka"]["status"],"shared_morning_ready")
-            self.assertFalse((out/"venues/karatsu/20261229.json").exists())
+            from phase3_shared_morning import guard_partial
+            card=json.loads((out/"venues/karatsu/20261229.json").read_text())
+            for row in card["races"][:3]:
+                self.assertNotIn("prediction",row);self.assertNotIn("live",row);self.assertNotIn("result",row)
+            stamp=datetime.fromisoformat(date+"T09:40:00+09:00")
+            guard_partial(card,"karatsu",date,stamp,v,4)
+            with self.assertRaisesRegex(ValueError,"race_not_admitted"):
+                guard_partial(card,"karatsu",date,stamp,v,1)
+            card["races"][0]["live"]={"bad":True}
+            with self.assertRaisesRegex(ValueError,"blocked_race_contains"):
+                guard_partial(card,"karatsu",date,stamp,v,4)
             self.assertEqual((out/"venues/fukuoka/20261229.json").read_bytes(),(root/"data/venues/fukuoka/20261229.json").read_bytes())
 if __name__=="__main__":unittest.main()

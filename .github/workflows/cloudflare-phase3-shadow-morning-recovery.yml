@@ -43,14 +43,33 @@ jobs:
           set -euo pipefail
           [[ "$(TZ=Asia/Tokyo date +%F)" == "$MORNING_DATE" ]] || exit 0
           python scripts/phase3_ashiya_morning_test.py
-          if ! jq -e --arg d "$MORNING_DATE" '.date==$d and .origin=="shared_existing_morning"' cloudflare-data/phase3-morning-provenance.json >/dev/null; then
-            python scripts/phase3_shared_morning.py --source morning --commit "$MORNING_COMMIT" --date "$MORNING_DATE" --output "$RUNNER_TEMP/shared-morning"
-            cat "$RUNNER_TEMP/shared-morning/phase3-morning-provenance.json" >> "$GITHUB_STEP_SUMMARY"
-            cp -a "$RUNNER_TEMP/shared-morning/." cloudflare-data/
-            git add cloudflare-data/manifest.json cloudflare-data/phase3-morning-provenance.json cloudflare-data/venues
-            git config user.name github-actions[bot]
-            git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-            git commit -m "Phase 3: recover verified December 29 morning"
+          python scripts/phase3_shared_morning.py --source morning --commit "$MORNING_COMMIT" --date "$MORNING_DATE" --output "$RUNNER_TEMP/shared-morning"
+          python - <<'PY'
+          import json,os,shutil
+          from pathlib import Path
+          root=Path("cloudflare-data");fresh=Path(os.environ["RUNNER_TEMP"])/"shared-morning"
+          def read(p):return json.loads(p.read_text())
+          def write(p,d):p.write_text(json.dumps(d,ensure_ascii=False,indent=2)+"\n")
+          old=read(root/"phase3-morning-provenance.json");new=read(fresh/"phase3-morning-provenance.json")
+          if any(old[k]!=new[k] for k in ("date","source_commit","source_commit_time","origin")):raise SystemExit("different source; refuse overwrite")
+          manifest=read(root/"manifest.json");candidate=read(fresh/"manifest.json")
+          for venue in ("ashiya","karatsu"):
+              a=old["venues"][venue];b=new["venues"][venue]
+              if a.get("status")!="not_ready" or a.get("reason")!="source_commit_after_deadline":continue
+              if b.get("status")!="shared_morning_ready" or "ready_races" not in b:raise SystemExit("partial validation failed")
+              for name in (old["date"].replace("-","")+".json","latest.json"):
+                  dest=root/"venues"/venue/name;dest.parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copyfile(fresh/"venues"/venue/name,dest)
+              entry=next(x for x in candidate["venues"] if x["slug"]==venue)
+              manifest["venues"]=[entry if x["slug"]==venue else x for x in manifest["venues"]]
+              old["venues"][venue]=b
+          write(root/"phase3-morning-provenance.json",old);write(root/"manifest.json",manifest)
+          PY
+          git add cloudflare-data/manifest.json cloudflare-data/phase3-morning-provenance.json cloudflare-data/venues/ashiya cloudflare-data/venues/karatsu
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          if ! git diff --cached --quiet; then
+            git commit -m "Phase 3: recover verified races of delayed December 29 meetings"
             git push origin HEAD:refs/heads/cloudflare-auth-test
           fi
           gh workflow run cloudflare-phase3-shadow-bootstrap.yml --repo sinz-collab/kyotei-ai-site --ref main -f dry_run=false -f wake_target=all

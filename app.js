@@ -2886,6 +2886,7 @@ function renderTide() {
 }
 
 function renderPrediction() {
+  if (window.KYOTEI_VALIDATION_MODE && race()?.phase3MorningUnavailable) return `<div class="card"><h2>予想なし</h2><div class="note">締切前の朝予想を確認できないため、このレースの予想は作成しません。</div></div>`;
   if (!currentPredictionAvailable) {
     return `<div class="card"><h2>予想準備中</h2><div class="note">当日用予想データ未生成<br>架空の確率、SAB、買い目は表示しません。</div></div>`;
   }

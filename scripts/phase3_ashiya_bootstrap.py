@@ -20,7 +20,7 @@ def plan(root,now,retry=()):
     if not all(a<b for a,b in zip(times,times[1:])):raise ValueError("Ashiya deadlines")
     for first in (1,7):
         c=times[first-1]
-        if c-timedelta(minutes=45)<=now<times[first+4]:
+        if c-timedelta(minutes=45)<=now<times[first+5]+(timedelta(minutes=30) if 'ready_races' in v else timedelta(0)):
             marker=root/f"phase3-ashiya-auto-{first}-request.json"
             if marker.exists() and json.loads(marker.read_text()).get("date")==date and first not in retry:continue
             return first

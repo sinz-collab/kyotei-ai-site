@@ -79,7 +79,9 @@ def main():
     need(set(races) == set(range(1, 13)), "incomplete race schedule")
     first=int(os.environ.get("ASHIYA_FIRST","1"));last=int(os.environ.get("ASHIYA_LAST","12"))
     need(1<=first<=last<=12,"invalid race range")
-    races={r:v for r,v in races.items() if first<=r<=last}
+    from phase3_shared_morning import admitted
+    races={r:v for r,v in races.items() if first<=r<=last and admitted(prov["venues"]["ashiya"],r)}
+    if not races:print("No admitted prediction races in segment");return
     base = "https://api.cloudflare.com/client/v4/accounts/"+os.environ["CF_ACCOUNT"]+"/r2/buckets/kyotei-cloudflare-shadow/objects/"
     auth = {"Authorization":"Bearer "+os.environ["CF_TOKEN"]}
     gate_headers = {"x-probe-key":os.environ["GATE_KEY"], "Content-Type":"application/json"}
