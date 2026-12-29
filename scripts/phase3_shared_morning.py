@@ -31,8 +31,9 @@ def mirror_optional(entry,source_root,output,date,stamp):
         raw=(source_root/"data"/relative).read_bytes()
         guard(json.loads(raw),slug,date,stamp)
     except (OSError,ValueError,KeyError,TypeError) as exc:
-        disable(entry,"optional_morning_not_verified")
-        return {"status":"not_ready","reason":type(exc).__name__}
+        reason=str(exc) if isinstance(exc,ValueError) and str(exc) in ("source_commit_after_deadline","unexpected_live_or_result","unexpected_live_stage","missing_morning_prediction") else type(exc).__name__
+        disable(entry,"phase3_morning_not_verified")
+        return {"status":"not_ready","reason":reason}
     target=output/relative;target.parent.mkdir(parents=True,exist_ok=True)
     target.write_bytes(raw)
     (target.parent/"latest.json").write_bytes(raw)
@@ -100,11 +101,26 @@ def main():
         if not entry.get("open"):
             report["venues"][slug]={"status":"not_held"}
             continue
+        # A late first race must not block unrelated venues. Keep the original
+        # cutoff guard: never copy or use a meeting that began before this source.
+        first=entry.get("firstDeadline")
+        if isinstance(first,str) and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",first):
+            first_cut=datetime.fromisoformat(a.date+"T"+first+":00+09:00")
+            if stamp>=first_cut:
+                disable(entry,"phase3_morning_not_verified")
+                report["venues"][slug]={"status":"not_ready","reason":"source_commit_after_deadline"}
+                continue
         if entry.get("predictionAvailable") is not True:raise ValueError(f"{slug}: missing morning forecast")
         relative=Path("venues")/slug/(compact+".json")
         if entry.get("dataPath")!=str(relative):raise ValueError("unexpected path")
         source=a.source/"data"/relative
-        guard(read(source),slug,a.date,stamp)
+        try:
+            guard(read(source),slug,a.date,stamp)
+        except ValueError as exc:
+            if str(exc)!="source_commit_after_deadline":raise
+            disable(entry,"phase3_morning_not_verified")
+            report["venues"][slug]={"status":"not_ready","reason":str(exc)}
+            continue
         target=a.output/relative;target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(source,target)
         shutil.copyfile(source,target.parent/"latest.json")

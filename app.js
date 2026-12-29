@@ -1321,6 +1321,7 @@ function renderTop(now = Date.now()) {
       <strong>レース情報を見る</strong>
     </button>`;
     if (window.KYOTEI_VALIDATION_MODE && v.availabilityReason === "outside_phase3_five_scope") return `<div class="venue off"><div class="venue-status off">検証対象外</div><h2>${esc(v.name)}</h2><p>先行5会場のみ検証中</p></div>`;
+    if (window.KYOTEI_VALIDATION_MODE && ["phase3_morning_not_verified","optional_morning_not_verified"].includes(v.availabilityReason)) return `<div class="venue off"><div class="venue-status off">朝データ未検証</div><h2>${esc(v.name)}</h2><p>締切前データを確認できないため停止中</p></div>`;
     if (!v.open) return `<div class="venue off">
       <div class="venue-status off">非開催</div>
       <h2>${v.name}</h2>

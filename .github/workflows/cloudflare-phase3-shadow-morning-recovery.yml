@@ -2,13 +2,12 @@ name: Phase 3 shadow morning recovery
 on:
   push:
     branches: [cloudflare-auth-test]
-    paths:
-      - '.github/workflows/cloudflare-phase3-shadow-morning-recovery.yml'
-  workflow_dispatch:
+    paths: ['.github/workflows/cloudflare-phase3-shadow-morning-recovery.yml']
 permissions:
   contents: write
+  actions: write
 concurrency:
-  group: phase3-shadow-morning-recovery
+  group: phase3-shadow-daily-prepare
   cancel-in-progress: false
 jobs:
   mirror:
@@ -16,8 +15,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
-      MORNING_DATE: '2026-12-20'
-      MORNING_COMMIT: '5b9623fb4f243d9d0a8563e9bab018d73516d19d'
+      MORNING_DATE: '2026-12-29'
+      MORNING_COMMIT: '9c799aef024d4005de09a2925f39d0138177c5a7'
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,39 +25,32 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: sinz-collab/kyotei-ai-data
-          ref: '5b9623fb4f243d9d0a8563e9bab018d73516d19d'
+          ref: '9c799aef024d4005de09a2925f39d0138177c5a7'
           path: morning
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /data/manifest.json
-            /data/venues/ashiya/20261220.json
-            /data/venues/biwako/20261220.json
-            /data/venues/fukuoka/20261220.json
-            /data/venues/omura/20261220.json
-            /data/venues/karatsu/20261220.json
-            /data/venues/shimonoseki/20261220.json
-      - name: Validate immutable pre-cutoff morning and publish only to shadow branch
+            /data/venues/ashiya/20261229.json
+            /data/venues/biwako/20261229.json
+            /data/venues/fukuoka/20261229.json
+            /data/venues/omura/20261229.json
+            /data/venues/karatsu/20261229.json
+            /data/venues/shimonoseki/20261229.json
+            /data/venues/wakamatsu/20261229.json
+      - name: Validate and publish safe venues to shadow only
         run: |
           set -euo pipefail
-          test "$(TZ=Asia/Tokyo date +%F)" = "$MORNING_DATE"
-          python scripts/phase3_shared_morning.py --source morning --commit "$MORNING_COMMIT" --date "$MORNING_DATE" --output "$RUNNER_TEMP/shared-morning"
-          python - <<'PY'
-          import json,os
-          from pathlib import Path
-          current=json.loads(Path("cloudflare-data/manifest.json").read_text())
-          if current.get("date") == os.environ["MORNING_DATE"]:
-              raise SystemExit("same-day data already present; do not overwrite")
-          report=json.loads((Path(os.environ["RUNNER_TEMP"])/"shared-morning/phase3-morning-provenance.json").read_text())
-          for slug in ("ashiya","omura"):
-              if report["venues"].get(slug,{}).get("status")!="shared_morning_ready":
-                  raise SystemExit(f"{slug}: morning verification failed")
-          PY
-          cp -a "$RUNNER_TEMP/shared-morning/." cloudflare-data/
-          git add cloudflare-data/manifest.json cloudflare-data/phase3-morning-provenance.json cloudflare-data/venues
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          if ! git diff --cached --quiet; then
-            git commit -m "Phase 3: mirror verified December 20 morning forecasts"
+          [[ "$(TZ=Asia/Tokyo date +%F)" == "$MORNING_DATE" ]] || exit 0
+          python scripts/phase3_ashiya_morning_test.py
+          if ! jq -e --arg d "$MORNING_DATE" '.date==$d and .origin=="shared_existing_morning"' cloudflare-data/phase3-morning-provenance.json >/dev/null; then
+            python scripts/phase3_shared_morning.py --source morning --commit "$MORNING_COMMIT" --date "$MORNING_DATE" --output "$RUNNER_TEMP/shared-morning"
+            cat "$RUNNER_TEMP/shared-morning/phase3-morning-provenance.json" >> "$GITHUB_STEP_SUMMARY"
+            cp -a "$RUNNER_TEMP/shared-morning/." cloudflare-data/
+            git add cloudflare-data/manifest.json cloudflare-data/phase3-morning-provenance.json cloudflare-data/venues
+            git config user.name github-actions[bot]
+            git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+            git commit -m "Phase 3: recover verified December 29 morning"
             git push origin HEAD:refs/heads/cloudflare-auth-test
           fi
+          gh workflow run cloudflare-phase3-shadow-bootstrap.yml --repo sinz-collab/kyotei-ai-site --ref main -f dry_run=false -f wake_target=all

@@ -22,7 +22,7 @@ export function evidence(v,d,r,keys){
 }
 export function observe(plan,v,keys,ms){
  const x=plan.venues[v],base={day:plan.date,venue:v,morning_commit:plan.morning_commit};
- if(!x.held)return [{...base,race:0,candidate_deadline:null,state:"not_held",artifacts:{},missing:[],source_blocked:false}];
+ if(!x.held)return [{...base,race:0,candidate_deadline:null,state:x.morning_status==="not_ready"?"morning_not_ready":"not_held",artifacts:{},missing:[],source_blocked:false}];
  const blocked=v==="wakamatsu"&&keys.has(prefixes(v,plan.date)[0]+"market-source-blocked.json");
  const resultBlocked=v==="wakamatsu"&&keys.has(prefixes(v,plan.date)[0]+"result-source-blocked.json");
  return x.races.map(({race,candidate_deadline})=>{

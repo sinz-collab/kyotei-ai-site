@@ -21,6 +21,8 @@ def make_plan(root,day):
         v=p.get("venues",{}).get(venue,{})
         if v.get("status")=="not_held":
             venues[venue]={"held":False,"races":[]};continue
+        if v.get("status")=="not_ready":
+            venues[venue]={"held":False,"races":[],"morning_status":"not_ready"};continue
         if v.get("status")!="shared_morning_ready":raise ValueError("unverified venue "+venue)
         raw=(root/"venues"/venue/(day.replace("-","")+".json")).read_bytes()
         if hashlib.sha256(raw).hexdigest()!=v["sha256"]:raise ValueError("morning hash mismatch "+venue)

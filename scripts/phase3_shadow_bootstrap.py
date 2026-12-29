@@ -16,6 +16,8 @@ def plan(root, now):
     venue = provenance["venues"]["omura"]
     if venue["status"] == "not_held":
         return "not_held"
+    if venue["status"] == "not_ready":
+        return "morning_not_verified"
     if venue["status"] != "shared_morning_ready":
         raise ValueError("morning venue not verified")
     raw = (root / "venues" / "omura" / (date.replace("-", "") + ".json")).read_bytes()
