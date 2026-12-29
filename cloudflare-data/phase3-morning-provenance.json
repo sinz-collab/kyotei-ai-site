@@ -1,69 +1,34 @@
 {
   "origin": "shared_existing_morning",
-  "source_commit": "9c799aef024d4005de09a2925f39d0138177c5a7",
-  "source_commit_time": "2026-12-29T00:40:00+00:00",
-  "date": "2026-12-29",
+  "source_commit": "3d5664971855c77f6b5a305b454c3fa6a42fb7bc",
+  "source_commit_time": "2026-12-29T23:06:35+00:00",
+  "date": "2026-12-30",
   "venues": {
     "biwako": {
       "status": "not_held"
     },
     "shimonoseki": {
       "status": "shared_morning_ready",
-      "sha256": "ba1879a2baf24d77579eacf2ab04a2b27fffed3da7aacbcdf38a3138992a1a5a"
+      "sha256": "64b24f670ccfbc4794b02a0e2e14fdc7cac99c8fa55c95752186437697585a62"
     },
     "wakamatsu": {
       "status": "shared_morning_ready",
-      "sha256": "07d367dee622cd416b1d3aead26276d7488161377e0d9419779a80ccfa416476"
+      "sha256": "f1424a53fc9642b35ab1fedd52ee7f8894e38bc293b7108a4cf914ed355632a6"
     },
     "ashiya": {
       "status": "shared_morning_ready",
-      "source_sha256": "724496e9394372c02b5976335c715d1d273e6ce5ddeeb0eec07ddcc7583de0b9",
-      "ready_races": [
-        4,
-        5,
-        6,
-        7,
-        8,
-        9,
-        10,
-        11,
-        12
-      ],
-      "blocked_races": {
-        "1": "source_commit_after_deadline",
-        "2": "source_commit_after_deadline",
-        "3": "unexpected_live_or_result"
-      },
-      "sha256": "590a432abe0901c1b338d03139f34bbd433bb8e9145f7153705bced262db0079"
+      "sha256": "dac9dbb3b2e926fdf323bd5b5de61a3296bddafcaa71dfaa72d7030e8537c96b"
     },
     "fukuoka": {
       "status": "shared_morning_ready",
-      "sha256": "11a8f960de422f2830e2325c2b3fbe99a2a139a9eb76f16c73f1d63b8484b380"
+      "sha256": "ec71c4a3f305e8d0945fc6ef554e87b6aebf173d431a1ce2a1f63bdd87433e11"
     },
     "karatsu": {
       "status": "shared_morning_ready",
-      "source_sha256": "00c27634e6c3c7b55c554ce1af32e0dd0e4afa8f6b4a65e36fcd51d5f609f2a4",
-      "ready_races": [
-        3,
-        4,
-        5,
-        6,
-        7,
-        8,
-        9,
-        10,
-        11,
-        12
-      ],
-      "blocked_races": {
-        "1": "source_commit_after_deadline",
-        "2": "source_commit_after_deadline"
-      },
-      "sha256": "81f9d3c07550733ca8f01ab6261dcf7aaafdb0cee0f1b6b367aadadb8521d250"
+      "sha256": "d2184f9f3dfcd38e0d3c82d0b600ebe3251435061cdda8a34ae9984f9a22caeb"
     },
     "omura": {
-      "status": "shared_morning_ready",
-      "sha256": "2a997cb9cd61cd6e82be874eeeeda93df2c384587a0dae8b5625f022fd6108dc"
+      "status": "not_held"
     }
   }
 }
