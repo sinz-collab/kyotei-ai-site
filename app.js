@@ -8,7 +8,7 @@ const LIVE_DATA_BASES = (
     ? window.KYOTEI_LIVE_DATA_BASES
     : DATA_BASES.map((base) => `${base}/live`)
 ).map((base) => String(base).replace(/\/$/, ""));
-const SITE_BUILD = "20261223-phase3-wakamatsu-tide-two-days";
+const SITE_BUILD = "20261230-phase3-ashiya-slit";
 
 let manifest = null;
 let currentPayload = null;
@@ -918,6 +918,18 @@ async function loadPhase3AshiyaArchive(){
     const entries=d.before.map(x=>({...d.original.find(o=>o.lane===x.lane),...x}));
     const last=Object.fromEntries(entries.map(x=>[String(x.lane),{time:x.exhibition_time,st_raw:x.start_raw,start_course:x.exhibition_course,tilt:x.tilt}]));
     const original=mergeOriginalExhibitionRows({},entries,entries);
+    // Reuse verified shadow exhibition solely for the independent display model.
+    // An archive collected after cutoff (or an outdated schedule) cannot update the map.
+    if (d.origin==="official_venue_display_exhibition" && d.archive_only===false && d.deadline===target.deadline && captured>=cutoff-25*60000 && captured<cutoff) {
+      const common={date,venue:"ashiya",race_no:raceNo,status:"complete",fetched_at:d.fetched_at};
+      const actual_entry=[...d.before].sort((a,b)=>a.exhibition_course-b.exhibition_course).map(x=>x.lane);
+      const docs={
+        direct:{...common,data:{...w,actual_entry,racers:d.before}},
+        exhibition:{...common,data:{entries}},
+        original_exhibition:{...common,data:{entries:d.original}}
+      };
+      if (!target._phase3AshiyaAttackDocs || Date.parse(target._phase3AshiyaAttackDocs.direct.fetched_at)<=captured) target._phase3AshiyaAttackDocs=docs;
+    }
     target._phase3AshiyaArchive={fetched_at:d.fetched_at,archive_only:captured>=cutoff,display:{last,original,originalExhibitionAvailable:true,exhibitionStatus:"complete",phase3OfficialEvidence:true,weather:{weather:w.weather,air:w.air_temperature,water:w.water_temperature,windDirection:w.wind_direction_text,wind:w.wind_speed,wave:w.wave_height}}};
   }catch(_){}
 }
@@ -2411,7 +2423,25 @@ function motorPowerBadge(motorPower) {
 
 function renderAiAttackMap(prediction) {
   const venue = currentPayload?.venueId;
-  if (!["wakamatsu", "omura"].includes(venue)) return "";
+  if (!["wakamatsu", "omura", "ashiya"].includes(venue)) return "";
+  let independent = null;
+  const independentVenueName = "芦屋";
+  if (venue === "ashiya") {
+    try {
+      // Use the untouched server prediction snapshot, not the UI-normalized live object.
+      const snapshot = currentVenuePayloadFreshness;
+      const rawRace = snapshot?.venueId === venue && snapshot?.date === currentPayload?.date
+        ? snapshot.races?.find(row => Number(row.race) === Number(currentRaceNo)) : null;
+      if (rawRace && !rawRace.phase3MorningUnavailable) {
+        // Shared morning only; use separately validated shadow evidence, never production LIVE.
+        const {live: _ignored, ...morningRace} = rawRace;
+        independent = globalThis.KaratsuAttackDisplay?.evaluate(snapshot, morningRace, race()?._phase3AshiyaAttackDocs || {}) || null;
+      }
+    } catch (_) {
+      // Optional display must never interrupt the existing prediction.
+    }
+    if (!independent) return `<div class="card ai-attack-map-card"><h2>AI予測スリット・攻防マップ</h2><div class="note">${independentVenueName} 独立評価：必要データ未取得のため表示できません。</div></div>`;
+  }
   const omura = venue === "omura"
     && prediction.omuraAttack?.scope === "omura_only_independent"
     && prediction.omuraAttack?.status === "complete"
@@ -2427,7 +2457,7 @@ function renderAiAttackMap(prediction) {
     && prediction.wakamatsuSlitDisplay?.status === "complete"
     ? prediction.wakamatsuSlitDisplay
     : null;
-  const attack = omura || wakamatsu || wakamatsuDisplay;
+  const attack = omura || wakamatsu || wakamatsuDisplay || independent;
   const comparison = venue === "wakamatsu" ? prediction.lane1FlyProbabilityComparison : null;
   const isRc1 = venue === "wakamatsu"
     && prediction.lane1FlyProbabilityModel === "wakamatsu_fly_v1.0_rc1"
@@ -2452,17 +2482,17 @@ function renderAiAttackMap(prediction) {
     if (!Number.isFinite(st)) return NaN;
     return Math.max(4, Math.min(88, 88 - (st / 0.20) * 48));
   };
-  const headFly = attack?.headFlyProbability ?? prediction.lane1FlyProbability;
-  const completeFly = attack?.completeFlyProbability ?? comparison?.rcCompleteFlyProbabilityPct;
+  const headFly = independent ? independent.headFlyProbability : (attack?.headFlyProbability ?? prediction.lane1FlyProbability);
+  const completeFly = independent ? independent.completeFlyProbability : (attack?.completeFlyProbability ?? comparison?.rcCompleteFlyProbabilityPct);
   const model = attack?.modelVersion || prediction.lane1FlyProbabilityModel || "morning_lane1_win_complement_provisional";
   const modelStatus = venue === "wakamatsu"
     ? (isRc1 ? "RC1使用中" : (wakamatsuDisplay ? "朝予想（機力は朝データ評価）" : `旧モデル使用中：${safe(prediction.lane1FlyProbabilityReason || comparison?.reason || "朝予想はRC1適用対象外")}`))
-    : "大村 独立評価（直前補正係数は未検証・表示のみ）";
-  const summary = attack
-    ? `${primary ? `${primary}号艇が主攻め` : "主攻め未取得"}${linked ? `、${linked}号艇が連動` : ""}。1号艇の防御 ${safe(attack.lane1Defense)}／残存 ${safe(attack.lane1Survival)}。`
+    : (independent ? `${independentVenueName} 独立評価（${independent.stage === "final" ? "直前" : "朝"}・${independent.withdrawnLane ? "5艇立て・" : ""}未検証係数・表示のみ）` : "大村 独立評価（直前補正係数は未検証・表示のみ）");
+  const summary = independent?.status === "partial" ? `一部データ未取得。算出可能な項目のみ表示しています。主攻め・連動・飛び確率は未算出。${independent.withdrawnLane === 1 ? "1号艇欠場のため防御・残存は対象外。" : `1号艇の防御 ${safe(attack.lane1Defense, "未取得")}／残存 未取得。`}` : independent?.status === "incomplete" ? "欠場確認済み。出走艇の評価データ不足のため未算出。" : attack
+    ? `${primary ? `${primary}号艇が主攻め` : "主攻め未取得"}${linked ? `、${linked}号艇が連動` : ""}。${independent?.withdrawnLane === 1 ? "1号艇欠場のため飛び確率・防御・残存は対象外。" : `1号艇の防御 ${safe(attack.lane1Defense)}／残存 ${safe(attack.lane1Survival)}。`}`
     : "攻防評価は未取得です。";
   const pairRows = Array.isArray(attack?.pairComparisons)
-    ? attack.pairComparisons.map((pair) => `<li>${safe(pair.insideLane)}号艇 対 ${safe(pair.outsideLane)}号艇：外優位 ${safe(pair.outsideAdvantage)}</li>`).join("")
+    ? attack.pairComparisons.map((pair) => `<li>${safe(pair.insideLane)}号艇 対 ${safe(pair.outsideLane)}号艇：外優位 ${safe(pair.outsideAdvantage, "未取得")}</li>`).join("")
     : "";
   const pairCount = attack?.pairComparisonCount ?? comparison?.pairComparisonCount;
 
@@ -2471,14 +2501,22 @@ function renderAiAttackMap(prediction) {
     <div class="attack-map-subtitle">展示進入順・予測ST・攻撃／壁評価を統合表示</div>
     <div class="attack-map-model"><b>${safe(modelStatus)}</b><span>モデル ${safe(model)}</span></div>
     <div class="attack-map-probabilities">
-      <span>頭飛び確率 <b>${pct1(headFly)}</b></span>
-      <span>完全飛び確率 <b>${Number.isFinite(attackMapNumber(completeFly)) ? pct1(completeFly) : "未取得"}</b></span>
+      <span>頭飛び確率 <b>${independent?.withdrawnLane === 1 ? "対象外" : independent && !Number.isFinite(attackMapNumber(headFly)) ? "未取得" : pct1(headFly)}</b></span>
+      <span>完全飛び確率 <b>${independent?.withdrawnLane === 1 ? "対象外" : Number.isFinite(attackMapNumber(completeFly)) ? pct1(completeFly) : "未取得"}</b></span>
       <span>主攻め艇 <b>${primary ? `${primary}号艇` : "未取得"}</b></span>
-      <span>連動攻め艇 <b>${linked ? `${linked}号艇` : "未取得"}</b></span>
+      <span>連動攻め艇 <b>${linked ? `${linked}号艇` : independent?.status === "complete" ? "該当なし" : "未取得"}</b></span>
     </div>
     <div class="attack-map-plot" aria-label="AI予測スリット攻防マップ">
       <div class="attack-map-axis"><span>ST 0.20</span><span>ST 0.15</span><span>ST 0.10</span><span>ST 0.05</span><b>スタート</b></div>
       ${entryOrder.map((laneNo) => {
+        if (independent?.withdrawnLane === laneNo) {
+          return `<div class="attack-map-row withdrawn" style="opacity:.65">
+            <div class="attack-map-lane">${lane(laneNo)}<small>6コース</small></div>
+            <div class="attack-map-metrics"><b>欠場</b></div>
+            <div class="attack-map-track"><div class="attack-map-boat estimated-unknown" style="left:15%">${slitBoatSvg(laneNo)}</div></div>
+            <div class="attack-map-st"></div><div class="attack-map-power"></div>
+          </div>`;
+        }
         const boat = rowsByLane[laneNo] || {};
         const st = predictedSt(boat);
         const stValue = attackMapNumber(st);
