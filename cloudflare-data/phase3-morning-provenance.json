@@ -16,16 +16,50 @@
       "sha256": "07d367dee622cd416b1d3aead26276d7488161377e0d9419779a80ccfa416476"
     },
     "ashiya": {
-      "status": "not_ready",
-      "reason": "source_commit_after_deadline"
+      "status": "shared_morning_ready",
+      "source_sha256": "724496e9394372c02b5976335c715d1d273e6ce5ddeeb0eec07ddcc7583de0b9",
+      "ready_races": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "blocked_races": {
+        "1": "source_commit_after_deadline",
+        "2": "source_commit_after_deadline",
+        "3": "unexpected_live_or_result"
+      },
+      "sha256": "590a432abe0901c1b338d03139f34bbd433bb8e9145f7153705bced262db0079"
     },
     "fukuoka": {
       "status": "shared_morning_ready",
       "sha256": "11a8f960de422f2830e2325c2b3fbe99a2a139a9eb76f16c73f1d63b8484b380"
     },
     "karatsu": {
-      "status": "not_ready",
-      "reason": "source_commit_after_deadline"
+      "status": "shared_morning_ready",
+      "source_sha256": "00c27634e6c3c7b55c554ce1af32e0dd0e4afa8f6b4a65e36fcd51d5f609f2a4",
+      "ready_races": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "blocked_races": {
+        "1": "source_commit_after_deadline",
+        "2": "source_commit_after_deadline"
+      },
+      "sha256": "81f9d3c07550733ca8f01ab6261dcf7aaafdb0cee0f1b6b367aadadb8521d250"
     },
     "omura": {
       "status": "shared_morning_ready",
