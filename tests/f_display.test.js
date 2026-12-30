@@ -39,7 +39,7 @@ assert.doesNotMatch(source, /class="compare-f-wrap"/);
 assert.match(styles, /\.f-badge\{[^}]*background:#dc2626[^}]*color:#fff[^}]*white-space:nowrap/);
 assert.match(styles, /\.compare-wrap\{[^}]*overflow-x:auto/);
 assert.match(index, /styles\.css\?v=20261228-ashiya-attack-display/);
-assert.match(index, /app\.js\?v=20261228-ashiya-attack-display/);
+assert.match(index, /app\.js\?v=20261230-karatsu-scores/);
 
 console.log("F display tests passed");
 

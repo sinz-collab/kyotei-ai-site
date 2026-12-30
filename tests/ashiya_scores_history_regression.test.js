@@ -6,6 +6,10 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'scores.js'), 'utf8');
 const index = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 assert.match(index, /scores\.js\?v=[^"\s]+/);
+const build = index.match(/var build = "([^"]+)"/)[1];
+const app = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
+assert.equal(app.match(/const SITE_BUILD = "([^"]+)"/)[1], build);
+assert.ok(index.includes(`app.js?v=${build}`));
 const calls = [];
 const finalSnapshot = {
   stage: 'live',
@@ -70,6 +74,14 @@ vm.runInContext(source, context);
   assert.equal(loaded.rows[9].hit, true);
   assert.equal(loaded.rows[9].flyRate, 33.73);
   assert.equal(loaded.rows[9].note, '');
+  const target = { innerHTML: '' };
+  context.$ = () => target;
+  let refreshChecks = 0;
+  context.refreshSiteBuildIfStale = async () => { refreshChecks++; return true; };
+  const beforeRefresh = calls.length;
+  await context.renderScores();
+  assert.equal(refreshChecks, 1, 'Scores must check deployed build before loading data');
+  assert.equal(calls.length, beforeRefresh, 'Stale build must stop the old scores render');
   console.log('Ashiya score history and public payload fallback regression passed');
 })().catch((error) => {
   console.error(error);

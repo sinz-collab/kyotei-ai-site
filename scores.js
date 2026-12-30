@@ -194,6 +194,8 @@ async function renderScores() {
   const target = $('scoresContent');
   target.innerHTML = '<div class="card note">成績を読み込み中...</div>';
   try {
+    if (typeof refreshSiteBuildIfStale === 'function' && await refreshSiteBuildIfStale()) return;
+    if (request !== scoresRequest) return;
     const today = scoresToday();
     const latest = await fetchJson('manifest.json');
     if (request !== scoresRequest) return;
