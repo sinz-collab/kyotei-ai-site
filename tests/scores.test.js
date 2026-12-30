@@ -34,3 +34,26 @@ assert.equal(total.payout, 1240);
 assert.match(context.scoresSummary(total), /50.0%/);
 assert.match(context.scoresSummary(context.scoresTotal([])), /0.0%/);
 console.log('scores judgement, final-only tickets, cancellation, payout and totals passed');
+
+const karatsuFinal = {
+  predictionStage: { code: 'final' },
+  generatedAt: '2026-12-30T11:00:00+09:00',
+  normalTickets: [{ combo: '1-2-3' }, { combo: '2-1-3' }],
+  lane1FlyProbability: 40.5,
+  flyPrediction: { status: 'complete', modelVersion: 'karatsu_lane1_fly_v1', tickets: [
+    { combo: '4-1-3' }, { combo: '2-1-3' }
+  ] },
+};
+const karatsuResult = { status: 'complete', fetchedAt: '2026-12-30T11:10:00+09:00', payout3t: '1,370円' };
+const karatsuRows = ['1-2-3', '4-1-3', '2-1-3', '6-5-4'].map((order, i) =>
+  context.scoresRow(i + 1, { predictionFinal: karatsuFinal }, null, { ...karatsuResult, order }, 'karatsu'));
+assert.equal(context.scoresFlyVenue('karatsu'), true);
+assert.deepEqual(karatsuRows.map(row => row.hitType), ['normal', 'fly', 'both', '']);
+assert.deepEqual({ ...context.scoresHitBreakdown(karatsuRows) }, { normal: 1, fly: 1, both: 1 });
+assert.deepEqual({ ...context.scoresTotal(karatsuRows) }, { hits: 3, confirmed: 4, payout: 4110 });
+assert.equal(karatsuRows[1].flyRate, 40.5);
+assert.equal(context.scoresRow(5, { predictionFinal: { ...karatsuFinal, generatedAt: '2026-12-30T11:20:00+09:00' } }, null,
+  { ...karatsuResult, order: '4-1-3' }, 'karatsu').hit, false);
+assert.equal(context.scoresRow(6, { predictionFinal: { ...karatsuFinal, flyPrediction: undefined } }, null,
+  { ...karatsuResult, order: '4-1-3' }, 'karatsu').hit, false);
+console.log('Karatsu normal, fly, both, miss, post-result and missing fly ticket cases passed');
