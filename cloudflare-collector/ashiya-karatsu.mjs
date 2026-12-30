@@ -59,8 +59,9 @@ export async function parseAshiyaVenueConditions(h,date,race,source) {
  const stabilizer=/安定板/.test(flags);
  const lap_shortened=/周回短縮|2\s*周(?:回|レース)?|1200\s*m/.test(flags);
  // An explicit empty information-tag block is the official "no special condition" state.
+ // The official 4R fixed-entry label is independent of stabilizer/lap-shortening flags.
  // Nonempty special tags must be recognized; unknown tags fail closed.
- const residue=flags.replace(/安定板(?:を)?(?:使用|装着)?|周回短縮|2\s*周(?:回|レース)?|1200\s*m|[\s・、,／/()]+/g,"");
+ const residue=flags.replace(/進入固定|安定板(?:を)?(?:使用|装着)?|周回短縮|2\s*周(?:回|レース)?|1200\s*m|[\s・、,／/()]+/g,"");
  if(residue)throw Error("unrecognized venue condition tag");
  const conditions_sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(h))),x=>x.toString(16).padStart(2,"0")).join("");
  return {date:date.slice(0,4)+"-"+date.slice(4,6)+"-"+date.slice(6),venue:"ashiya",race_no:race,deadline:m[1],stabilizer,lap_shortened,conditions_sha256,source,source_kind:"official_venue_same_response"};
