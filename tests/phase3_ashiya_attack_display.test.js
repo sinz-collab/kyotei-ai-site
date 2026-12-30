@@ -6,7 +6,7 @@ boaters_escape_rate:60,season_groups:[{day:"初日",runs:[{race:"1R",st:.13,fini
 const date="2026-12-30",raw={race:1,deadline:"10:00",racers,prediction:{tickets:[{combo:"1-2-3"}]}},payload={date,venueId:"ashiya",eventDay:2,races:[raw]};
 const target=structuredClone(raw),source=fs.readFileSync("app.js","utf8");
 const start=source.indexOf("function renderAiAttackMap("),end=source.indexOf("function renderSlit(",start);
-const ctx={KaratsuAttackDisplay:model,currentPayload:payload,currentRaceNo:1,currentVenuePayloadFreshness:payload,race:()=>target,
+const ctx={ShadowAshiyaSlit:model,currentPayload:payload,currentRaceNo:1,currentVenuePayloadFreshness:payload,race:()=>target,
 firstValue:(...xs)=>xs.find(v=>v!==null&&v!==undefined),safe:(v,d="-")=>v??d,pct1:v=>Number(v).toFixed(1)+"%",
 attackMapNumber:v=>v===null||v===undefined?NaN:Number(v),attackMapMetric:(k,v)=>k+" "+v,lane:n=>String(n),slitBoatSvg:n=>String(n),motorPowerBadge:m=>m?.grade||""};
 vm.createContext(ctx);vm.runInContext(source.slice(start,end)+";globalThis.render=renderAiAttackMap;",ctx);
@@ -21,3 +21,8 @@ raw.racers[5].withdrawn=true;let five=ctx.render({});assert(five.includes("欠�
 raw.phase3MorningUnavailable="source_commit_after_deadline";assert(ctx.render({}).includes("必要データ未取得"));delete raw.phase3MorningUnavailable;
 ctx.currentPayload={venueId:"fukuoka"};assert.equal(ctx.render({}),"");
 console.log("Ashiya identical production evaluator: morning, live, cutoff, withdrawal, display isolation passed");
+
+const begin=source.indexOf("const ShadowAshiyaSlit ="),finish=source.indexOf("let manifest =",begin);
+const bundled=vm.runInNewContext(source.slice(begin,finish)+";ShadowAshiyaSlit;");
+assert.deepEqual(JSON.parse(JSON.stringify(bundled.evaluate(payload,raw))),model.evaluate(payload,raw));
+console.log("Bundled evaluator matches production module");
