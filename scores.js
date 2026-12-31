@@ -135,7 +135,7 @@ function scoresHitBreakdownHtml(rows) {
 
 function scoresRaceMeta(row, dedicatedFlyVenue) {
   if (!dedicatedFlyVenue) return row.note ? `<small>${esc(row.note)}</small>` : '';
-  const rate = row.flyRate === null ? '--' : `${row.flyRate.toFixed(1)}%`;
+  const rate = row.flyRate == null ? '--' : `${row.flyRate.toFixed(1)}%`;
   return `<small class="scores-fly-rate">飛び率 ${rate}</small>${row.note ? `<small>${esc(row.note)}</small>` : ''}`;
 }
 
@@ -189,30 +189,55 @@ async function loadScoresVenue(venue, date) {
   return { venue, rows, failed };
 }
 
-async function renderScores() {
-  const request = ++scoresRequest;
-  const target = $('scoresContent');
-  target.innerHTML = '<div class="card note">成績を読み込み中...</div>';
+// Scores snapshots are generated from the same scoring rules on the publisher.
+// Keep the detailed-data path as a fallback for stale, missing or invalid snapshots.
+const SCORES_SNAPSHOT_URL = 'https://raw.githubusercontent.com/sinz-collab/kyotei-ai-data/scores-public/data/scores/latest.json';
+const SCORES_SNAPSHOT_MAX_AGE_MS = 12 * 60 * 1000;
+let scoresLastSnapshot = null;
+
+function validScoresSnapshot(snapshot, today) {
+  if (!snapshot || snapshot.version !== 1 || snapshot.date !== today ||
+      !Number.isFinite(scoresTime(snapshot.updatedAt)) || !Array.isArray(snapshot.venues) ||
+      snapshot.venues.length > 24 || !snapshot.venues.every(v =>
+        v?.venue && typeof v.venue.name === 'string' && /^[a-z]+$/.test(v.venue.slug) &&
+        v.failed === false && Array.isArray(v.rows) && v.rows.length === 12 &&
+        v.rows.every((row, i) => row?.race === i + 1 &&
+          typeof row.confirmed === 'boolean' && typeof row.hit === 'boolean' &&
+          ['中止', '結果待ち', '的中', '不的中'].includes(row.status) &&
+          ['−', '⏳', '✅', '❌'].includes(row.icon) &&
+          typeof row.order === 'string' && (row.order === '' || Boolean(scoresCombo(row.order))) &&
+          (row.payout === null || (Number.isFinite(row.payout) && row.payout >= 0)) &&
+          (row.flyRate == null || (Number.isFinite(row.flyRate) && row.flyRate >= 0 && row.flyRate <= 100)) &&
+          ['', 'normal', 'fly', 'both', undefined].includes(row.hitType)
+        ))) return false;
+  return new Set(snapshot.venues.map(v => v.venue.slug)).size === snapshot.venues.length;
+}
+
+async function loadScoresSnapshot(today) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
   try {
-    if (typeof refreshSiteBuildIfStale === 'function' && await refreshSiteBuildIfStale()) return;
-    if (request !== scoresRequest) return;
-    const today = scoresToday();
-    const latest = await fetchJson('manifest.json');
-    if (request !== scoresRequest) return;
-    if (latest.date !== today) {
-      target.innerHTML = `<div class="card"><h2>${esc(today)} の成績</h2><p class="note">本日の開催データはまだ公開されていません。</p></div>`;
-      return;
-    }
-    const venues = (latest.venues || []).filter((v) => v.open && v.date === today);
-    const results = [];
-    for (const venue of venues) {
-      results.push(await loadScoresVenue(venue, today));
-      if (request !== scoresRequest) return;
-    }
-    const allRows = results.flatMap((r) => r.rows);
-    const total = scoresTotal(allRows);
-    target.innerHTML = `<div class="card"><h2>${esc(today)} 本日の成績</h2><div class="scores-summary">${scoresSummary(total)}</div>
-      ${scoresHitBreakdownHtml(allRows)}
+    const response = await fetch(SCORES_SNAPSHOT_URL + '?t=' + Date.now(), { cache: 'no-store', signal: controller.signal });
+    if (!response.ok) return null;
+    const snapshot = await response.json();
+    if (!validScoresSnapshot(snapshot, today)) return null;
+    if (!validScoresSnapshot(scoresLastSnapshot, today) ||
+        scoresTime(snapshot.updatedAt) >= scoresTime(scoresLastSnapshot.updatedAt)) scoresLastSnapshot = snapshot;
+    return scoresLastSnapshot;
+  } catch (_) { return null; }
+  finally { clearTimeout(timer); }
+}
+
+function scoresSnapshotNotice(snapshot, suffix = '') {
+  const time = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(snapshot.updatedAt));
+  return '成績更新 ' + time + (suffix ? '・' + suffix : '');
+}
+
+function renderScoresResults(target, today, results, notice = '') {
+  const allRows = results.flatMap((r) => r.rows);
+  const total = scoresTotal(allRows);
+  target.innerHTML = `<div class="card"><h2>${esc(today)} 本日の成績</h2><div class="scores-summary">${scoresSummary(total)}</div>
+      ${scoresHitBreakdownHtml(allRows)}${notice ? `<p class="note">${esc(notice)}</p>` : ''}
       <p class="note">確定レースのみ集計（中止・不成立を除外）。払戻合計は的中した3連単の公式払戻（各100円）。</p></div>`
       + (results.map(({ venue, rows, failed }) => `<article class="card scores-venue"><h2>${esc(venue.name)}</h2>
         <div class="scores-summary">${scoresSummary(scoresTotal(rows))}</div>
@@ -223,7 +248,53 @@ async function renderScores() {
           <span class="scores-hit-slot">${scoresHitLabel(row)}</span>
           <b>${esc(row.order || '−')}</b><span>${row.payout !== null ? `¥${row.payout.toLocaleString('ja-JP')}` : '−'}</span></div>`).join('')}</div></article>`).join('')
         || '<div class="card note">本日の開催場はありません。</div>');
+}
+
+async function renderScores() {
+  const request = ++scoresRequest;
+  const target = $('scoresContent');
+  const today = scoresToday();
+  let displayed = false;
+  if (validScoresSnapshot(scoresLastSnapshot, today)) {
+    renderScoresResults(target, today, scoresLastSnapshot.venues, scoresSnapshotNotice(scoresLastSnapshot, '更新確認中'));
+    displayed = true;
+  } else {
+    target.innerHTML = '<div class="card note">成績を読み込み中...</div>';
+  }
+  try {
+    if (typeof refreshSiteBuildIfStale === 'function' && await refreshSiteBuildIfStale()) return;
+    if (request !== scoresRequest) return;
+    const snapshot = await loadScoresSnapshot(today);
+    if (request !== scoresRequest) return;
+    if (snapshot) {
+      const age = Date.now() - scoresTime(snapshot.updatedAt);
+      const fresh = age >= -60000 && age <= SCORES_SNAPSHOT_MAX_AGE_MS;
+      renderScoresResults(target, today, snapshot.venues, scoresSnapshotNotice(snapshot, fresh ? '' : '最新結果を確認中'));
+      displayed = true;
+      if (fresh) return;
+    }
+    // Fallback remains correct even before the first snapshot is published.
+    const latest = await fetchJson('manifest.json');
+    if (request !== scoresRequest) return;
+    if (latest.date !== today) {
+      if (!displayed) target.innerHTML = '<div class="card"><h2>' + esc(today) + ' の成績</h2><p class="note">本日の開催データはまだ公開されていません。</p></div>';
+      return;
+    }
+    const venues = (latest.venues || []).filter(v => v.open && v.date === today);
+    const results = [];
+    for (let first = 0; first < venues.length; first += 3) {
+      results.push(...await Promise.all(venues.slice(first, first + 3).map(v => loadScoresVenue(v, today))));
+      if (request !== scoresRequest) return;
+    }
+    if (displayed && results.some(v => v.failed)) {
+      renderScoresResults(target, today, scoresLastSnapshot.venues, scoresSnapshotNotice(scoresLastSnapshot, '最新確認に失敗・再読み込みしてください'));
+      return;
+    }
+    renderScoresResults(target, today, results);
   } catch (_) {
-    if (request === scoresRequest) target.innerHTML = '<div class="card error">成績データを読み込めませんでした。再読み込みで更新してください。</div>';
+    if (request !== scoresRequest) return;
+    if (displayed && validScoresSnapshot(scoresLastSnapshot, today)) {
+      renderScoresResults(target, today, scoresLastSnapshot.venues, scoresSnapshotNotice(scoresLastSnapshot, '最新確認に失敗・再読み込みしてください'));
+    } else target.innerHTML = '<div class="card error">成績データを読み込めませんでした。再読み込みで更新してください。</div>';
   }
 }
