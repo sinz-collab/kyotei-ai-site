@@ -1,42 +1,18 @@
 {
   "schema": 1,
   "venue": "wakamatsu",
-  "date": "2026-12-31",
-  "morning_commit": "ead71790665617e8ef660f13ddd360079d41fbfa",
+  "date": "2027-01-01",
+  "morning_commit": "0fa26ee12e8aab8cca2bbfa6acd616522e02aba7",
   "origin": "validated_morning_tide_display_only",
   "tide": {
     "status": "ok",
     "reason": "validated_fresh_fetch",
-    "targetDate": "2026-12-31",
-    "sourceDate": "2026-12-31",
-    "fetchedAt": "2026-12-31T07:47:22.555493+09:00",
+    "targetDate": "2027-01-01",
+    "sourceDate": "2027-01-01",
+    "fetchedAt": "2027-01-01T07:41:07.308776+09:00",
     "sourceUrl": "https://tide.chowari.jp/40/401005/20852/",
     "fresh": true,
     "events": [
-      {
-        "date": "2026-12-31",
-        "type": "high",
-        "time": "02:59",
-        "level": 95
-      },
-      {
-        "date": "2026-12-31",
-        "type": "low",
-        "time": "09:00",
-        "level": 38
-      },
-      {
-        "date": "2026-12-31",
-        "type": "high",
-        "time": "15:19",
-        "level": 95
-      },
-      {
-        "date": "2026-12-31",
-        "type": "low",
-        "time": "22:19",
-        "level": 42
-      },
       {
         "date": "2027-01-01",
         "type": "high",
@@ -54,6 +30,24 @@
         "type": "high",
         "time": "16:20",
         "level": 96
+      },
+      {
+        "date": "2027-01-02",
+        "type": "high",
+        "time": "06:00",
+        "level": 75
+      },
+      {
+        "date": "2027-01-02",
+        "type": "low",
+        "time": "10:49",
+        "level": 55
+      },
+      {
+        "date": "2027-01-02",
+        "type": "high",
+        "time": "17:39",
+        "level": 100
       }
     ]
   }
