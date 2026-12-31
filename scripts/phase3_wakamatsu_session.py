@@ -28,6 +28,10 @@ def source(day,r,page):
     fetched=datetime.fromisoformat(x["fetched_at"].replace("Z","+00:00"))
     need(fetched<=now(),"future source");return x["html"],fetched
 def in_window(t,cut):return cut-timedelta(minutes=25)<=t<cut
+def odds_slot(seconds):
+    # Leave enough time for source verification and R2 readback before closing.
+    if not 15 < seconds <= 1500:return None
+    return min(x for x in (25,10,5,2,1) if seconds<=60*x)
 def main():
     day=os.environ["TARGET_DATE"];need(now().date().isoformat()==day,"day mismatch")
     m=morning(ROOT/"cloudflare-data",day)
@@ -194,7 +198,7 @@ def main():
                 retry_at[r]=time.monotonic()+25
             if pending:time.sleep(5)
     def market_lane():
-        finished=set();odds_slots=set()
+        finished=set();odds_slots=set();attempts={};next_market_request=0.0
         block_key=f"phase3/wakamatsu/live/{day}/market-source-blocked.json"
         # A previous explicit denial is shared across segments; do not repeatedly
         # access a denied source merely by restarting the session.
@@ -223,16 +227,23 @@ def main():
                     if done or seconds<=0:
                         if not existing(r,"odds"):report(r,"market","closed without captured odds")
                         finished.add(r);continue
-                    if 0<seconds<=1500:
-                        slots=[x for x in (25,10,5,2,1) if seconds<=60*x]
-                        if not slots:continue
-                        slot=min(slots);token=(r,c,slot)
-                        if token in odds_slots:continue
+                    slot=odds_slot(seconds)
+                    if slot is not None:
+                        token=(r,c,slot)
+                        if token in odds_slots or attempts.get(token,0)>=2:continue
+                        prior=existing(r,"odds",c)
+                        if prior and odds_slot((c-datetime.fromisoformat(prior["fetched_at"])).total_seconds())==slot:
+                            odds_slots.add(token);continue
+                        if time.monotonic()<next_market_request:continue
+                        # One national odds request at a time with a minimum spacing.
+                        # Never hammer a failing slot or bypass an explicit upstream denial.
+                        attempts[token]=attempts.get(token,0)+1
+                        next_market_request=time.monotonic()+30
                         try:
                             h,stamp=source(day,r,"odds3t");names={int(x["lane"]):x["name"] for x in races[r]["racers"]}
                             updated,odds=parse_odds(h,day,r,c.strftime("%H:%M"),names)
                             need(in_window(stamp,c) and updated<=stamp and updated<c and gate(r,c),"odds cutoff mismatch")
-                            put(key(r,"odds"),envelope(r,c,{"odds":odds,"source_updated_at":updated.isoformat()},stamp),c);odds_slots.add(token)
+                            put(key(r,"odds"),envelope(r,c,{"odds":odds,"source_updated_at":updated.isoformat(),"capture_slot":slot},stamp),c);odds_slots.add(token)
                             report(r,"odds","verified R2 odds slot "+str(slot))
                         except PermissionError:raise
                         except Exception as e:report(r,"odds",str(e)[:150])

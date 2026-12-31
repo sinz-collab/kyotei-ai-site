@@ -104,6 +104,7 @@ def parse_result(html,r,deadline,ids):
     k=table(s,["決まり手"]);need(len(k)==2 and len(k[1])==1,"kimarite table")
     kimarite=txt(k[1][0]);need(kimarite in ("逃げ","差し","まくり","まくり差し","抜き","恵まれ"),"kimarite")
     return {"entries":entries,"order":order,"payout3t":amount,"popularity3t":pop,"kimarite":kimarite}
+FINISH_STATUS={"F","L","F艇","L艇","失","失格","転","転覆","落","落水","妨","妨害失格","不","不完走","欠","欠場","エ","エンスト","沈","沈没"}
 def parse_venue_result(html,racers):
     """Venue result: six verified names/lanes, start-course graphic, official payout.
     Popularity is not published on this venue page; retain null, never estimate it.
@@ -129,11 +130,18 @@ def parse_venue_result(html,racers):
             need(kimarite is None and kind in ("逃げ","差し","まくり","まくり差し","抜き","恵まれ"),"ambiguous kimarite")
             kimarite=kind;winner_lane=lane
     entries=[]
-    for place,row in enumerate(rr[1:],1):
-        need(len(row)==(5 if place==1 else 4) and txt(row[0])==str(place),"nonstandard venue finish")
+    nonfinish=False
+    for position,row in enumerate(rr[1:],1):
+        need(len(row)==(5 if position==1 else 4),"venue finish row shape")
+        label=txt(row[0])
+        if label==str(position) and not nonfinish:
+            place=position;finish_status=None
+        else:
+            need(position>3 and label in FINISH_STATUS,"nonstandard venue finish")
+            nonfinish=True;place=None;finish_status=label
         lane=int(txt(row[1]));need(lane in roster and lane in starts and lane not in [x["lane"] for x in entries],"venue finish lane mismatch")
         player,name=roster[lane];need(txt(row[2])==name,"venue racer name mismatch")
-        entries.append({"place":place,"lane":lane,"player_id":player,**starts[lane],"race_time":txt(row[3]) or None})
+        entries.append({"place":place,"lane":lane,"player_id":player,**starts[lane],"race_time":txt(row[3]) or None,**({"finish_status":finish_status} if finish_status else {})})
     order=[x["lane"] for x in entries[:3]]
     need(kimarite is not None and winner_lane==order[0],"winning lane/kimarite mismatch")
     pay=[row for row in rows(ps[0]) if len(row)==3 and txt(row[0])=="3連勝単式"]

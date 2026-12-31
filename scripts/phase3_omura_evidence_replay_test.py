@@ -49,6 +49,20 @@ class OmuraDateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             documents(e, m, stamp, 1, date)
 
+    def test_verified_deadline_revision(self):
+        date = "2026-12-17"
+        e,m,stamp = self.fixture(date, 1)
+        sha = "a"*64
+        e.update(deadline="15:10", fetched_at=date+"T15:00:00+09:00",
+                 source_updated_at=date+"T14:59:00+09:00", content_sha256=sha,
+                 evidence_key=f"phase3/source-captures/{date}/omura/01/{sha}.json")
+        raw=documents(e,m,stamp,1,date,allow_revised_deadline=True)
+        self.assertEqual(raw["direct.json"]["deadline"],"15:10")
+        self.assertEqual(m["races"][0]["deadline"],"14:58")
+        e["fetched_at"]=date+"T15:10:00+09:00"
+        with self.assertRaises(ValueError):
+            documents(e,m,stamp,1,date,allow_revised_deadline=True)
+
     def test_reject_mismatches(self):
         date = "2026-12-17"
         for mutate in (

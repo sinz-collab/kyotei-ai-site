@@ -47,15 +47,22 @@ def st_value(raw):
 def rank(values, value):
     return 1 + sum(x < value for x in values)
 
-def documents(evidence, morning, commit_time, race_no=RACE, date=DATE):
+def documents(evidence, morning, commit_time, race_no=RACE, date=DATE, *, allow_revised_deadline=False):
     require(calendar_date.fromisoformat(date).isoformat() == date, "invalid date")
     require(morning.get("date") == date and morning.get("venueId") == "omura", "morning identity mismatch")
     require(type(race_no) is int and 1 <= race_no <= 12, "invalid race number")
     require((evidence["date"], evidence["venue"], evidence["race_no"], evidence["source"], evidence["status"], evidence["engine_ready"]) ==
             (date, "omura", race_no, "official_venue_source", "verified_source_evidence", False), "unverified evidence")
     row = race_row(morning, race_no)
-    require(evidence["deadline"] == row["deadline"], "deadline mismatch")
-    cutoff = timestamp(date + "T" + row["deadline"] + ":00+09:00")
+    official = evidence["deadline"]
+    require(isinstance(official, str) and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", official), "invalid official deadline")
+    cutoff = timestamp(date + "T" + official + ":00+09:00")
+    original_cutoff = timestamp(date + "T" + row["deadline"] + ":00+09:00")
+    if cutoff != original_cutoff:
+        sha = evidence.get("content_sha256")
+        require(allow_revised_deadline and isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{64}", sha)
+                and evidence.get("evidence_key") == f"phase3/source-captures/{date}/omura/{race_no:02d}/{sha}.json"
+                and abs(cutoff-original_cutoff) <= timedelta(minutes=90), "deadline mismatch")
     fetched, updated = timestamp(evidence["fetched_at"]), timestamp(evidence["source_updated_at"])
     require(commit_time <= updated <= fetched < cutoff and cutoff-fetched <= timedelta(minutes=25), "invalid source time")
     rows = evidence["entries"]
@@ -95,7 +102,7 @@ def documents(evidence, morning, commit_time, race_no=RACE, date=DATE):
     for safety in ("stabilizer", "shortened_laps"):
         if type(evidence.get(safety)) is bool:
             direct[safety] = evidence[safety]
-    common = {"date": date, "venue": "omura", "race_no": race_no, "deadline": row["deadline"],
+    common = {"date": date, "venue": "omura", "race_no": race_no, "deadline": official,
               "source": "official_venue_source", "fetched_at": evidence["fetched_at"],
               "trigger": "validation_replay", "diagnostic_only": True, "complete": True}
     return {"direct.json": {**common, "data": direct},
@@ -110,6 +117,7 @@ def main():
     p.add_argument("--date", default=DATE, help="JST target date")
     p.add_argument("--morning-commit", help="Immutable shared morning source commit; required for other dates")
     p.add_argument("--morning-root", type=Path, help="Shared morning mirror directory (default: cloudflare-data)")
+    p.add_argument("--allow-revised-deadline", action="store_true", help="Admit verified live reader deadline changes in shadow only")
     p.add_argument("--diagnostic-output", type=Path, help="Optional isolated prediction JSON; never publishable")
     p.add_argument("--race", type=int, choices=range(1, 13), default=RACE)
     a = p.parse_args()
@@ -131,19 +139,21 @@ def main():
     head = subprocess.check_output(["git", "-C", str(a.engine_root), "rev-parse", "HEAD"], text=True).strip()
     require(head == PIN, "engine commit mismatch")
     evidence = read(a.evidence)
-    raw = documents(evidence, morning, stamp, race_no, date)
+    raw = documents(evidence, morning, stamp, race_no, date, allow_revised_deadline=a.allow_revised_deadline)
+    pre = copy.deepcopy(morning)
+    race_row(pre, race_no)["deadline"] = evidence["deadline"]
     # Verify fail-closed identity and time guards with deliberately invalid copies.
     for mutate in (lambda x: x["entries"][0].update(player_id=9999),
-                   lambda x: x.update(fetched_at=date+"T"+race_row(morning, race_no)["deadline"]+":00+09:00"),
+                   lambda x: x.update(fetched_at=date+"T"+evidence["deadline"]+":00+09:00"),
                    lambda x: x.update(engine_ready=True)):
         bad = copy.deepcopy(evidence); mutate(bad)
         try:
-            documents(bad, morning, stamp, race_no, date)
+            documents(bad, morning, stamp, race_no, date, allow_revised_deadline=a.allow_revised_deadline)
         except ValueError:
             pass
         else:
             raise RuntimeError("negative guard test failed")
-    actual, metrics = execute_adopted(a.engine_root.resolve(), "omura", date, race_no, morning, morning, raw, 120)
+    actual, metrics = execute_adopted(a.engine_root.resolve(), "omura", date, race_no, morning, pre, raw, 120)
     final = race_row(actual, race_no).get("predictionFinal") or {}
     applied = final.get("phase") == "final" and final.get("finalPredictionStatus") == "complete"
     changed = prediction(actual, race_no) != prediction(morning, race_no)

@@ -71,6 +71,20 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(self.run_one(lambda _:self.e,generate=skip))
         self.assertEqual(self.generated,1)
 
+    def test_revised_deadline_after_original(self):
+        self.now=CUTOFF+timedelta(minutes=2)
+        self.e.update(deadline="15:10",fetched_at=self.now.isoformat())
+        self.assertTrue(run_race(DATE,1,CUTOFF,clock=self.clock,sleep=self.sleep,
+            source=lambda _:self.e,preview=lambda *_:None,generate=self.generate,allow_revised_deadline=True))
+        self.assertEqual(self.generated,1)
+
+    def test_revised_deadline_closed(self):
+        self.now=CUTOFF+timedelta(minutes=10)
+        self.e.update(deadline="15:10",fetched_at=(self.now-timedelta(minutes=1)).isoformat())
+        self.assertFalse(run_race(DATE,1,CUTOFF,clock=self.clock,sleep=self.sleep,
+            source=lambda _:self.e,preview=lambda *_:None,generate=self.generate,allow_revised_deadline=True))
+        self.assertEqual(self.generated,0)
+
     def test_exhausted_retries(self):
         def fail(*_):
             self.generated+=1

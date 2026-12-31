@@ -133,6 +133,10 @@ jobs:
           persist-credentials: false
       - name: Install parser dependency
         run: python -m pip install beautifulsoup4
+      - name: Verify regular and non-finisher result schemas
+        run: |
+          python scripts/test_phase3_ashiya_venue_result.py
+          node cloudflare-collector/phase3-ashiya-odds-result-reader.test.mjs
       - name: Deploy private source and read-only reader, then run session
         run: |
           set -euo pipefail

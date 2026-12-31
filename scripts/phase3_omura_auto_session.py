@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -72,19 +73,26 @@ class OtherGrade(Exception):
     """A concurrent legacy session owns grades other than the repair target."""
 
 
-def run_race(date, race, morning_cutoff, *, clock, sleep, source, preview, generate, interval=15):
+def run_race(date, race, morning_cutoff, *, clock, sleep, source, preview, generate, interval=15, allow_revised_deadline=False):
     """Return one terminal outcome; do not block later races on a failed capture."""
     attempts = {}
-    opened = morning_cutoff-timedelta(minutes=25)
+    # Only the verified reader can supply a revised deadline. The grace window
+    # polls stored evidence, never the official site, and cannot authorize a late forecast.
+    grace = timedelta(minutes=90) if allow_revised_deadline else timedelta(0)
+    stop = morning_cutoff + grace
+    opened = morning_cutoff-timedelta(minutes=45 if allow_revised_deadline else 25)
     if clock() < opened:
         sleep(max(0, (opened-clock()).total_seconds()))
-    while clock() < morning_cutoff:
+    while clock() < stop:
         try:
             e = source(race)
             if e is not None:
                 sha, cutoff = source_identity(e, date, race, clock())
-                # The current replay adapter requires the official and morning deadlines to match.
-                need(cutoff == morning_cutoff, "official/morning cutoff mismatch; fail closed")
+                need(abs(cutoff-morning_cutoff) <= grace, "unverified deadline change outside bounded window")
+                if cutoff != morning_cutoff:
+                    emit("verified_revised_deadline", race, morning=morning_cutoff.isoformat(), official=cutoff.isoformat())
+                if not allow_revised_deadline:
+                    stop = cutoff
                 p = preview(race, sha)
                 if p is not None:
                     need(preview_identity(p, date, race, sha), "existing preview mismatch")
@@ -102,7 +110,7 @@ def run_race(date, race, morning_cutoff, *, clock, sleep, source, preview, gener
         except Exception as e:
             # Reader/network errors are retryable; never reveal auth or response bodies.
             emit("retry", race, reason=str(e)[:160])
-        remaining = (morning_cutoff-clock()).total_seconds()
+        remaining = (stop-clock()).total_seconds()
         if remaining > 0:
             sleep(min(interval, remaining))
     emit("cutoff_without_verified_preview", race)
@@ -161,6 +169,7 @@ def main():
             subprocess.run([sys.executable, str(root/"scripts/phase3_omura_evidence_replay.py"),
                             "--engine-root", str(a.engine_root.resolve()), "--evidence", str(evidence),
                             "--date", date, "--race", str(race), "--morning-commit", morning_commit,
+                            "--allow-revised-deadline",
                             "--diagnostic-output", str(artifact)], check=True, timeout=budget, cwd=root)
             result = prepare(json.loads(artifact.read_text()), now())
             need(preview_identity(result,date,race,sha), "prepared preview identity")
@@ -168,6 +177,9 @@ def main():
                 raise OtherGrade()
             key = f"phase3/preview-diagnostics/{date}/omura/{race:02d}/{sha}.json"
             payload = json.dumps(result,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+            # Recheck latest independently verified evidence before publishing.
+            latest = source(race)
+            need(latest is not None and source_identity(latest, date, race, now()) == (sha, cutoff), "official evidence changed before upload")
             # Avoid a new upload after cutoff, or within the final seconds of an uncertain upload.
             need((cutoff-now()).total_seconds() > 8, "cutoff imminent; refuse upload")
             saved = get_json(f"{API}/accounts/{account}/r2/buckets/kyotei-cloudflare-shadow/objects/{key}",
@@ -177,10 +189,13 @@ def main():
             need(readback == result, "R2 readback different")
             return readback
 
-    failed = []
-    for race in range(a.first,a.last+1):
-        if not run_race(date,race,cutoffs[race-1],clock=now,sleep=time.sleep,source=source,preview=preview,generate=generate):
-            failed.append(race)
+    def run_one(race):
+        return run_race(date,race,cutoffs[race-1],clock=now,sleep=time.sleep,
+                        source=source,preview=preview,generate=generate,allow_revised_deadline=True)
+    # A postponed or missing race must not consume the next race's window.
+    races = list(range(a.first,a.last+1))
+    with ThreadPoolExecutor(max_workers=len(races)) as executor:
+        failed = [race for race, ok in zip(races, executor.map(run_one, races)) if not ok]
     print(json.dumps({"failed_races":failed,"scope":"shadow_only"}),flush=True)
     return 1 if failed else 0
 

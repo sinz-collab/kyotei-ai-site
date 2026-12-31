@@ -11,4 +11,11 @@ for invalid in (html.replace("選手3","別人"),html.replace("１-２-３","１
     try:parse_venue_result(invalid,roster)
     except (ValueError,KeyError):pass
     else:raise AssertionError("invalid result accepted")
-print("venue result parser: valid + 4 rejection tests passed")
+special=html.replace("<td>6</td><td>6</td>","<td>失</td><td>6</td>")
+d=parse_venue_result(special,roster)
+assert d["entries"][5]["place"] is None and d["entries"][5]["finish_status"]=="失" and d["order"]==[1,2,3]
+for invalid in (html.replace("<td>3</td><td>3</td>","<td>失</td><td>3</td>"), special.replace("<td>失</td>","<td>?</td>")):
+    try:parse_venue_result(invalid,roster)
+    except ValueError:pass
+    else:raise AssertionError("unverified special result accepted")
+print("venue result parser: normal/special valid + 6 rejection tests passed")

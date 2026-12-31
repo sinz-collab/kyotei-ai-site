@@ -39,6 +39,7 @@ jobs:
           python-version: "3.12"
       - name: Install unchanged engine dependencies once
         run: python -m pip install -r current-engine/automation/requirements.txt lightgbm psutil
+      - run: python scripts/phase3_omura_evidence_replay_test.py
       - name: Process only verified evidence during each race window
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
