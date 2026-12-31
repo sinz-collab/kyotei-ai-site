@@ -13,6 +13,7 @@ assert.ok(formatStart >= 0 && formatEnd > formatStart);
 
 const context = {
   currentVenueSlug: "heiwajima",
+  validLiveDocument: (doc) => Boolean(doc?.data && ["partial", "complete"].includes(doc.status)),
   firstValue: (...values) => values.find((value) => value !== undefined && value !== null && value !== ""),
   num(value, fallback = 0) {
     const parsed = Number(String(value ?? "").replace(/[^\d.\-]/g, ""));
@@ -23,6 +24,7 @@ vm.createContext(context);
 vm.runInContext(
   `${appSource.slice(start, end)}
    ${appSource.slice(formatStart, formatEnd)}
+   globalThis.buildAshiyaStabilizerDisplayForTest = buildAshiyaStabilizerDisplay;
    globalThis.normalizedExhibitionTimeForTest = normalizedExhibitionTime;
    globalThis.mergeOriginalExhibitionRowsForTest = mergeOriginalExhibitionRows;
    globalThis.completeOriginalExhibitionRowsForTest = completeOriginalExhibitionRows;
@@ -158,4 +160,24 @@ assert.deepEqual(
   "Kiryu differences must be unavailable unless all six sums exist",
 );
 
+context.currentVenueSlug = "ashiya";
+const directWithBoard = { status: "complete", data: { stabilizer: true } };
+const boardOriginals = { status: "partial", complete: false,
+  data: { entries: stabilizerOriginals.map(row => ({ ...row, sum: 99 })) } };
+const exhibitionDocument = { status: "complete", data: { entries: exhibitions } };
+const display = context.buildAshiyaStabilizerDisplayForTest(directWithBoard, boardOriginals, exhibitionDocument);
+assert.equal(Object.keys(display).length, 6);
+assert.equal(display[1].lap, null);
+assert.equal(display[1].turn, 7.5);
+assert.equal(display[1].line, 7.7);
+assert.equal(display[1].exhibition_time, 6.79);
+assert.equal(display[1].sum, null);
+assert.equal(display[1].sum_diff, null);
+assert.equal(boardOriginals.complete, false);
+assert.equal(context.completeOriginalExhibitionRowsForTest(boardOriginals), null);
+assert.equal(context.buildAshiyaStabilizerDisplayForTest({ status: "complete", data: { stabilizer: false } }, boardOriginals, exhibitionDocument), null);
+assert.equal(context.buildAshiyaStabilizerDisplayForTest(directWithBoard, { ...boardOriginals, data: { entries: stabilizerOriginals.slice(1) } }, exhibitionDocument), null);
+assert.equal(context.buildAshiyaStabilizerDisplayForTest(directWithBoard, { ...boardOriginals, data: { entries: originals } }, exhibitionDocument), null);
+context.currentVenueSlug = "heiwajima";
+assert.equal(context.buildAshiyaStabilizerDisplayForTest(directWithBoard, boardOriginals, exhibitionDocument), null);
 console.log("exhibition display tests passed");

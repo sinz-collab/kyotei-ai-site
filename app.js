@@ -418,6 +418,36 @@ function completeOriginalExhibitionRows(document) {
     : null;
 }
 
+// Display-only: do not promote incomplete measurements or feed them into predictions.
+function buildAshiyaStabilizerDisplay(direct, original, exhibition) {
+  if (currentVenueSlug !== "ashiya"
+      || !validLiveDocument(direct, "direct") || direct.data.stabilizer !== true
+      || !validLiveDocument(original, "original_exhibition")) return null;
+  const rows = original.data.entries;
+  const lanes = rows.map((row) => Number(row?.lane));
+  if (rows.length !== 6 || new Set(lanes).size !== 6
+      || !lanes.every((laneNo) => Number.isInteger(laneNo) && laneNo >= 1 && laneNo <= 6)
+      || !rows.every((row) => positiveNumber(row.turn_time) !== null
+        && positiveNumber(row.straight_time) !== null)
+      || rows.every((row) => positiveNumber(row.lap_time) !== null)) return null;
+  const measuredExhibition = validLiveDocument(exhibition, "exhibition")
+    ? Object.fromEntries(exhibition.data.entries.map((row) => [Number(row.lane), row]))
+    : {};
+  return Object.fromEntries(rows.map((row) => {
+    const lane = Number(row.lane);
+    return [lane, {
+      lane,
+      lap: positiveNumber(row.lap_time),
+      turn: positiveNumber(row.turn_time),
+      line: positiveNumber(row.straight_time),
+      exhibition_time: exhibitionTimeFromRow(measuredExhibition[lane])
+        ?? exhibitionTimeFromRow({ exhibition_time: row.sum_exhibition }),
+      sum: null,
+      sum_diff: null,
+    }];
+  }));
+}
+
 function hasDisplayableOriginalExhibition(original, available, embeddedOriginal) {
   if (currentVenueSlug === "omura") {
     return available === true && [1, 2, 3, 4, 5, 6].every((laneNo) => {
@@ -875,6 +905,10 @@ async function loadLiveRace() {
       originalRows,
       validLiveDocument(exhibition, "exhibition") ? exhibition.data.entries : [],
     );
+  }
+  if (currentVenueSlug === "ashiya") {
+    realtime.ashiyaStabilizerOriginalDisplay = originalRows ? null
+      : buildAshiyaStabilizerDisplay(direct, original, exhibition);
   }
   currentRace.live = realtime;
   prediction.realtime = realtime;
@@ -2469,14 +2503,16 @@ function renderRealtime() {
   const embeddedExhibition = currentVenueSlug === "karatsu" ? rt.exhibition?.entries : null;
   const last = rowMap(rt.last || rt.lastMinute || rt.before || rt.direct || embeddedExhibition);
   const embeddedOriginal = currentVenueSlug === "karatsu" && Array.isArray(rt.original?.entries) ? rt.original.entries : null;
-  const original = rowMap(embeddedOriginal || rt.original || rt.originalExhibition || rt.sum || rt.display);
+  const ashiyaPartialDisplay = currentVenueSlug === "ashiya" && rt.weather?.stabilizer === true
+    ? rt.ashiyaStabilizerOriginalDisplay : null;
+  const original = ashiyaPartialDisplay || rowMap(embeddedOriginal || rt.original || rt.originalExhibition || rt.sum || rt.display);
   const weather = rt.weather || {};
   const windDirection = weather.windDirection || weather.windDir || weather.wind_dir || weather.wind_direction;
   const windDirectionDisplay = formatWindDirection(windDirection);
   const windSpeed = weather.wind || weather.windSpeed || weather.wind_speed;
   const waveHeight = weather.wave || weather.waveHeight || weather.wave_height;
   const hasLast = Object.keys(last).length > 0;
-  const hasOriginal = hasDisplayableOriginalExhibition(
+  const hasOriginal = Boolean(ashiyaPartialDisplay) || hasDisplayableOriginalExhibition(
     original,
     rt.originalExhibitionAvailable,
     embeddedOriginal,
@@ -2500,6 +2536,7 @@ function renderRealtime() {
       <div class="note">データが取得済みになると、このタブに自動で反映されます。</div>
     </div>
     <div class="card"><h2>オリジナル展示</h2>
+      ${ashiyaPartialDisplay ? '<div class="note">安定板使用：未掲載の1周タイム・合算・平均との差は欠損表示です。</div>' : ''}
       ${hasOriginal ? `<div class="table-scroll"><table><tr><th>枠</th><th>${currentVenueSlug === "kiryu" ? "半周" : "1周"}</th><th>回り足</th><th>直線</th><th>展示</th><th>合算</th><th>平均との差</th></tr>
         ${[1,2,3,4,5,6].map((n) => {
           const firstMetric = currentVenueSlug === "kiryu"
@@ -2516,8 +2553,8 @@ function renderRealtime() {
             ? formatKiryuExhibitionValue(original[n]?.sum_diff, true)
             : safe(firstValue(original[n]?.sum_diff, original[n]?.sum_difference, original[n]?.diff));
           const diffCell = diffValue;
-          const metricCells = `<td>${timeBadge(firstMetric, valueRankClass(original, n, firstMetricKey))}</td><td>${timeBadge(firstValue(original[n]?.turn, original[n]?.turn_time), valueRankClass(original, n, original[n]?.turn !== undefined ? "turn" : "turn_time"))}</td><td>${timeBadge(firstValue(original[n]?.line, original[n]?.straight, original[n]?.straight_time), valueRankClass(original, n, original[n]?.line !== undefined ? "line" : (original[n]?.straight !== undefined ? "straight" : "straight_time")))}</td><td>${exhibitionCell(original[n], rt.exhibitionStatus, valueRankClass(original, n, original[n]?.exhibition_time !== undefined ? "exhibition_time" : "sum_exhibition"))}</td>`;
-          return `<tr><td>${lane(n)}</td>${metricCells}<td>${timeBadge(sumValue, valueRankClass(original, n, "sum"))}</td><td>${diffCell}</td></tr>`;
+          const metricCells = `<td>${timeBadge(firstMetric, ashiyaPartialDisplay && firstMetric == null ? "" : valueRankClass(original, n, firstMetricKey))}</td><td>${timeBadge(firstValue(original[n]?.turn, original[n]?.turn_time), valueRankClass(original, n, original[n]?.turn !== undefined ? "turn" : "turn_time"))}</td><td>${timeBadge(firstValue(original[n]?.line, original[n]?.straight, original[n]?.straight_time), valueRankClass(original, n, original[n]?.line !== undefined ? "line" : (original[n]?.straight !== undefined ? "straight" : "straight_time")))}</td><td>${exhibitionCell(original[n], rt.exhibitionStatus, valueRankClass(original, n, original[n]?.exhibition_time !== undefined ? "exhibition_time" : "sum_exhibition"))}</td>`;
+          return `<tr><td>${lane(n)}</td>${metricCells}<td>${timeBadge(sumValue, ashiyaPartialDisplay ? "" : valueRankClass(original, n, "sum"))}</td><td>${diffCell}</td></tr>`;
         }).join("")}
       </table></div>` : `<div class="note">オリジナル展示はまだ未取得です。</div>`}
     </div>`;
