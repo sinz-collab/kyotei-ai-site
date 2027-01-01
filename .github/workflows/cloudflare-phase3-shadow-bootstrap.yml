@@ -61,6 +61,8 @@ jobs:
           python scripts/phase3_shadow_bootstrap_test.py
           python scripts/phase3_ashiya_morning_test.py
           python scripts/phase3_ashiya_bootstrap_test.py
+          python scripts/phase3_ashiya_missing_lap_test.py
+          node cloudflare-collector/phase3-ashiya-missing-lap.test.mjs
           python scripts/phase3_morning_source_test.py
           python scripts/phase3_shadow_retry_test.py
       - name: Find same-day immutable morning publication
@@ -534,7 +536,7 @@ jobs:
     if: ${{ !cancelled() && needs.prepare.outputs.ashiya_first != '' }}
     permissions:
       contents: read
-    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-ashiya-auto-session.yml@38569d0efd9ebce3c19a0fe2586c3a73e9561618
+    uses: sinz-collab/kyotei-ai-site/.github/workflows/cloudflare-phase3-ashiya-auto-session.yml@1fe206fc5b42812291b38cd42c6f8afcb4fbec4d
     with:
       shadow_sha: ${{ needs.prepare.outputs.ashiya_sha }}
       first: ${{ fromJSON(needs.prepare.outputs.ashiya_first || '1') }}
