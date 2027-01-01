@@ -25,6 +25,7 @@ vm.runInContext(
   `${appSource.slice(start, end)}
    ${appSource.slice(formatStart, formatEnd)}
    globalThis.buildStabilizerOriginalDisplayForTest = buildStabilizerOriginalDisplay;
+   globalThis.partialOriginalDisplayRankClassForTest = partialOriginalDisplayRankClass;
    globalThis.normalizedExhibitionTimeForTest = normalizedExhibitionTime;
    globalThis.mergeOriginalExhibitionRowsForTest = mergeOriginalExhibitionRows;
    globalThis.completeOriginalExhibitionRowsForTest = completeOriginalExhibitionRows;
@@ -160,32 +161,57 @@ assert.deepEqual(
   "Kiryu differences must be unavailable unless all six sums exist",
 );
 
-context.currentVenueSlug = "ashiya";
 const directWithBoard = { status: "complete", data: { stabilizer: true } };
+const directWithoutBoard = { status: "complete", data: { stabilizer: false } };
 const boardOriginals = { status: "partial", complete: false,
   data: { entries: stabilizerOriginals.map(row => ({ ...row, sum: 99 })) } };
 const exhibitionDocument = { status: "complete", data: { entries: exhibitions } };
-const display = context.buildStabilizerOriginalDisplayForTest(directWithBoard, boardOriginals, exhibitionDocument);
-assert.equal(Object.keys(display).length, 6);
-assert.equal(display[1].lap, null);
-assert.equal(display[1].turn, 7.5);
-assert.equal(display[1].line, 7.7);
-assert.equal(display[1].exhibition_time, 6.79);
-assert.equal(display[1].sum, null);
-assert.equal(display[1].sum_diff, null);
-assert.equal(boardOriginals.complete, false);
-assert.equal(context.completeOriginalExhibitionRowsForTest(boardOriginals), null);
-assert.equal(context.buildStabilizerOriginalDisplayForTest({ status: "complete", data: { stabilizer: false } }, boardOriginals, exhibitionDocument), null);
-assert.equal(context.buildStabilizerOriginalDisplayForTest(directWithBoard, { ...boardOriginals, data: { entries: stabilizerOriginals.slice(1) } }, exhibitionDocument), null);
-assert.equal(context.buildStabilizerOriginalDisplayForTest(directWithBoard, { ...boardOriginals, data: { entries: originals } }, exhibitionDocument), null);
-context.currentVenueSlug = "karatsu";
-const karatsuDisplay = context.buildStabilizerOriginalDisplayForTest(directWithBoard, boardOriginals, exhibitionDocument);
-assert.equal(Object.keys(karatsuDisplay).length, 6);
-assert.deepEqual(karatsuDisplay, display);
-assert.equal(context.completeOriginalExhibitionRowsForTest(boardOriginals), null, "display fallback must not promote incomplete data");
-assert.equal(context.buildStabilizerOriginalDisplayForTest({ status: "complete", data: { stabilizer: false } }, boardOriginals, exhibitionDocument), null);
-assert.equal(context.buildStabilizerOriginalDisplayForTest(directWithBoard, { ...boardOriginals, data: { entries: stabilizerOriginals.map((row, i) => i === 0 ? { ...row, turn_time: null } : row) } }, exhibitionDocument), null);
-assert.equal(context.buildStabilizerOriginalDisplayForTest(directWithBoard, { ...boardOriginals, data: { entries: originals } }, exhibitionDocument), null);
-context.currentVenueSlug = "heiwajima";
-assert.equal(context.buildStabilizerOriginalDisplayForTest(directWithBoard, boardOriginals, exhibitionDocument), null);
-console.log("exhibition display tests passed");
+// Every venue shows the measured values, whether the stabilizer flag is true,
+// false or not yet received. Full datasets keep the existing path.
+const allVenues = ["kiryu", "toda", "edogawa", "heiwajima", "tamagawa", "hamanako",
+  "gamagori", "tokoname", "tsu", "mikuni", "biwako", "suminoe", "amagasaki",
+  "naruto", "marugame", "kojima", "miyajima", "tokuyama", "shimonoseki",
+  "wakamatsu", "ashiya", "fukuoka", "karatsu", "omura"];
+for (const venue of allVenues) {
+  context.currentVenueSlug = venue;
+  for (const direct of [directWithBoard, directWithoutBoard, null]) {
+    const display = context.buildStabilizerOriginalDisplayForTest(direct, boardOriginals, exhibitionDocument);
+    assert.equal(Object.keys(display).length, 6, venue);
+    assert.equal(venue === "kiryu" ? display[1].halfLap : display[1].lap, null, venue);
+    assert.equal(display[1].turn, 7.5, venue);
+    assert.equal(display[1].line, 7.7, venue);
+    assert.equal(display[1].exhibition_time, 6.79, venue);
+    assert.equal(display[1].sum, null, venue);
+    assert.equal(display[1].sum_diff, null, venue);
+    assert.equal(boardOriginals.complete, false, "display does not promote completeness");
+  }
+  const fullRows = venue === "kiryu"
+    ? originals.map(row => ({ ...row, half_lap_time: 18.2 }))
+    : originals;
+  assert.equal(context.buildStabilizerOriginalDisplayForTest(directWithBoard,
+    { ...boardOriginals, data: { entries: fullRows } }, exhibitionDocument), null, venue);
+}
+context.currentVenueSlug = "ashiya";
+assert.equal(context.completeOriginalExhibitionRowsForTest(boardOriginals), null,
+  "display fallback must not promote incomplete data");
+const five = context.buildStabilizerOriginalDisplayForTest(directWithBoard,
+  { ...boardOriginals, data: { entries: stabilizerOriginals.slice(1) } }, exhibitionDocument);
+assert.equal(five[1].turn, null);
+assert.equal(five[2].turn, 7.6);
+const oneMissing = context.buildStabilizerOriginalDisplayForTest(directWithBoard,
+  { ...boardOriginals, data: { entries: stabilizerOriginals.map((row, i) => i === 0 ? { ...row, turn_time: null } : row) } }, exhibitionDocument);
+assert.equal(oneMissing[1].turn, null);
+assert.equal(oneMissing[1].line, 7.7);
+assert.equal(context.partialOriginalDisplayRankClassForTest(oneMissing, 1, "turn"), "");
+assert.equal(context.partialOriginalDisplayRankClassForTest(oneMissing, 2, "turn"), "rank1");
+assert.equal(context.partialOriginalDisplayRankClassForTest(oneMissing, 3, "turn"), "rank2");
+assert.equal(context.partialOriginalDisplayRankClassForTest(oneMissing, 1, "lap"), "");
+assert.equal(context.buildStabilizerOriginalDisplayForTest(null,
+  { status: "pending", data: { entries: stabilizerOriginals } }, exhibitionDocument), null);
+assert.equal(context.buildStabilizerOriginalDisplayForTest(null,
+  { ...boardOriginals, data: { entries: [{ lane: 1 }, { lane: 2 }] } }, exhibitionDocument), null);
+assert.equal(context.buildStabilizerOriginalDisplayForTest(null,
+  { ...boardOriginals, data: { entries: [stabilizerOriginals[0], stabilizerOriginals[0]] } }, exhibitionDocument), null);
+assert.match(appSource, /realtime\.stabilizerOriginalDisplay = buildStabilizerOriginalDisplay\(direct, original, exhibition\);/);
+assert.match(appSource, /const stabilizerPartialDisplay = rt\.stabilizerOriginalDisplay \|\| null;/);
+console.log("exhibition display tests passed for all 24 venues");

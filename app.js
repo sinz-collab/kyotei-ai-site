@@ -418,26 +418,32 @@ function completeOriginalExhibitionRows(document) {
     : null;
 }
 
-// Display-only: do not promote incomplete measurements or feed them into predictions.
+// Display-only: accept measured partial original exhibition for every venue.
+// Neither this view nor its missing-value handling changes prediction input readiness.
 function buildStabilizerOriginalDisplay(direct, original, exhibition) {
-  if (!["ashiya", "karatsu"].includes(currentVenueSlug)
-      || !validLiveDocument(direct, "direct") || direct.data.stabilizer !== true
-      || !validLiveDocument(original, "original_exhibition")) return null;
+  if (!validLiveDocument(original, "original_exhibition")) return null;
   const rows = original.data.entries;
   const lanes = rows.map((row) => Number(row?.lane));
-  if (rows.length !== 6 || new Set(lanes).size !== 6
-      || !lanes.every((laneNo) => Number.isInteger(laneNo) && laneNo >= 1 && laneNo <= 6)
-      || !rows.every((row) => positiveNumber(row.turn_time) !== null
-        && positiveNumber(row.straight_time) !== null)
-      || rows.every((row) => positiveNumber(row.lap_time) !== null)) return null;
+  if (rows.length > 6 || new Set(lanes).size !== rows.length
+      || !lanes.every((laneNo) => Number.isInteger(laneNo) && laneNo >= 1 && laneNo <= 6)) return null;
+  const isKiryu = currentVenueSlug === "kiryu";
+  const firstKey = isKiryu ? "half_lap_time" : "lap_time";
+  const metricKeys = [firstKey, "turn_time", "straight_time"];
+  if (!rows.some((row) => metricKeys.some((key) => positiveNumber(row[key]) !== null))) return null;
+  // Fully measured data stays on the existing, unchanged display path.
+  if (rows.length === 6 && rows.every((row) =>
+    metricKeys.every((key) => positiveNumber(row[key]) !== null))) return null;
   const measuredExhibition = validLiveDocument(exhibition, "exhibition")
     ? Object.fromEntries(exhibition.data.entries.map((row) => [Number(row.lane), row]))
     : {};
-  return Object.fromEntries(rows.map((row) => {
-    const lane = Number(row.lane);
+  const originalByLane = Object.fromEntries(rows.map((row) => [Number(row.lane), row]));
+  return Object.fromEntries([1, 2, 3, 4, 5, 6].map((lane) => {
+    const row = originalByLane[lane] || {};
     return [lane, {
       lane,
-      lap: positiveNumber(row.lap_time),
+      ...(isKiryu
+        ? { halfLap: positiveNumber(row.half_lap_time) }
+        : { lap: positiveNumber(row.lap_time) }),
       turn: positiveNumber(row.turn_time),
       line: positiveNumber(row.straight_time),
       exhibition_time: exhibitionTimeFromRow(measuredExhibition[lane])
@@ -446,6 +452,15 @@ function buildStabilizerOriginalDisplay(direct, original, exhibition) {
       sum_diff: null,
     }];
   }));
+}
+
+function partialOriginalDisplayRankClass(map, laneNo, key) {
+  const ranked = [1, 2, 3, 4, 5, 6]
+    .map((lane) => [lane, positiveNumber(map[lane]?.[key])])
+    .filter(([, value]) => value !== null)
+    .sort((a, b) => a[1] - b[1]);
+  const rank = ranked.findIndex(([lane]) => lane === Number(laneNo)) + 1;
+  return rank === 1 ? "rank1" : rank === 2 ? "rank2" : "";
 }
 
 function hasDisplayableOriginalExhibition(original, available, embeddedOriginal) {
@@ -906,10 +921,7 @@ async function loadLiveRace() {
       validLiveDocument(exhibition, "exhibition") ? exhibition.data.entries : [],
     );
   }
-  if (["ashiya", "karatsu"].includes(currentVenueSlug)) {
-    realtime.stabilizerOriginalDisplay = originalRows ? null
-      : buildStabilizerOriginalDisplay(direct, original, exhibition);
-  }
+  realtime.stabilizerOriginalDisplay = buildStabilizerOriginalDisplay(direct, original, exhibition);
   currentRace.live = realtime;
   prediction.realtime = realtime;
   if (validLiveDocument(odds, "odds")) {
@@ -2503,8 +2515,7 @@ function renderRealtime() {
   const embeddedExhibition = currentVenueSlug === "karatsu" ? rt.exhibition?.entries : null;
   const last = rowMap(rt.last || rt.lastMinute || rt.before || rt.direct || embeddedExhibition);
   const embeddedOriginal = currentVenueSlug === "karatsu" && Array.isArray(rt.original?.entries) ? rt.original.entries : null;
-  const stabilizerPartialDisplay = ["ashiya", "karatsu"].includes(currentVenueSlug) && rt.weather?.stabilizer === true
-    ? rt.stabilizerOriginalDisplay : null;
+  const stabilizerPartialDisplay = rt.stabilizerOriginalDisplay || null;
   const original = stabilizerPartialDisplay || rowMap(embeddedOriginal || rt.original || rt.originalExhibition || rt.sum || rt.display);
   const weather = rt.weather || {};
   const windDirection = weather.windDirection || weather.windDir || weather.wind_dir || weather.wind_direction;
@@ -2512,6 +2523,7 @@ function renderRealtime() {
   const windSpeed = weather.wind || weather.windSpeed || weather.wind_speed;
   const waveHeight = weather.wave || weather.waveHeight || weather.wave_height;
   const hasLast = Object.keys(last).length > 0;
+  const originalRankClass = stabilizerPartialDisplay ? partialOriginalDisplayRankClass : valueRankClass;
   const hasOriginal = Boolean(stabilizerPartialDisplay) || hasDisplayableOriginalExhibition(
     original,
     rt.originalExhibitionAvailable,
@@ -2536,7 +2548,7 @@ function renderRealtime() {
       <div class="note">データが取得済みになると、このタブに自動で反映されます。</div>
     </div>
     <div class="card"><h2>オリジナル展示</h2>
-      ${stabilizerPartialDisplay ? '<div class="note">安定板使用：未掲載の1周タイム・合算・平均との差は欠損表示です。</div>' : ''}
+      ${stabilizerPartialDisplay ? '<div class="note">' + (weather.stabilizer === true ? '安定板使用：' : '') + '未掲載の展示項目・合算・平均との差は欠損表示です。</div>' : ''}
       ${hasOriginal ? `<div class="table-scroll"><table><tr><th>枠</th><th>${currentVenueSlug === "kiryu" ? "半周" : "1周"}</th><th>回り足</th><th>直線</th><th>展示</th><th>合算</th><th>平均との差</th></tr>
         ${[1,2,3,4,5,6].map((n) => {
           const firstMetric = currentVenueSlug === "kiryu"
@@ -2553,7 +2565,7 @@ function renderRealtime() {
             ? formatKiryuExhibitionValue(original[n]?.sum_diff, true)
             : safe(firstValue(original[n]?.sum_diff, original[n]?.sum_difference, original[n]?.diff));
           const diffCell = diffValue;
-          const metricCells = `<td>${timeBadge(firstMetric, stabilizerPartialDisplay && firstMetric == null ? "" : valueRankClass(original, n, firstMetricKey))}</td><td>${timeBadge(firstValue(original[n]?.turn, original[n]?.turn_time), valueRankClass(original, n, original[n]?.turn !== undefined ? "turn" : "turn_time"))}</td><td>${timeBadge(firstValue(original[n]?.line, original[n]?.straight, original[n]?.straight_time), valueRankClass(original, n, original[n]?.line !== undefined ? "line" : (original[n]?.straight !== undefined ? "straight" : "straight_time")))}</td><td>${exhibitionCell(original[n], rt.exhibitionStatus, valueRankClass(original, n, original[n]?.exhibition_time !== undefined ? "exhibition_time" : "sum_exhibition"))}</td>`;
+          const metricCells = `<td>${timeBadge(firstMetric, originalRankClass(original, n, firstMetricKey))}</td><td>${timeBadge(firstValue(original[n]?.turn, original[n]?.turn_time), originalRankClass(original, n, original[n]?.turn !== undefined ? "turn" : "turn_time"))}</td><td>${timeBadge(firstValue(original[n]?.line, original[n]?.straight, original[n]?.straight_time), originalRankClass(original, n, original[n]?.line !== undefined ? "line" : (original[n]?.straight !== undefined ? "straight" : "straight_time")))}</td><td>${exhibitionCell(original[n], rt.exhibitionStatus, originalRankClass(original, n, original[n]?.exhibition_time !== undefined ? "exhibition_time" : "sum_exhibition"))}</td>`;
           return `<tr><td>${lane(n)}</td>${metricCells}<td>${timeBadge(sumValue, stabilizerPartialDisplay ? "" : valueRankClass(original, n, "sum"))}</td><td>${diffCell}</td></tr>`;
         }).join("")}
       </table></div>` : `<div class="note">オリジナル展示はまだ未取得です。</div>`}
