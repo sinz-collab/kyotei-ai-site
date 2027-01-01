@@ -5,6 +5,20 @@ const st=s=>/^F?\.\d{2}$/.test(s??"")?Number(s.replace(/^F/,"-")):null;
 const tables=h=>[...h.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)].map(m=>({text:clean(m[0]),rows:[...m[0].matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)].map(r=>[...r[0].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c=>clean(c[1])))}));
 const valid=(rows,k)=>rows.length===6&&rows.map(r=>r[k]).sort().join(",")==="1,2,3,4,5,6";
 const originalOK=r=>valid(r,"lane")&&r.every(x=>Number.isFinite(x.tilt)&&["exhibition_time","lap_time","turn_time","straight_time"].every(k=>Number.isFinite(x[k])&&x[k]>0));
+const positive=x=>Number.isFinite(x)&&x>0;
+// Only Ashiya permits missing lap measurements; the other three must be actual positive times.
+export const ashiyaOriginalOK=r=>valid(r,"lane")&&r.every(x=>Number.isFinite(x.tilt)&&["exhibition_time","turn_time","straight_time"].every(k=>positive(x[k]))&&(x.lap_time===null||positive(x.lap_time)));
+export function parseAshiyaOriginalRows(table){
+ const header=(table?.rows??[]).filter(x=>! /^[1-6]$/.test(x[0])).flat().join(" ");
+ const hasLap=/一周|1周/.test(table?.text??header);
+ if(!hasLap&&!( /チルト/.test(header)&&/展示/.test(header)&&/まわり足/.test(header)&&/直線/.test(header)))return [];
+ // The official table can either retain a blank lap column or omit it.
+ // Never shift a malformed row when the header says a lap column exists.
+ return (table?.rows??[]).filter(x=>/^[1-6]$/.test(x[0])&&x.length>=(hasLap?7:6)).map(x=>{
+  const lap=hasLap?num(x[4]):null;
+  return {lane:+x[0],tilt:num(x[2]),exhibition_time:num(x[3]),lap_time:positive(lap)?lap:null,turn_time:num(x[hasLap?5:4]),straight_time:num(x[hasLap?6:5])};
+ });
+}
 const beforeOK=r=>valid(r,"lane")&&valid(r,"exhibition_course")&&r.every(x=>Number.isInteger(x.player_id)&&Number.isFinite(x.start_time));
 const get=async(url,headers={})=>{const r=await fetch(url,{headers,signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error("official HTTP "+r.status);return r.text();};
 function weather(h){const s=clean(h);const m=s.match(/水面気象状況[(: ]*(\d{1,2}R終了時点|\d{1,2}:\d{2}現在)[) ]*天候 風向 風速 波高 気温 水温\s+(\S+)\s+([^()]+)\(([^)]+)\)\s+([\d.]+)m\s+([\d.]+)cm\s+(-?[\d.]+)°C\s+(-?[\d.]+)°C/);return m?{observation_label:m[1],observation_phase:m[1].includes("終了")?"post_race":"current",weather:m[2],wind_direction_text:m[3].trim(),wind_relative:m[4],wind_speed:+m[5],wave_height:+m[6],air_temperature:+m[7],water_temperature:+m[8],observation_date_verified:false}:null;}
@@ -16,9 +30,9 @@ export async function collectAshiyaKaratsu(venue,date,race,{diagnostics=false}={
  const root="https://www.boatrace-ashiya.com/sp/",url=root+"ajax/ajax_yosou.php?targetday="+date+"&race="+race+"&req=cyokuzen&run=0";
  const h=await get(url,{"X-Requested-With":"XMLHttpRequest","Referer":root+"index.php?page=yosou-yosou","Accept":"text/html, */*; q=0.01"}),t=tables(h);
  if(diagnostics)shape={html_chars:h.length,table_count:t.length,text_prefix:clean(h).slice(0,350),tables:t.map(x=>({rows:x.rows.length,heading:x.text.slice(0,180),first_rows:x.rows.slice(0,2)}))};
- const ids=t.find(x=>/登番/.test(x.text)&&/チルト/.test(x.text)),o=t.find(x=>/一周/.test(x.text)&&/まわり足/.test(x.text)&&/チルト/.test(x.text)),b=t.find(x=>/今節平均ST/.test(x.text)&&/スタート展示/.test(x.text));
+ const ids=t.find(x=>/登番/.test(x.text)&&/チルト/.test(x.text)),o=t.find(x=>/まわり足/.test(x.text)&&/直線/.test(x.text)&&/展示/.test(x.text)&&/チルト/.test(x.text)),b=t.find(x=>/今節平均ST/.test(x.text)&&/スタート展示/.test(x.text));
  const map=new Map((ids?.rows??[]).filter(x=>/^[1-6]$/.test(x[0])&&/^\d{4}\s/.test(x[2]??"")).map(x=>[+x[0],+x[2].slice(0,4)]));
- original=(o?.rows??[]).filter(x=>/^[1-6]$/.test(x[0])&&x.length>=7).map(x=>({lane:+x[0],tilt:num(x[2]),exhibition_time:num(x[3]),lap_time:num(x[4]),turn_time:num(x[5]),straight_time:num(x[6])}));
+ original=parseAshiyaOriginalRows(o);
  const raw=(b?.rows??[]).filter(x=>/^[1-6]$/.test(x[0])&&/^[1-6]$/.test(x[1])),starts=raw.flatMap(x=>x.slice(3)).join(" ").match(/(?:[FL])?\.\d{2}/g)??[];
  before=starts.length===6?raw.map(x=>({lane:+x[1],player_id:map.get(+x[1]),exhibition_course:+x[0],start_time:st(starts[+x[0]-1]),start_raw:starts[+x[0]-1],series_avg_st:num(x[2])})):[];
  met=weather(h);sources=[url];
@@ -34,7 +48,7 @@ export async function collectAshiyaKaratsu(venue,date,race,{diagnostics=false}={
  if(original.some(x=>before.find(y=>y.lane===x.lane)?.player_id!==x.player_id))throw Error("racer identity mismatch between tabs");
  met=weather(bh);
  }
- return {venue,date,race_no:race,sources,original,before,complete:originalOK(original),before_complete:beforeOK(before),weather:met,...(venue==='ashiya'?{venue_conditions}:{}),...(diagnostics&&shape?{diagnostics:shape}:{})};
+ return {venue,date,race_no:race,sources,original,before,complete:venue==="ashiya"?ashiyaOriginalOK(original):originalOK(original),before_complete:beforeOK(before),weather:met,...(venue==='ashiya'?{venue_conditions}:{}),...(diagnostics&&shape?{diagnostics:shape}:{})};
 }
 
 /** Parse only the venue's explicit header assignments; never execute source JS. */

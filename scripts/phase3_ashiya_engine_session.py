@@ -38,8 +38,8 @@ def request(url, headers, data=None, method=None, missing=False, timeout=15):
             raise RuntimeError(f"{kind}: HTTP {code}{detail}")
         return response.read_bytes()
 
-def validate(p, date, race, e):
-    need(p["date"] == date and p["venue"] == "ashiya" and p["race"] == race and p["engine_commit"] == PIN
+def validate(p, date, race, e, allow_previous=False):
+    need(p["date"] == date and p["venue"] == "ashiya" and p["race"] == race and (p["engine_commit"] == PIN or (allow_previous and p["engine_commit"] == "9e1629ff437d120aec7a691cad25fad3aa748948"))
          and p["diagnostic_only"] is True and p["publishable"] is False, "diagnostic identity")
     v = p["prediction"]["preds"]
     need(v["active_prediction_stage"] == "live" and len(v["tickets"]) == 10
@@ -101,7 +101,7 @@ def main():
         dest=f"phase3/ashiya/engine-diagnostic/{date}/{race:02d}.json"
         prior=get(dest)
         if prior is not None:
-            p=decode(prior);validate(p,date,race,None)
+            p=decode(prior);validate(p,date,race,None,allow_previous=True)
             need(p["morning_commit"]==prov["source_commit"] and p["deadline"]==deadline and p["official_deadline_verified"] is True
                  and datetime.fromisoformat(p["source_fetched_at"])<=datetime.fromisoformat(p["published_at"])<cutoff,"existing diagnostic mismatch")
             report(race,"already verified; skip");done.add(race);return

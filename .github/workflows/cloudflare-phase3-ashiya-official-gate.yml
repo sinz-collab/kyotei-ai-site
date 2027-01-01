@@ -1,8 +1,5 @@
 name: Ashiya official admission and unchanged engine diagnostic
 on:
-  push:
-    branches: [cloudflare-auth-test]
-    paths: ['.github/workflows/cloudflare-phase3-ashiya-official-gate.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -81,7 +78,7 @@ jobs:
         if: steps.gate.outputs.eligible == 'true'
         with:
           repository: sinz-collab/kyotei-ai-data
-          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          ref: a53de8817a886852e1c5d94248c4169328303d7a
           path: current-engine
           persist-credentials: false
           sparse-checkout: |

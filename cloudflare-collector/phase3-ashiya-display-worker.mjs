@@ -1,10 +1,10 @@
-import {collectAshiyaKaratsu} from "./ashiya-karatsu.mjs";
+import {collectAshiyaKaratsu,ashiyaOriginalOK} from "./ashiya-karatsu.mjs";
 const origin="https://cloudflare-auth-test.kyotei-ai-site.pages.dev";
 const json=(x,status=200)=>Response.json(x,{status,headers:{"access-control-allow-origin":origin,"cache-control":"no-store"}});
 const key=(date,race)=>"phase3/ashiya/display-only/"+date+"/"+String(race).padStart(2,"0")+".json";
 const six=a=>Array.isArray(a)&&a.length===6&&a.slice().sort((x,y)=>x-y).join(",")==="1,2,3,4,5,6";
 export function verified(b,d){
- return d.venue==="ashiya"&&d.date===b.date.replace(/-/g,"")&&d.race_no===b.race&&d.complete===true&&d.before_complete===true&&six(d.before.map(x=>x.lane))&&six(d.before.map(x=>x.exhibition_course))&&six(d.original.map(x=>x.lane))&&d.before.every(x=>b.ids[x.lane-1]===x.player_id)&&d.original.every(x=>Number.isFinite(x.tilt)&&["exhibition_time","lap_time","turn_time","straight_time"].every(k=>Number.isFinite(x[k])&&x[k]>0))&&d.weather&&["wind_speed","wave_height","air_temperature","water_temperature"].every(k=>Number.isFinite(d.weather[k]))&&!!d.weather.weather&&!!d.weather.wind_direction_text;
+ return d.venue==="ashiya"&&d.date===b.date.replace(/-/g,"")&&d.race_no===b.race&&d.complete===true&&d.before_complete===true&&six(d.before.map(x=>x.lane))&&six(d.before.map(x=>x.exhibition_course))&&six(d.original.map(x=>x.lane))&&d.before.every(x=>b.ids[x.lane-1]===x.player_id)&&ashiyaOriginalOK(d.original)&&d.weather&&["wind_speed","wave_height","air_temperature","water_temperature"].every(k=>Number.isFinite(d.weather[k]))&&!!d.weather.weather&&!!d.weather.wind_direction_text;
 }
 export default {async fetch(request,env){
  const u=new URL(request.url);

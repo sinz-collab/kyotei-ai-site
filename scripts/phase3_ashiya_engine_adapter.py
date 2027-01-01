@@ -9,7 +9,7 @@ from phase3_ashiya_schedule import effective_deadline
 from zoneinfo import ZoneInfo
 
 JST=ZoneInfo("Asia/Tokyo")
-PIN="9e1629ff437d120aec7a691cad25fad3aa748948"
+PIN="a53de8817a886852e1c5d94248c4169328303d7a"
 def need(ok,message):
     if not ok: raise ValueError(message)
 def stamp(s):
@@ -57,13 +57,22 @@ def documents(e,gate,morning,prov,now,source_sha):
         tilt=numeric(o[n]["tilt"])
         racers.append({**ident,"tilt":tilt})
         ex.append({**ident,"start_raw":b[n]["start_raw"],"start_time":st[n],"start_rank":rank(st.values(),st[n]),"exhibition_time":times[n],"exhibition_rank":rank(times.values(),times[n]),"exhibition_gap":round(times[n]-min(times.values()),2),"tilt":tilt})
-        original.append({**ident,**{k:numeric(o[n][k]) for k in ("lap_time","turn_time","straight_time","exhibition_time")}})
+        measured={k:numeric(o[n][k]) for k in ("turn_time","straight_time","exhibition_time")}
+        need(all(x>0 for x in measured.values()),"invalid original time")
+        lap=o[n].get("lap_time")
+        if lap is not None:
+            lap=numeric(lap)
+            need(lap>0,"invalid lap time")
+        original.append({**ident,**measured,"lap_time":lap})
     w=e["weather"]
     for k in ("weather","wind_direction_text"):need(isinstance(w[k],str) and w[k].strip(),"weather text missing")
     order=sorted(b,key=lambda n:b[n]["exhibition_course"])
     direct={"actual_entry":order,"entry_changed":order!=list(range(1,7)),"racers":racers,"weather":w["weather"],"wind_direction":w["wind_direction_text"],**{k:numeric(w[k]) for k in ("wind_speed","wave_height","air_temperature","water_temperature")},"stabilizer":gate["stabilizer"],"lap_shortened":gate["lap_shortened"]}
     envelope={"venue":"ashiya","date":date,"race_no":race,"deadline":e["deadline"],"source":"official_venue_source","fetched_at":fetched.astimezone(JST).isoformat(),"status":"complete","complete":True,"diagnostic_only":True}
-    return {name:{**envelope,"data":data} for name,data in (("direct.json",direct),("exhibition.json",{"entries":ex}),("original_exhibition.json",{"entries":original}))}
+    original_data={"entries":original}
+    if any(x["lap_time"] is None for x in original):
+        original_data["lap_time_missing"]=True
+    return {name:{**envelope,"data":data} for name,data in (("direct.json",direct),("exhibition.json",{"entries":ex}),("original_exhibition.json",original_data))}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--engine-root",type=Path,required=True);p.add_argument("--evidence",type=Path,required=True);p.add_argument("--gate",type=Path,required=True);p.add_argument("--output",type=Path,required=True);a=p.parse_args()

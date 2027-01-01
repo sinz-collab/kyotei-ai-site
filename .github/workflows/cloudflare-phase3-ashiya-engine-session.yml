@@ -1,8 +1,5 @@
 name: Ashiya remaining-race engine session (shadow)
 on:
-  push:
-    branches: [cloudflare-auth-test]
-    paths: ['.github/workflows/cloudflare-phase3-ashiya-engine-session.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: sinz-collab/kyotei-ai-data
-          ref: 9e1629ff437d120aec7a691cad25fad3aa748948
+          ref: a53de8817a886852e1c5d94248c4169328303d7a
           path: current-engine
           persist-credentials: false
           sparse-checkout: |
@@ -51,6 +48,8 @@ jobs:
           nonce=$(openssl rand -hex 32); echo "::add-mask::$nonce"
           node --check cloudflare-collector/phase3-ashiya-official-gate-probe.mjs
           python -m py_compile scripts/phase3_ashiya_engine_adapter.py
+          python scripts/phase3_ashiya_missing_lap_test.py
+          node cloudflare-collector/phase3-ashiya-missing-lap.test.mjs
           jq -n --arg key "$nonce" '{main_module:"phase3-ashiya-official-gate-probe.mjs",compatibility_date:"2026-12-15",bindings:[{type:"plain_text",name:"PROBE_KEY",text:$key}]}' > "$RUNNER_TEMP/ashiya-meta.json"
           curl -fsS --max-time 30 -X PUT -H "$auth" -F "metadata=@$RUNNER_TEMP/ashiya-meta.json;type=application/json" -F "phase3-ashiya-official-gate-probe.mjs=@cloudflare-collector/phase3-ashiya-official-gate-probe.mjs;type=application/javascript+module" -F "national-deadlines.mjs=@cloudflare-collector/national-deadlines.mjs;type=application/javascript+module" "$root" | jq -e '.success' >/dev/null
           curl -fsS --max-time 20 -X POST -H "$auth" -H 'Content-Type: application/json' -d '{"enabled":true,"previews_enabled":false}' "$root/subdomain" | jq -e '.success' >/dev/null
