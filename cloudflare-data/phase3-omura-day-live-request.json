@@ -1,9 +1,9 @@
 {
-  "date": "2027-01-01",
+  "date": "2027-01-02",
   "venue": "omura",
   "scope": "shadow_first_verified_live_only",
   "attempt": 1,
   "live_start": "00:00",
   "engine_session": true,
-  "bootstrap_run_id": "53110284213"
+  "bootstrap_run_id": "53269481910"
 }
